@@ -148,7 +148,7 @@ class LexerTest {
         LexerResult result = Lexer.lex("values = [1,\n         2,\n         3]\n");
 
         assertEquals(List.of(
-                TokenType.IDENTIFIER, TokenType.EQUAL, TokenType.LBRACKET, TokenType.INTEGER,
+                TokenType.IDENTIFIER, TokenType.ASSIGN, TokenType.LBRACKET, TokenType.INTEGER,
                 TokenType.COMMA, TokenType.INTEGER, TokenType.COMMA, TokenType.INTEGER,
                 TokenType.RBRACKET, TokenType.NEWLINE, TokenType.EOF
         ), types(result));
@@ -195,10 +195,43 @@ class LexerTest {
         LexerResult result = Lexer.lex("π = 1\n");
 
         assertEquals(List.of(
-                TokenType.IDENTIFIER, TokenType.EQUAL, TokenType.INTEGER, TokenType.NEWLINE,
+                TokenType.IDENTIFIER, TokenType.ASSIGN, TokenType.INTEGER, TokenType.NEWLINE,
                 TokenType.EOF
         ), types(result));
         assertEquals("π", result.tokens().get(0).lexeme());
+        assertFalse(result.hasErrors());
+    }
+
+    @Test
+    void tokenizesAssignmentSeparatelyFromEquality() {
+        LexerResult result = Lexer.lex("x = 10\n");
+
+        assertEquals(List.of(
+                TokenType.IDENTIFIER, TokenType.ASSIGN, TokenType.INTEGER, TokenType.NEWLINE,
+                TokenType.EOF
+        ), types(result));
+        assertFalse(result.hasErrors());
+    }
+
+    @Test
+    void tokenizesEqualitySeparatelyFromAssignment() {
+        LexerResult result = Lexer.lex("x == 10\n");
+
+        assertEquals(List.of(
+                TokenType.IDENTIFIER, TokenType.EQUAL_EQUAL, TokenType.INTEGER, TokenType.NEWLINE,
+                TokenType.EOF
+        ), types(result));
+        assertFalse(result.hasErrors());
+    }
+
+    @Test
+    void preservesNotEqualToken() {
+        LexerResult result = Lexer.lex("x != 10\n");
+
+        assertEquals(List.of(
+                TokenType.IDENTIFIER, TokenType.NOT_EQUAL, TokenType.INTEGER, TokenType.NEWLINE,
+                TokenType.EOF
+        ), types(result));
         assertFalse(result.hasErrors());
     }
 
