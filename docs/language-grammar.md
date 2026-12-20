@@ -140,4 +140,16 @@ boolean failed = result.hasErrors();
 
 The parser copies the supplied token list and does not mutate it. Lexical diagnostics remain in `LexerResult.diagnostics()` and are not merged into parser diagnostics. A `ParseResult` contains a partial or complete `Program` plus immutable parser diagnostics; errors are never silently discarded.
 
+## AST source locations
+
+Every AST node's `location()` starts at the first syntactic token of that node:
+
+- Assignments start at the target identifier; binary and comparison expressions start at the left operand.
+- Unary expressions start at the unary operator.
+- Calls start at the callee; attribute accesses start at the object expression.
+- Function definitions and compound statements start at `def`, `if`, `elif`, `while`, or `for`; returns, break, continue, and pass start at their keywords.
+- Literals and names start at their own tokens. A program starts at its first statement, or at `EOF` when empty.
+
+Parentheses are grouping syntax only and do not create AST nodes or alter the enclosed node's location. `SourceLocation` continues to use zero-based offsets and one-based line and column values.
+
 See [the architecture document](architecture.md) for AST and recovery details.

@@ -56,6 +56,20 @@ Invalid tokens are omitted from the token stream when possible so later stages d
 
 Every node preserves a `SourceLocation`. Collections are defensively copied with `List.copyOf`, and values are non-null. AST nodes contain no Minecraft objects, NeoForge objects, mutable runtime state, or execution capabilities.
 
+### AST source-location convention
+
+Every `location()` identifies the first syntactic token that begins that AST node:
+
+- Assignment starts at its target identifier; expression statements start at their expression.
+- Binary and comparison expressions start at the left operand, never at the operator.
+- Unary expressions start at the unary operator, including `not`.
+- Function calls start at the callee; attribute accesses start at the object expression.
+- Function definitions, if statements, elif branches, while statements, for statements, returns, break, continue, and pass start at their respective keywords.
+- Literals and names start at their own tokens.
+- A program starts at its first statement; an empty program starts at `EOF`.
+
+Parentheses are grouping syntax only: they do not create AST nodes or change the enclosed node's location. The `SourceLocation` offset, line, and column meanings are unchanged.
+
 Literal nodes retain their kind and source lexeme. Binary and comparison nodes use dedicated operator enums. A return without a value uses `Optional.empty()`. An `IfStatement` stores ordered `ElifBranch` records and uses an empty `elseBody` list when no `else` clause exists.
 
 ## Recursive-descent parser

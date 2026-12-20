@@ -268,7 +268,7 @@ public final class Parser {
         while (check(TokenType.OR)) {
             Token operator = advance();
             Expression right = parseAnd();
-            expression = new BinaryExpression(expression, BinaryOperator.OR, right, operator.location());
+            expression = new BinaryExpression(expression, BinaryOperator.OR, right, expression.location());
         }
         return expression;
     }
@@ -278,7 +278,7 @@ public final class Parser {
         while (check(TokenType.AND)) {
             Token operator = advance();
             Expression right = parseNot();
-            expression = new BinaryExpression(expression, BinaryOperator.AND, right, operator.location());
+            expression = new BinaryExpression(expression, BinaryOperator.AND, right, expression.location());
         }
         return expression;
     }
@@ -297,7 +297,7 @@ public final class Parser {
             Token operator = advance();
             Expression right = parseAdditive();
             expression = new ComparisonExpression(expression, comparisonOperator(operator.type()), right,
-                    operator.location());
+                    expression.location());
             if (isComparisonOperator(peek().type()) || check(TokenType.IS) || check(TokenType.IN)) {
                 throw unsupported(peek(), "Chained or identity comparisons are not supported.");
             }
@@ -314,7 +314,7 @@ public final class Parser {
             Expression right = parseMultiplicative();
             BinaryOperator binaryOperator = operator.type() == TokenType.PLUS
                     ? BinaryOperator.PLUS : BinaryOperator.MINUS;
-            expression = new BinaryExpression(expression, binaryOperator, right, operator.location());
+            expression = new BinaryExpression(expression, binaryOperator, right, expression.location());
         }
         return expression;
     }
@@ -332,7 +332,7 @@ public final class Parser {
                 case PERCENT -> BinaryOperator.PERCENT;
                 default -> throw new IllegalStateException("Unexpected multiplicative operator");
             };
-            expression = new BinaryExpression(expression, binaryOperator, right, operator.location());
+            expression = new BinaryExpression(expression, binaryOperator, right, expression.location());
         }
         return expression;
     }
@@ -352,7 +352,7 @@ public final class Parser {
         if (check(TokenType.STAR_STAR)) {
             Token operator = advance();
             Expression right = parseUnary();
-            return new BinaryExpression(expression, BinaryOperator.STAR_STAR, right, operator.location());
+            return new BinaryExpression(expression, BinaryOperator.STAR_STAR, right, expression.location());
         }
         return expression;
     }
@@ -364,7 +364,7 @@ public final class Parser {
                 Token attribute = expect(TokenType.IDENTIFIER, "EXPECTED_ATTRIBUTE",
                         "Expected an attribute name after '.'.");
                 expression = new AttributeAccess(expression, new Name(attribute.lexeme(), attribute.location()),
-                        attribute.location());
+                        expression.location());
             } else if (match(TokenType.LPAREN)) {
                 List<Expression> arguments = parseArguments();
                 expression = new FunctionCall(expression, arguments, expression.location());
