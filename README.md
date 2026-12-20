@@ -2,7 +2,7 @@
 
 A modular technology and automation mod for Minecraft Java Edition, featuring a custom Python-subset language and a platform-independent language engine.
 
-## Initial milestone
+## Initial milestones
 
 - Minecraft Java Edition 1.21.11
 - NeoForge 21.11.48 with ModDevGradle
@@ -10,7 +10,8 @@ A modular technology and automation mod for Minecraft Java Edition, featuring a 
 - Mod ID `powerup`, version `0.1.0-alpha.1`
 - Minimal NeoForge entrypoint and mod metadata
 - Independent lexer with source locations, indentation handling, and lexical diagnostics
-- JUnit unit tests and architecture documentation
+- Immutable AST and hand-written recursive-descent parser
+- JUnit lexer and parser tests and architecture documentation
 
 ## Build and test
 
@@ -26,4 +27,4 @@ CI=true ./gradlew build
 CI=true ./gradlew test
 ```
 
-See [the architecture documentation](docs/architecture.md) for module boundaries, the supported lexical subset, diagnostic behavior, and known limitations.
+See [the architecture documentation](docs/architecture.md) and [the language grammar](docs/language-grammar.md) for module boundaries, the supported grammar, diagnostics, and known limitations.
