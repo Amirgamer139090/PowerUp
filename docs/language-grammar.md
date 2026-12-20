@@ -31,7 +31,7 @@ pass_statement       ::= "pass"
 
 Assignment targets are identifiers only. Plain `=` is assignment; `==` is equality. Augmented assignment and attribute/item assignment targets are not supported.
 
-A `return` may have no value. The parser does not perform context-sensitive checks such as requiring `return` inside a function or `break` inside a loop.
+A `return` may have no value. The parser accepts return, break, and continue syntactically; the independent AST `Validator` enforces their contextual rules after parsing.
 
 ## Compound statements and suites
 
@@ -139,6 +139,12 @@ boolean failed = result.hasErrors();
 ```
 
 The parser copies the supplied token list and does not mutate it. Lexical diagnostics remain in `LexerResult.diagnostics()` and are not merged into parser diagnostics. A `ParseResult` contains a partial or complete `Program` plus immutable parser diagnostics; errors are never silently discarded.
+
+## Contextual validation
+
+The grammar does not encode function or loop scope. After parsing, `Validator` checks that `return` occurs inside a function definition and that `break` and `continue` occur inside a `while` or `for` loop in the current function/program context. Function definitions start a fresh function context and do not inherit an outer loop context. These are semantic validation rules, not additional grammar productions.
+
+Validation diagnostics use `RETURN_OUTSIDE_FUNCTION`, `BREAK_OUTSIDE_LOOP`, and `CONTINUE_OUTSIDE_LOOP`. Name resolution, type checking, compilation, and execution are not part of this validation stage.
 
 ## AST source locations
 

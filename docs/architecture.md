@@ -18,7 +18,7 @@ The workspace is based on the official `NeoForgeMDKs/MDK-1.21.11-moddevgradle` m
 
 `dev.powerup.language` and `dev.powerup.language.ast` are JDK-only language-engine packages. They do not import Minecraft, NeoForge, logging, or other platform APIs. `dev.powerup.PowerUpMod` is the NeoForge adapter and entrypoint.
 
-The language engine currently provides lexical analysis, parsing, and an immutable AST. It does not execute programs or expose host filesystem access, process execution, Java reflection, arbitrary Java access, networking, or Minecraft world access. Future execution APIs must remain behind explicit capability boundaries and deterministic execution budgets.
+The language engine currently provides lexical analysis, parsing, an immutable AST, and contextual AST validation. It does not execute programs or expose host filesystem access, process execution, Java reflection, arbitrary Java access, networking, or Minecraft world access. Future execution APIs must remain behind explicit capability boundaries and deterministic execution budgets.
 
 ## Lexical model
 
@@ -108,6 +108,20 @@ Unsupported Python features are rejected explicitly. Keywords outside the suppor
 
 Statement parsing uses an internal failure signal to abandon only the malformed statement. Recovery synchronizes at `NEWLINE`, `DEDENT`, or `EOF`, preventing infinite loops and allowing unrelated later statements to be parsed. Top-level unexpected indentation and dedentation are reported and skipped. Compound-suite recovery can retain a partial body and continue with following statements. The resulting AST is therefore partial when diagnostics are present, never silently complete.
 
+## Contextual AST validation
+
+`Validator.validate(Ast.Program)` accepts the immutable AST and returns a `ValidationResult` containing an immutable list of `ValidationDiagnostic` values. The pipeline is lexer → parser → validator. Parser diagnostics and validation diagnostics remain separate layers.
+
+The validator performs deterministic depth-first traversal in source order and never mutates the AST. Each diagnostic uses the offending node's exact `SourceLocation` and one of these stable codes:
+
+- `RETURN_OUTSIDE_FUNCTION`: `return` appears outside every function definition.
+- `BREAK_OUTSIDE_LOOP`: `break` appears outside a `while` or `for` loop in the current function/program context.
+- `CONTINUE_OUTSIDE_LOOP`: `continue` appears outside a `while` or `for` loop in the current function/program context.
+
+Function definitions establish a fresh function context and reset the enclosing loop depth. Entering a loop increases the loop depth only for that function/program context. Nested functions therefore do not inherit an outer function's loop context, while loops inside a function are validated normally. If/elif/else branches preserve the enclosing context.
+
+`ValidationResult.hasErrors()` reports diagnostics, and `isValid()` reports a diagnostic-free result. Name resolution, undefined-variable detection, function-call resolution, type checking, type inference, bytecode generation, compilation, interpretation, virtual machines, runtime execution, device APIs, import resolution, schedulers, and resource budgeting are intentionally deferred.
+
 ## Build and test
 
 ```bash
@@ -124,7 +138,7 @@ CI=true ./gradlew test
 
 NeoForm's default Vineflower decompilation pipeline requests a 4 GiB heap. The `CI=true` pipeline skips Minecraft decompilation/recompilation and applies binary patches instead; GitHub Actions also uses this mode automatically. The trade-off is that Minecraft source jars are not generated in this mode.
 
-The lexer and parser tests run without launching Minecraft. `LexerTest` covers lexical behavior and the assignment/equality token correction. `ParserTest` inspects AST structure, precedence, nesting, immutability, diagnostics, recovery, and unsupported syntax.
+The lexer, parser, and validator tests run without launching Minecraft. `LexerTest` covers lexical behavior and the assignment/equality token correction. `ParserTest` inspects AST structure, precedence, nesting, immutability, diagnostics, recovery, and unsupported syntax. `AstLocationTest` checks exact source locations. `ValidatorTest` covers contextual return, break, and continue rules, nested scopes, deterministic diagnostics, and immutability.
 
 ## Current limitations
 
