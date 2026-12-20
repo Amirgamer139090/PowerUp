@@ -1,0 +1,546 @@
+package dev.powerup.language;
+
+import dev.powerup.language.ast.Ast.*;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+
+public final class Parser {
+    private final List<Token> tokens;
+    private final List<ParserDiagnostic> diagnostics = new ArrayList<>();
+    private int current;
+
+    private Parser(List<Token> tokens) {
+        List<Token> copy = new ArrayList<>(List.copyOf(tokens));
+        if (copy.isEmpty()) {
+            copy.add(new Token(TokenType.EOF, "", new SourceLocation(0, 1, 1)));
+        } else if (copy.get(copy.size() - 1).type() != TokenType.EOF) {
+            copy.add(new Token(TokenType.EOF, "", copy.get(copy.size() - 1).location()));
+        }
+        this.tokens = copy;
+    }
+
+    public static ParseResult parse(List<Token> tokens) {
+        Objects.requireNonNull(tokens, "tokens");
+        return new Parser(tokens).parseProgram();
+    }
+
+    private ParseResult parseProgram() {
+        List<Statement> statements = parseStatements(false);
+        Token eof = peek();
+        if (!check(TokenType.EOF)) {
+            report(eof, "UNEXPECTED_TOKEN", "Expected end of file.");
+            synchronize();
+        }
+        SourceLocation programLocation = statements.isEmpty() ? eof.location() : statements.get(0).location();
+        return new ParseResult(new Program(List.copyOf(statements), programLocation), List.copyOf(diagnostics));
+    }
+
+    private List<Statement> parseStatements(boolean insideBlock) {
+        List<Statement> statements = new ArrayList<>();
+        while (!check(TokenType.EOF)) {
+            if (match(TokenType.NEWLINE)) {
+                continue;
+            }
+            if (check(TokenType.DEDENT)) {
+                if (insideBlock) {
+                    break;
+                }
+                report(peek(), "UNEXPECTED_DEDENT", "Unexpected dedentation.");
+                advance();
+                continue;
+            }
+            if (check(TokenType.INDENT)) {
+                report(peek(), "UNEXPECTED_INDENT", "Unexpected indentation.");
+                advance();
+                synchronize();
+                continue;
+            }
+            if (check(TokenType.ELIF) || check(TokenType.ELSE)) {
+                report(peek(), "UNEXPECTED_TOKEN", "Unexpected '" + peek().lexeme() + "'.");
+                advance();
+                synchronize();
+                continue;
+            }
+
+            int before = current;
+            try {
+                statements.add(parseStatement());
+            } catch (ParseFailure ignored) {
+                synchronize();
+            }
+            if (current == before) {
+                report(peek(), "UNEXPECTED_TOKEN", "Parser could not make progress.");
+                advance();
+                synchronize();
+            }
+        }
+        return statements;
+    }
+
+    private Statement parseStatement() {
+        Token token = peek();
+        return switch (token.type()) {
+            case IDENTIFIER -> parseIdentifierStatement();
+            case INTEGER, FLOAT, STRING, TRUE, FALSE, NONE, LPAREN, PLUS, MINUS, NOT -> parseExpressionStatement();
+            case RETURN -> parseReturn();
+            case BREAK -> parseBreak();
+            case CONTINUE -> parseContinue();
+            case PASS -> parsePass();
+            case IF -> parseIf();
+            case WHILE -> parseWhile();
+            case FOR -> parseFor();
+            case DEF -> parseFunctionDefinition();
+            case CLASS, IMPORT, FROM, AS, TRY, EXCEPT, FINALLY, RAISE, WITH, LAMBDA, YIELD, GLOBAL,
+                    NONLOCAL, ASSERT, DEL, IN, IS, LBRACKET, LBRACE, AT ->
+                    throw unsupported(token, "Unsupported syntax '" + token.lexeme() + "'.");
+            default -> throw unexpected(token);
+        };
+    }
+
+    private Statement parseIdentifierStatement() {
+        rejectUnsupportedSoftKeyword(peek());
+        if (peek(1).type() == TokenType.ASSIGN) {
+            Name target = parseName();
+            advance();
+            Expression value = parseExpression();
+            expectStatementEnd();
+            return new Assignment(target, value, target.location());
+        }
+        if (isAssignmentOperator(peek(1).type())) {
+            throw unsupported(peek(1), "Only plain identifier assignment is supported.");
+        }
+        return parseExpressionStatement();
+    }
+
+    private Statement parseExpressionStatement() {
+        Expression expression = parseExpression();
+        if (check(TokenType.ASSIGN) || isAssignmentOperator(peek().type())) {
+            throw unsupported(peek(), "Assignment targets must be identifiers.");
+        }
+        expectStatementEnd();
+        return new ExpressionStatement(expression, expression.location());
+    }
+
+    private Statement parseReturn() {
+        Token returnToken = advance();
+        Optional<Expression> value = Optional.empty();
+        if (!check(TokenType.NEWLINE)) {
+            value = Optional.of(parseExpression());
+        }
+        expectStatementEnd();
+        return new ReturnStatement(value, returnToken.location());
+    }
+
+    private Statement parseBreak() {
+        Token token = advance();
+        expectStatementEnd();
+        return new BreakStatement(token.location());
+    }
+
+    private Statement parseContinue() {
+        Token token = advance();
+        expectStatementEnd();
+        return new ContinueStatement(token.location());
+    }
+
+    private Statement parsePass() {
+        Token token = advance();
+        expectStatementEnd();
+        return new PassStatement(token.location());
+    }
+
+    private Statement parseIf() {
+        Token ifToken = advance();
+        Expression condition = parseExpression();
+        List<Statement> thenBody = parseSuite();
+        List<ElifBranch> elifBranches = new ArrayList<>();
+        while (check(TokenType.ELIF)) {
+            Token elifToken = advance();
+            Expression elifCondition = parseExpression();
+            List<Statement> body = parseSuite();
+            elifBranches.add(new ElifBranch(elifCondition, body, elifToken.location()));
+        }
+        List<Statement> elseBody = List.of();
+        if (check(TokenType.ELSE)) {
+            advance();
+            elseBody = parseSuite();
+        }
+        return new IfStatement(condition, thenBody, elifBranches, elseBody, ifToken.location());
+    }
+
+    private Statement parseWhile() {
+        Token whileToken = advance();
+        Expression condition = parseExpression();
+        List<Statement> body = parseSuite();
+        return new WhileStatement(condition, body, whileToken.location());
+    }
+
+    private Statement parseFor() {
+        Token forToken = advance();
+        Name target = parseName();
+        expect(TokenType.IN, "EXPECTED_IN", "Expected 'in' after the for-loop target.");
+        Expression iterable = parseExpression();
+        List<Statement> body = parseSuite();
+        return new ForStatement(target, iterable, body, forToken.location());
+    }
+
+    private Statement parseFunctionDefinition() {
+        Token defToken = advance();
+        Name name = parseName();
+        expect(TokenType.LPAREN, "EXPECTED_TOKEN", "Expected '(' after the function name.");
+        List<Name> parameters = new ArrayList<>();
+        Set<String> parameterNames = new HashSet<>();
+        if (!check(TokenType.RPAREN)) {
+            while (true) {
+                if (check(TokenType.EOF)) {
+                    throw fail(peek(), "EXPECTED_CLOSING_PARENTHESIS", "Expected ')' after function parameters.");
+                }
+                if (!check(TokenType.IDENTIFIER)) {
+                    throw fail(peek(), "INVALID_PARAMETER", "Function parameters must be identifiers.");
+                }
+                Name parameter = parseName();
+                if (!parameterNames.add(parameter.name())) {
+                    throw fail(peek(), "INVALID_PARAMETER", "Duplicate function parameter '" + parameter.name() + "'.");
+                }
+                parameters.add(parameter);
+                if (!match(TokenType.COMMA)) {
+                    break;
+                }
+                if (check(TokenType.RPAREN)) {
+                    throw fail(peek(), "INVALID_PARAMETER", "Trailing commas in parameter lists are not supported.");
+                }
+            }
+        }
+        expect(TokenType.RPAREN, "EXPECTED_CLOSING_PARENTHESIS", "Expected ')' after function parameters.");
+        List<Statement> body = parseSuite();
+        return new FunctionDefinition(name, parameters, body, defToken.location());
+    }
+
+    private List<Statement> parseSuite() {
+        if (!check(TokenType.COLON)) {
+            report(peek(), "EXPECTED_COLON", "Expected ':' after the compound statement header.");
+            synchronize();
+            if (!match(TokenType.INDENT)) {
+                return List.of();
+            }
+        } else {
+            advance();
+            if (!match(TokenType.NEWLINE)) {
+                report(peek(), "EXPECTED_NEWLINE", "Expected a newline after ':'.");
+                synchronize();
+                return List.of();
+            }
+            if (!match(TokenType.INDENT)) {
+                report(peek(), "UNEXPECTED_INDENT", "Expected an indented block.");
+                return List.of();
+            }
+        }
+        return parseIndentedBody();
+    }
+
+    private List<Statement> parseIndentedBody() {
+        List<Statement> body = parseStatements(true);
+        if (body.isEmpty()) {
+            report(peek(), "EXPECTED_STATEMENT", "Expected at least one statement in the block.");
+        }
+        if (match(TokenType.DEDENT)) {
+            return body;
+        }
+        if (check(TokenType.EOF)) {
+            report(peek(), "EXPECTED_DEDENT", "Expected the end of the indented block.");
+            return body;
+        }
+        report(peek(), "EXPECTED_DEDENT", "Expected the end of the indented block.");
+        synchronize();
+        return body;
+    }
+
+    private Expression parseExpression() {
+        return parseOr();
+    }
+
+    private Expression parseOr() {
+        Expression expression = parseAnd();
+        while (check(TokenType.OR)) {
+            Token operator = advance();
+            Expression right = parseAnd();
+            expression = new BinaryExpression(expression, BinaryOperator.OR, right, operator.location());
+        }
+        return expression;
+    }
+
+    private Expression parseAnd() {
+        Expression expression = parseNot();
+        while (check(TokenType.AND)) {
+            Token operator = advance();
+            Expression right = parseNot();
+            expression = new BinaryExpression(expression, BinaryOperator.AND, right, operator.location());
+        }
+        return expression;
+    }
+
+    private Expression parseNot() {
+        if (check(TokenType.NOT)) {
+            Token operator = advance();
+            return new UnaryExpression(UnaryOperator.NOT, parseNot(), operator.location());
+        }
+        return parseComparison();
+    }
+
+    private Expression parseComparison() {
+        Expression expression = parseAdditive();
+        if (isComparisonOperator(peek().type())) {
+            Token operator = advance();
+            Expression right = parseAdditive();
+            expression = new ComparisonExpression(expression, comparisonOperator(operator.type()), right,
+                    operator.location());
+            if (isComparisonOperator(peek().type()) || check(TokenType.IS) || check(TokenType.IN)) {
+                throw unsupported(peek(), "Chained or identity comparisons are not supported.");
+            }
+        } else if (check(TokenType.IS) || check(TokenType.IN)) {
+            throw unsupported(peek(), "Identity and membership expressions are not supported.");
+        }
+        return expression;
+    }
+
+    private Expression parseAdditive() {
+        Expression expression = parseMultiplicative();
+        while (check(TokenType.PLUS) || check(TokenType.MINUS)) {
+            Token operator = advance();
+            Expression right = parseMultiplicative();
+            BinaryOperator binaryOperator = operator.type() == TokenType.PLUS
+                    ? BinaryOperator.PLUS : BinaryOperator.MINUS;
+            expression = new BinaryExpression(expression, binaryOperator, right, operator.location());
+        }
+        return expression;
+    }
+
+    private Expression parseMultiplicative() {
+        Expression expression = parseUnary();
+        while (check(TokenType.STAR) || check(TokenType.SLASH) || check(TokenType.SLASH_SLASH)
+                || check(TokenType.PERCENT)) {
+            Token operator = advance();
+            Expression right = parseUnary();
+            BinaryOperator binaryOperator = switch (operator.type()) {
+                case STAR -> BinaryOperator.STAR;
+                case SLASH -> BinaryOperator.SLASH;
+                case SLASH_SLASH -> BinaryOperator.SLASH_SLASH;
+                case PERCENT -> BinaryOperator.PERCENT;
+                default -> throw new IllegalStateException("Unexpected multiplicative operator");
+            };
+            expression = new BinaryExpression(expression, binaryOperator, right, operator.location());
+        }
+        return expression;
+    }
+
+    private Expression parseUnary() {
+        if (check(TokenType.PLUS) || check(TokenType.MINUS)) {
+            Token operator = advance();
+            UnaryOperator unaryOperator = operator.type() == TokenType.PLUS
+                    ? UnaryOperator.PLUS : UnaryOperator.MINUS;
+            return new UnaryExpression(unaryOperator, parseUnary(), operator.location());
+        }
+        return parseExponentiation();
+    }
+
+    private Expression parseExponentiation() {
+        Expression expression = parsePostfix();
+        if (check(TokenType.STAR_STAR)) {
+            Token operator = advance();
+            Expression right = parseUnary();
+            return new BinaryExpression(expression, BinaryOperator.STAR_STAR, right, operator.location());
+        }
+        return expression;
+    }
+
+    private Expression parsePostfix() {
+        Expression expression = parsePrimary();
+        while (true) {
+            if (match(TokenType.DOT)) {
+                Token attribute = expect(TokenType.IDENTIFIER, "EXPECTED_ATTRIBUTE",
+                        "Expected an attribute name after '.'.");
+                expression = new AttributeAccess(expression, new Name(attribute.lexeme(), attribute.location()),
+                        attribute.location());
+            } else if (match(TokenType.LPAREN)) {
+                List<Expression> arguments = parseArguments();
+                expression = new FunctionCall(expression, arguments, expression.location());
+            } else {
+                return expression;
+            }
+        }
+    }
+
+    private List<Expression> parseArguments() {
+        List<Expression> arguments = new ArrayList<>();
+        if (match(TokenType.RPAREN)) {
+            return arguments;
+        }
+        while (true) {
+            if (check(TokenType.STAR) || check(TokenType.STAR_STAR)) {
+                throw unsupported(peek(), "Variadic arguments are not supported.");
+            }
+            Expression argument = parseExpression();
+            if (check(TokenType.ASSIGN)) {
+                throw unsupported(peek(), "Keyword arguments are not supported.");
+            }
+            arguments.add(argument);
+            if (match(TokenType.COMMA)) {
+                if (check(TokenType.RPAREN)) {
+                    throw fail(peek(), "EXPECTED_EXPRESSION", "Expected an argument after ','.");
+                }
+                continue;
+            }
+            expect(TokenType.RPAREN, "EXPECTED_CLOSING_PARENTHESIS", "Expected ')' after function arguments.");
+            return arguments;
+        }
+    }
+
+    private Expression parsePrimary() {
+        Token token = peek();
+        return switch (token.type()) {
+            case INTEGER -> new Literal(LiteralKind.INTEGER, advance().lexeme(), token.location());
+            case FLOAT -> new Literal(LiteralKind.FLOAT, advance().lexeme(), token.location());
+            case STRING -> new Literal(LiteralKind.STRING, advance().lexeme(), token.location());
+            case TRUE -> new Literal(LiteralKind.TRUE, advance().lexeme(), token.location());
+            case FALSE -> new Literal(LiteralKind.FALSE, advance().lexeme(), token.location());
+            case NONE -> new Literal(LiteralKind.NONE, advance().lexeme(), token.location());
+            case IDENTIFIER -> {
+                rejectUnsupportedSoftKeyword(token);
+                yield parseName();
+            }
+            case LPAREN -> parseParenthesizedExpression();
+            case LBRACKET, LBRACE -> throw unsupported(token, "List and dictionary literals are not supported.");
+            case CLASS, LAMBDA, YIELD -> throw unsupported(token, "Unsupported expression '" + token.lexeme() + "'.");
+            default -> throw fail(token, "EXPECTED_EXPRESSION", "Expected an expression.");
+        };
+    }
+
+    private Expression parseParenthesizedExpression() {
+        advance();
+        if (check(TokenType.RPAREN)) {
+            throw fail(peek(), "EXPECTED_EXPRESSION", "Expected an expression inside parentheses.");
+        }
+        Expression expression = parseExpression();
+        expect(TokenType.RPAREN, "EXPECTED_CLOSING_PARENTHESIS", "Expected ')' after the expression.");
+        return expression;
+    }
+
+    private Name parseName() {
+        Token token = expect(TokenType.IDENTIFIER, "EXPECTED_IDENTIFIER", "Expected an identifier.");
+        return new Name(token.lexeme(), token.location());
+    }
+
+    private void expectStatementEnd() {
+        if (!match(TokenType.NEWLINE)) {
+            throw fail(peek(), "EXPECTED_NEWLINE", "Expected a newline after the statement.");
+        }
+    }
+
+    private Token expect(TokenType type, String code, String message) {
+        if (check(type)) {
+            return advance();
+        }
+        throw fail(peek(), code, message);
+    }
+
+    private void synchronize() {
+        while (!check(TokenType.EOF)) {
+            if (match(TokenType.NEWLINE)) {
+                return;
+            }
+            if (check(TokenType.DEDENT)) {
+                return;
+            }
+            advance();
+        }
+    }
+
+    private boolean match(TokenType type) {
+        if (!check(type)) {
+            return false;
+        }
+        advance();
+        return true;
+    }
+
+    private boolean check(TokenType type) {
+        return peek().type() == type;
+    }
+
+    private Token advance() {
+        Token token = peek();
+        if (!check(TokenType.EOF)) {
+            current++;
+        }
+        return token;
+    }
+
+    private Token peek() {
+        return tokens.get(current);
+    }
+
+    private Token peek(int distance) {
+        return tokens.get(Math.min(current + distance, tokens.size() - 1));
+    }
+
+    private void rejectUnsupportedSoftKeyword(Token token) {
+        if (token.lexeme().equals("async") || token.lexeme().equals("await")) {
+            throw unsupported(token, "Async and await syntax are not supported.");
+        }
+    }
+
+    private void report(Token token, String code, String message) {
+        diagnostics.add(new ParserDiagnostic(token.location(), code, message));
+    }
+
+    private ParseFailure fail(Token token, String code, String message) {
+        report(token, code, message);
+        return new ParseFailure();
+    }
+
+    private ParseFailure unexpected(Token token) {
+        return fail(token, "UNEXPECTED_TOKEN", "Unexpected token '" + token.lexeme() + "'.");
+    }
+
+    private ParseFailure unsupported(Token token, String message) {
+        return fail(token, "UNSUPPORTED_SYNTAX", message);
+    }
+
+    private static boolean isComparisonOperator(TokenType type) {
+        return switch (type) {
+            case EQUAL_EQUAL, NOT_EQUAL, LESS, LESS_EQUAL, GREATER, GREATER_EQUAL -> true;
+            default -> false;
+        };
+    }
+
+    private static ComparisonOperator comparisonOperator(TokenType type) {
+        return switch (type) {
+            case EQUAL_EQUAL -> ComparisonOperator.EQUAL_EQUAL;
+            case NOT_EQUAL -> ComparisonOperator.NOT_EQUAL;
+            case LESS -> ComparisonOperator.LESS;
+            case LESS_EQUAL -> ComparisonOperator.LESS_EQUAL;
+            case GREATER -> ComparisonOperator.GREATER;
+            case GREATER_EQUAL -> ComparisonOperator.GREATER_EQUAL;
+            default -> throw new IllegalArgumentException("Not a comparison operator");
+        };
+    }
+
+    private static boolean isAssignmentOperator(TokenType type) {
+        return switch (type) {
+            case PLUS_EQUAL, MINUS_EQUAL, STAR_EQUAL, SLASH_EQUAL, PERCENT_EQUAL, STAR_STAR_EQUAL,
+                    SLASH_SLASH_EQUAL, AMPERSAND_EQUAL, PIPE_EQUAL, CARET_EQUAL, LEFT_SHIFT_EQUAL,
+                    RIGHT_SHIFT_EQUAL, AT_EQUAL, WALRUS -> true;
+            default -> false;
+        };
+    }
+
+    private static final class ParseFailure extends RuntimeException {
+        private ParseFailure() {
+            super(null, null, false, false);
+        }
+    }
+}
