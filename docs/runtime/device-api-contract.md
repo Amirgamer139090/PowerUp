@@ -1,0 +1,108 @@
+# Power Up! device API and capability contract
+
+> **Status:** the platform-independent device model, capability checks, host adapter interfaces, fixed operation bindings, deterministic test adapter, scheduler integration, storage integration, and device checkpoint/restore are implemented in `dev.powerup.runtime.device`. Guest source imports and `LOAD_ATTR` device access are not implemented; PBC v1.0 and the grammar are unchanged. No Minecraft, NeoForge, world, robot, machine, sensor, network-transport, or other real device adapter is implemented.
+
+## 1. Execution and trust boundary
+
+The implemented host-side path is:
+
+```text
+DeviceExecutionContext (one scheduler task and one assigned device)
+    -> DeviceBindingRegistry (versioned operation definitions)
+    -> fixed DeviceOperationDispatcher
+    -> explicit host DeviceAdapter interface
+    -> future NeoForge/device integration boundary
+```
+
+The scheduler task owns the actual `VmExecutionSession` and its VM context. `DeviceExecutionContext` is a capability wrapper around that task; it does not create a second VM or share another task's session. Device adapters are host-side objects and are never inserted into the guest value model. Guest values crossing a binding are restricted to safe runtime values; host references, closures, iterators, and arbitrary Java objects are rejected, including values nested in lists and dictionaries.
+
+The current language has no implemented module import statement, and `LOAD_ATTR` remains denied. Consequently, the binding registry is a host integration contract, not a claim that guest programs can already import `powerup.*` modules. No new syntax or opcode is introduced in M15.
+
+## 2. Device identity and lifecycle
+
+A `DeviceMetadata` value contains:
+
+- stable `DeviceId` and `ProgramId` values with bounded identifier syntax;
+- device type, display name, API version, operational state, supported capabilities, and resource profile;
+- no Java object identity, block position, host path, or adapter reference.
+
+`DeviceRegistry` provides deterministic lookup and registration. Duplicate identifiers are rejected, including identifiers retained in `REMOVED` state. Removal invalidates the adapter reference; unavailable and removed devices cannot be invoked. Registry metadata and adapter metadata must agree on identity, type, API version, and exposed capabilities. Device state and capability changes are checked again for every operation, so a retained host context cannot bypass revocation.
+
+API versions use explicit major/minor values. The standard bindings use `1.0`; a device or module version mismatch produces `DEVICE_API_VERSION_MISMATCH` rather than guessing compatibility.
+
+## 3. Capability security
+
+Capabilities are `system`, `time`, `energy`, `machine`, `sensor`, `robot`, `network`, and `storage`.
+
+- `CapabilityProfile.empty()` grants nothing.
+- A program grant is required in addition to the device exposing the capability.
+- Optional per-device grants further restrict a program's global grants.
+- Every operation declares its required capability. Device exposure alone never grants access.
+- `DeviceExecutionContext` has no guest grant operation. Host revocation changes the current profile or registry metadata, and the next operation is checked against the new state.
+- Each scheduler task has its own context, profile, device assignment, quota, and usage counters. Permissions and device references are not shared implicitly between tasks.
+
+`DeviceOperationResult` carries a status and structured `DeviceError`. Invalid arguments may be catchable guest errors. Permission denial, resource exhaustion, unavailable devices, unsupported operations, adapter/internal failures, and checkpoint violations are normalized as non-catchable security or host failures. Unexpected Java `Error` types are not converted into guest exceptions.
+
+## 4. Standard operation catalog
+
+All standard definitions use API version `1.0`. Arguments are positional and validated before adapter invocation. Costs are deterministic logical device-work units; they are separate from VM instruction budgets. `DeviceBindingRegistry` rejects unknown or relabeled definitions: a binding must exactly match the canonical operation's capability, version, signature, cost, and execution policy.
+
+| Module | Capability | Operations and signatures |
+| --- | --- | --- |
+| `powerup.system` | `system` | `info()`, `capabilities()`, `program()`, `diagnostics()` |
+| `powerup.time` | `time` | `logicalTime()`, `wait(durationTicks)`, `ticksToMillis(ticks)` |
+| `powerup.energy` | `energy` | `state()`, `extract(amount)`, `insert(amount)`, `transfer(targetDeviceId, amount)` |
+| `powerup.machine` | `machine` | `state()`, `start()`, `stop()`, `progress()`, `configure(key, value)` |
+| `powerup.sensor` | `sensor` | `read()` |
+| `powerup.robot` | `robot` | `move(dx, dy, dz)`, `orientation()`, `setOrientation(value)`, `inventory()`, `addItem(item, count)`, `status()` |
+| `powerup.network` | `network` | `send(targetDeviceId, payload)`, `receive()` |
+| `powerup.storage` | `storage` | `read(key)`, `write(key, value)`, `delete(key)`, `list(prefix)` |
+
+The host interfaces are `SystemDeviceAdapter`, `TimeDeviceAdapter`, `EnergyDeviceAdapter`, `MachineDeviceAdapter`, `SensorDeviceAdapter`, `RobotDeviceAdapter`, `NetworkDeviceAdapter`, and `StorageDeviceAdapter`. Their default methods return `UNSUPPORTED`; an adapter implements only the domains it actually supports. `DeviceOperationDispatcher` uses a fixed module/function switch, not reflection or arbitrary method lookup.
+
+### Domain rules
+
+- **System:** returns only device/program metadata and controlled diagnostics. Host environment variables, paths, processes, JVM internals, and arbitrary machine information are forbidden.
+- **Time:** uses scheduler logical time only. `wait` delegates to `Scheduler.waitFor` and returns the absolute logical deadline. It does not use wall-clock time or block a thread. `ticksToMillis` uses the deterministic conversion of 50 milliseconds per logical tick with checked arithmetic.
+- **Energy:** uses signed 64-bit integer energy units. Amounts must be non-negative; extraction/insertion, capacity, and per-transfer limits use exact checked arithmetic. `transfer(targetDeviceId, amount)` checks both source and destination transfer/capacity limits and applies the test adapter's debit and credit together; an invalid transfer changes neither endpoint. The destination must be a distinct registered, available device with a compatible API version, an energy adapter, and an energy grant for the calling program.
+- **Machine:** exposes abstract state, start/stop, progress, and bounded configuration. It does not control a Minecraft machine.
+- **Sensor:** returns sensor identity (`sensorId`, `sensorType`), category, numeric value, validity, and sequence metadata. Sampling rate and sequence limits are deterministic. It does not inspect arbitrary world state.
+- **Robot:** uses abstract integer coordinates, orientation, and inventory limits. `status()` returns the device ID, current coordinates, orientation, and last action category. It performs no collision, movement, or world manipulation.
+- **Network:** uses logical device endpoints and bounded payloads. `send` revalidates the target's availability, API version, network adapter, exposure, and calling-program grant before delivery. `NetworkBus` is a deterministic in-memory test transport with FIFO delivery and sequence numbers. It is not TCP, UDP, DNS, Internet access, or a real communication adapter.
+- **Storage:** keys are resolved below the calling program's own `data/<programId>/...` namespace. Guest-supplied absolute paths, traversal, other namespaces, and other programs' keys are rejected. Reads/writes use `PersistentDataCodec`; replacements use the M14 generation-checked atomic storage protocol.
+
+## 5. Runtime quotas and failures
+
+`DeviceQuota` bounds operations, total work, cumulative argument and successful-result payload bytes, messages, and storage transferred bytes in both directions. `DeviceUsage` is an immutable snapshot of the current context's counters. Operation cost and argument payload are checked before adapter invocation; result safety and result size are checked before a result is returned, and the result is then charged to the cumulative quota. Counter arithmetic is checked for overflow. Charges are not rolled back when an adapter fails, because the operation may already have had side effects.
+
+A missing device/adapter returns `DEVICE_UNAVAILABLE`; an adapter that does not implement the requested domain returns `UNSUPPORTED`; an adapter runtime failure returns `ADAPTER_FAILURE` without exposing host exception text or objects. Reentrant device calls are rejected. Asynchronous operations, threads, executors, busy-waiting, and indefinite blocking are not implemented.
+
+## 6. Device checkpoints and storage
+
+`DeviceCheckpointManager` wraps the existing scheduler checkpoint bytes in a versioned `DVCKPT1` record. The record contains only:
+
+- scheduler task ID, program ID, device ID, and API version;
+- effective capability identifiers and scheduler logical time;
+- device usage counters and the opaque scheduler checkpoint payload.
+
+It does not serialize a live adapter, Java reference, host path, or pending host operation. `CheckpointStore` can store and restore these records through the bounded `checkpoint` namespace.
+
+Checkpoint creation is rejected during a device invocation or with any pending operation. Restoration validates the envelope and CRCs, expected program ownership, the nested scheduler checkpoint's task identity and logical time, current device availability and API version, current effective permissions, and current quotas before restoring the scheduler task. The device and adapter are resolved again from the registry; stale permissions or device references are not trusted. A fresh scheduler adopts the recorded logical time through the existing scheduler restore rules, while a non-fresh scheduler must have a compatible time base. Failed validation leaves the target scheduler unchanged.
+
+## 7. Implemented versus deferred
+
+Implemented:
+
+- immutable device/capability models and registry;
+- default-deny operation-time authorization and revocation;
+- fixed host-side operation bindings and structured results;
+- deterministic test adapter and in-memory network bus;
+- scheduler-time waits, per-task quotas, storage ownership, and device checkpoint/restore;
+- the NeoForge computer adapter (`dev.powerup.integration.neoforge.ComputerDeviceAdapter`), which exposes the `system`, `time`, `energy`, and `storage` domains of a real computer block entity through capability-checked host contexts, plus bounded server-tick execution of the owning scheduler task;
+- adversarial tests for permissions, numeric values, host references, quotas, corruption, and restore transactions.
+
+Deferred:
+
+- guest import syntax and VM `LOAD_ATTR` binding, so guest programs cannot yet invoke these device operations;
+- real robot, energy-network, machine, sensor, storage-device, and communication-device implementations;
+- world access beyond the computer block entity, host filesystem/network access, threads, executors, asynchronous event queues, and device side-effect recovery.
