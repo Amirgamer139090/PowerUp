@@ -1,0 +1,106 @@
+package dev.powerup.runtime.vm;
+
+import dev.powerup.runtime.pbc.PbcModule;
+import dev.powerup.runtime.pbc.PbcOpcode;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+final class VmModuleView {
+    private static final long NO_NAME = 0xFFFFFFFFL;
+    private static final Map<Integer, PbcOpcode> OPCODES = new HashMap<>();
+
+    static {
+        for (PbcOpcode opcode : PbcOpcode.values()) {
+            OPCODES.put(opcode.id(), opcode);
+        }
+    }
+
+    private final PbcModule module;
+    private final List<VmFunction> functions;
+    private final List<String> names;
+
+    private VmModuleView(PbcModule module, List<VmFunction> functions, List<String> names) {
+        this.module = module;
+        this.functions = List.copyOf(functions);
+        this.names = List.copyOf(names);
+    }
+
+    static VmModuleView decode(PbcModule module) {
+        byte[] code = module.instructionStream();
+        List<String> names = new ArrayList<>();
+        for (PbcModule.Text text : module.names()) {
+            names.add(new String(text.utf8(), StandardCharsets.UTF_8));
+        }
+        List<VmFunction> functions = new ArrayList<>();
+        long decodedCount = 0;
+        for (int functionId = 0; functionId < module.functions().size(); functionId++) {
+            PbcModule.Function metadata = module.functions().get(functionId);
+            int start = Math.toIntExact(metadata.codeOffset());
+            int end = Math.toIntExact(metadata.codeOffset() + metadata.codeLength());
+            if (start < 0 || end < start || end > code.length) {
+                throw new IllegalArgumentException("Invalid verified function code range");
+            }
+            List<VmInstruction> instructions = new ArrayList<>();
+            int offset = start;
+            while (offset < end) {
+                PbcOpcode opcode = OPCODES.get(code[offset] & 0xFF);
+                if (opcode == null) {
+                    throw new IllegalArgumentException("Unknown opcode in verified module");
+                }
+                int length = 1 + opcode.operandBytes();
+                if (length > end - offset) {
+                    throw new IllegalArgumentException("Truncated instruction in verified module");
+                }
+                long operand = 0;
+                for (int index = 0; index < opcode.operandBytes(); index++) {
+                    operand = (operand << 8) | (code[offset + 1 + index] & 0xFFL);
+                }
+                if (isSignedJump(opcode)) {
+                    operand = (int) operand;
+                }
+                instructions.add(new VmInstruction(opcode, operand, offset, length));
+                offset += length;
+            }
+            if (offset != end) {
+                throw new IllegalArgumentException("Function code range is not instruction aligned");
+            }
+            String name = metadata.nameIndex() == NO_NAME ? "<module>" : names.get((int) metadata.nameIndex());
+            VmFunction function = new VmFunction(functionId, name, metadata, instructions);
+            for (VmInstruction instruction : instructions) {
+                if (instruction.isJump()) {
+                    instruction.targetIndex(function.targetIndex(instruction));
+                }
+            }
+            functions.add(function);
+            decodedCount += instructions.size();
+        }
+        if (decodedCount != module.instructionCount()) {
+            throw new IllegalArgumentException("Decoded instruction count does not match the module");
+        }
+        return new VmModuleView(module, functions, names);
+    }
+
+    PbcModule module() {
+        return module;
+    }
+
+    List<VmFunction> functions() {
+        return functions;
+    }
+
+    VmFunction function(int id) {
+        return functions.get(id);
+    }
+
+    String name(long index) {
+        return names.get(Math.toIntExact(index));
+    }
+
+    private static boolean isSignedJump(PbcOpcode opcode) {
+        return opcode == PbcOpcode.JUMP || opcode == PbcOpcode.JUMP_IF_FALSE
+                || opcode == PbcOpcode.JUMP_IF_TRUE || opcode == PbcOpcode.FOR_ITER;
+    }
+}

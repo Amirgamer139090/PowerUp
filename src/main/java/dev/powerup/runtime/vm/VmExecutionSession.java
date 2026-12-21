@@ -1,0 +1,61 @@
+package dev.powerup.runtime.vm;
+
+import dev.powerup.runtime.Value;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+
+public final class VmExecutionSession {
+    private final VmExecutionContext context;
+    private VmExecutionResult terminalResult;
+
+    VmExecutionSession(VmExecutionContext context) {
+        this.context = Objects.requireNonNull(context, "context");
+    }
+
+    VmExecutionContext context() {
+        return context;
+    }
+
+    public VmExecutionSlice runSlice(int maxInstructions) {
+        VmExecutionSlice slice = context.runSlice(maxInstructions);
+        if (slice.isTerminal()) {
+            terminalResult = slice.result().orElse(null);
+        }
+        return slice;
+    }
+
+    public Optional<VmExecutionResult> result() {
+        return Optional.ofNullable(terminalResult);
+    }
+
+    public void requestCancellation() {
+        context.requestCancellation();
+    }
+
+    public boolean cancellationRequested() {
+        return context.cancellationRequested();
+    }
+
+    public boolean isTerminated() {
+        return context.isTerminated();
+    }
+
+    public Map<String, Value> globalsSnapshot() {
+        return Collections.unmodifiableMap(new LinkedHashMap<>(context.snapshotGlobals()));
+    }
+
+    public VmCheckpointResult checkpoint(VmCheckpointProfile profile) {
+        return VmCheckpointCodec.encode(this, profile);
+    }
+
+    public void collectGarbage() {
+        context.collectGarbage();
+    }
+
+    public void release() {
+        context.release();
+    }
+}
