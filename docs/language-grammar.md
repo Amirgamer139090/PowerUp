@@ -1,5 +1,7 @@
 # Power Up! language grammar
 
+> **Implementation status:** the EBNF in this document describes the grammar currently implemented by `dev.powerup.language.Parser`. Target language-v1 semantics and planned syntax extensions are documented separately and are not accepted by the current parser. See the [language specification](language-specification.md).
+
 This document describes the grammar implemented by `dev.powerup.language.Parser`. It is a deliberately small Python-inspired subset, not the complete Python grammar.
 
 ## Notation
@@ -17,6 +19,7 @@ statement            ::= simple_statement NEWLINE
 simple_statement     ::= assignment
                        | expression_statement
                        | return_statement
+                       | raise_statement
                        | break_statement
                        | continue_statement
                        | pass_statement
@@ -24,6 +27,7 @@ simple_statement     ::= assignment
 assignment           ::= IDENTIFIER "=" expression
 expression_statement ::= expression
 return_statement     ::= "return" expression?
+raise_statement      ::= "raise" expression
 break_statement      ::= "break"
 continue_statement   ::= "continue"
 pass_statement       ::= "pass"
@@ -40,6 +44,7 @@ compound_statement   ::= if_statement
                        | while_statement
                        | for_statement
                        | function_definition
+                       | try_statement
 
 if_statement         ::= "if" expression suite
                          ("elif" expression suite)*
@@ -50,6 +55,10 @@ while_statement      ::= "while" expression suite
 for_statement        ::= "for" IDENTIFIER "in" expression suite
 
 function_definition  ::= "def" IDENTIFIER "(" parameters? ")" suite
+
+try_statement        ::= "try" suite (except_clause)+ ("else" suite)? ("finally" suite)?
+                       | "try" suite "finally" suite
+except_clause        ::= "except" (IDENTIFIER ("as" IDENTIFIER)?)? suite
 
 parameters           ::= IDENTIFIER ("," IDENTIFIER)*
 
@@ -119,14 +128,56 @@ The following are diagnosed as unsupported rather than silently accepted:
 - list and dictionary literals, comprehensions, and generator expressions
 - classes, decorators, lambdas, and `yield`
 - `async` and `await` syntax
-- exception-handling statements and arbitrary imports
+- bare `raise`, custom exception classes, exception groups, chained-exception syntax, and arbitrary imports
 - keyword arguments and variadic call arguments
 - augmented assignments and non-identifier assignment targets
 - chained comparisons and `is`/`in` expressions
 - trailing commas in parameter or argument lists
 - triple-quoted strings and explicit backslash line continuation
 
-Other lexer keywords outside this grammar remain lexical tokens for forward compatibility, but the parser rejects them when used as unsupported syntax.
+Other lexer keywords outside this grammar remain lexical tokens for forward compatibility, but the parser rejects them when used as unsupported syntax. This list describes current parser behavior; the planned extensions below are not exceptions to it. Source-level `yield` remains unsupported; the scheduler API can execute a verified in-memory PBC module containing the `YIELD` opcode without adding language syntax.
+
+## Planned language v1 extensions (not implemented)
+
+The following EBNF-like fragments describe **target syntax only**. They are not accepted by the current `Parser`, do not have corresponding AST nodes yet, and must not be read as implemented behavior. The semantic contracts are in the [language specification](language-specification.md) and [runtime documentation index](runtime/README.md).
+
+### Collections, subscription, and slicing
+
+```ebnf
+list_literal         ::= "[" (expression ("," expression)*)? "]"
+dict_literal         ::= "{" (dict_entry ("," dict_entry)*)? "}"
+dict_entry           ::= expression ":" expression
+subscript_expression ::= postfix "[" expression "]"
+slice_expression     ::= postfix "[" expression? ":" expression? (":" expression)? "]"
+item_assignment      ::= subscript_expression "=" expression
+```
+
+These productions require new AST forms, parser integration, validation, and bounded runtime collection support. The current identifier-only assignment rule remains unchanged until that work is complete.
+
+### Identity comparisons
+
+```ebnf
+identity_comparison  ::= comparison ("is" | "is" "not") comparison
+```
+
+Identity syntax requires an AST/operator extension and runtime identity semantics. The existing lexer already has an `IS` token, but the current parser rejects identity and chained comparisons. Other membership uses of `in` remain unsupported unless separately specified.
+
+### Allow-list imports
+
+```ebnf
+import_statement     ::= "import" dotted_name ("as" IDENTIFIER)?
+                       | "from" dotted_name "import" import_names
+dotted_name          ::= IDENTIFIER ("." IDENTIFIER)*
+import_names         ::= IDENTIFIER ("as" IDENTIFIER)? ("," IDENTIFIER ("as" IDENTIFIER)?)*
+```
+
+This is planned syntax for the allow-list registry only. Arbitrary imports, Java package imports, dynamic host imports, and package downloads remain forbidden. Parser/AST work must be accompanied by module identity, version, and capability checks.
+
+### Advanced exception features
+
+The implemented `try`/`except`/`else`/`finally` and expression-`raise` productions above are not planned syntax. Bare `raise`, custom exception classes, multiple inheritance, exception groups, chained-exception syntax, and arbitrary dynamic exception types remain unimplemented or excluded. See the [exception model](runtime/exception-model.md) for the supported hierarchy and diagnostics.
+
+Nested function syntax, compile-time name resolution with capture metadata, supported-subset closure bytecode emission, and bounded-VM closure execution with shared cells are implemented. `range` has a lazy runtime iterable implementation, so existing `for` syntax can execute it. `global` and `nonlocal` remain excluded from v1. The parser accepts unary `+`, but the current PBC compiler reports `UNSUPPORTED_AST` for it because the v1 instruction set has no faithful unary-plus lowering.
 
 ## Parser API and diagnostics
 

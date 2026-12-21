@@ -72,6 +72,16 @@ public final class Validator {
                 }
                 case WhileStatement whileStatement -> validateStatements(whileStatement.body(), context.loopContext());
                 case ForStatement forStatement -> validateStatements(forStatement.body(), context.loopContext());
+                case TryStatement tryStatement -> {
+                    validateStatements(tryStatement.body(), context);
+                    for (ExceptClause handler : tryStatement.handlers()) {
+                        validateStatements(handler.body(), context);
+                    }
+                    validateStatements(tryStatement.elseBody(), context);
+                    validateStatements(tryStatement.finallyBody(), context);
+                }
+                case RaiseStatement ignored -> {
+                }
                 case Assignment ignored -> {
                 }
                 case ExpressionStatement ignored -> {

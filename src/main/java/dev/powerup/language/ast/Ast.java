@@ -9,12 +9,13 @@ public final class Ast {
     private Ast() {
     }
 
-    public sealed interface Node permits Program, Statement, Expression, ElifBranch {
+    public sealed interface Node permits Program, Statement, Expression, ElifBranch, ExceptClause {
         SourceLocation location();
     }
 
     public sealed interface Statement extends Node permits Assignment, ExpressionStatement, FunctionDefinition,
-            IfStatement, WhileStatement, ForStatement, ReturnStatement, BreakStatement, ContinueStatement, PassStatement {
+            IfStatement, WhileStatement, ForStatement, ReturnStatement, BreakStatement, ContinueStatement, PassStatement,
+            TryStatement, RaiseStatement {
     }
 
     public sealed interface Expression extends Node permits Literal, Name, UnaryExpression, BinaryExpression,
@@ -148,6 +149,34 @@ public final class Ast {
 
     public record PassStatement(SourceLocation location) implements Statement {
         public PassStatement {
+            location = required(location);
+        }
+    }
+
+    public record TryStatement(List<Statement> body, List<ExceptClause> handlers, List<Statement> elseBody,
+            List<Statement> finallyBody, SourceLocation location) implements Statement {
+        public TryStatement {
+            body = immutableList(body);
+            handlers = immutableList(handlers);
+            elseBody = immutableList(elseBody);
+            finallyBody = immutableList(finallyBody);
+            location = required(location);
+        }
+    }
+
+    public record ExceptClause(Optional<Name> exceptionType, Optional<Name> binding, List<Statement> body,
+            SourceLocation location) implements Node {
+        public ExceptClause {
+            exceptionType = Objects.requireNonNull(exceptionType, "exceptionType");
+            binding = Objects.requireNonNull(binding, "binding");
+            body = immutableList(body);
+            location = required(location);
+        }
+    }
+
+    public record RaiseStatement(Expression value, SourceLocation location) implements Statement {
+        public RaiseStatement {
+            value = required(value);
             location = required(location);
         }
     }

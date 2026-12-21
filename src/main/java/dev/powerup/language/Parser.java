@@ -94,7 +94,9 @@ public final class Parser {
             case WHILE -> parseWhile();
             case FOR -> parseFor();
             case DEF -> parseFunctionDefinition();
-            case CLASS, IMPORT, FROM, AS, TRY, EXCEPT, FINALLY, RAISE, WITH, LAMBDA, YIELD, GLOBAL,
+            case TRY -> parseTry();
+            case RAISE -> parseRaise();
+            case CLASS, IMPORT, FROM, AS, EXCEPT, FINALLY, WITH, LAMBDA, YIELD, GLOBAL,
                     NONLOCAL, ASSERT, DEL, IN, IS, LBRACKET, LBRACE, AT ->
                     throw unsupported(token, "Unsupported syntax '" + token.lexeme() + "'.");
             default -> throw unexpected(token);
@@ -186,6 +188,57 @@ public final class Parser {
         Expression iterable = parseExpression();
         List<Statement> body = parseSuite();
         return new ForStatement(target, iterable, body, forToken.location());
+    }
+
+    private Statement parseTry() {
+        Token tryToken = advance();
+        List<Statement> body = parseSuite();
+        List<ExceptClause> handlers = new ArrayList<>();
+        while (check(TokenType.EXCEPT)) {
+            Token exceptToken = advance();
+            Optional<Name> exceptionType = Optional.empty();
+            Optional<Name> binding = Optional.empty();
+            if (!check(TokenType.COLON)) {
+                if (!check(TokenType.IDENTIFIER)) {
+                    throw fail(exceptToken, "INVALID_EXCEPT_CLAUSE", "Expected an exception type after 'except'.");
+                }
+                exceptionType = Optional.of(parseName());
+                if (match(TokenType.AS)) {
+                    if (!check(TokenType.IDENTIFIER)) {
+                        throw fail(peek(), "INVALID_EXCEPT_CLAUSE", "Expected an identifier after 'as'.");
+                    }
+                    binding = Optional.of(parseName());
+                }
+            }
+            handlers.add(new ExceptClause(exceptionType, binding, parseSuite(), exceptToken.location()));
+        }
+        List<Statement> elseBody = List.of();
+        if (check(TokenType.ELSE)) {
+            Token elseToken = advance();
+            if (handlers.isEmpty()) {
+                throw fail(elseToken, "ELSE_WITHOUT_EXCEPT", "An else suite requires an except clause.");
+            }
+            elseBody = parseSuite();
+        }
+        List<Statement> finallyBody = List.of();
+        if (check(TokenType.FINALLY)) {
+            advance();
+            finallyBody = parseSuite();
+        }
+        if (handlers.isEmpty() && finallyBody.isEmpty()) {
+            throw fail(tryToken, "INVALID_TRY_STATEMENT", "A try statement requires except or finally.");
+        }
+        return new TryStatement(body, handlers, elseBody, finallyBody, tryToken.location());
+    }
+
+    private Statement parseRaise() {
+        Token raiseToken = advance();
+        if (check(TokenType.NEWLINE) || check(TokenType.DEDENT) || check(TokenType.EOF)) {
+            throw unsupported(raiseToken, "Bare raise is not supported without an active-exception context.");
+        }
+        Expression value = parseExpression();
+        expectStatementEnd();
+        return new RaiseStatement(value, raiseToken.location());
     }
 
     private Statement parseFunctionDefinition() {

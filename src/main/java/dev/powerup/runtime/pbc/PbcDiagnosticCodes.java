@@ -1,0 +1,70 @@
+package dev.powerup.runtime.pbc;
+
+public final class PbcDiagnosticCodes {
+    public static final String VERSION_UNSUPPORTED = "PBC_VERSION_UNSUPPORTED";
+    public static final String HEADER_INVALID = "PBC_HEADER_INVALID";
+    public static final String FEATURE_UNSUPPORTED = "PBC_FEATURE_UNSUPPORTED";
+    public static final String FEATURE_MISMATCH = "PBC_FEATURE_MISMATCH";
+    public static final String SECTION_MISSING = "PBC_SECTION_MISSING";
+    public static final String SECTION_INVALID = "PBC_SECTION_INVALID";
+    public static final String SECTION_DUPLICATE = "PBC_SECTION_DUPLICATE";
+    public static final String SECTION_UNSUPPORTED = "PBC_SECTION_UNSUPPORTED";
+    public static final String FILE_LIMIT = "PBC_FILE_LIMIT";
+    public static final String COUNT_LIMIT = "PBC_COUNT_LIMIT";
+    public static final String METADATA_COUNT_MISMATCH = "PBC_METADATA_COUNT_MISMATCH";
+    public static final String CONSTANT_INVALID = "PBC_CONSTANT_INVALID";
+    public static final String CONSTANT_DUPLICATE = "PBC_CONSTANT_DUPLICATE";
+    public static final String CONSTANT_ORDER_INVALID = "PBC_CONSTANT_ORDER_INVALID";
+    public static final String CONSTANT_LIMIT = "PBC_CONSTANT_LIMIT";
+    public static final String NAME_INVALID = "PBC_NAME_INVALID";
+    public static final String NAME_DUPLICATE = "PBC_NAME_DUPLICATE";
+    public static final String NAME_ORDER_INVALID = "PBC_NAME_ORDER_INVALID";
+    public static final String NAME_LIMIT = "PBC_NAME_LIMIT";
+    public static final String FUNCTION_INVALID = "PBC_FUNCTION_INVALID";
+    public static final String FUNCTION_RANGE_INVALID = "PBC_FUNCTION_RANGE_INVALID";
+    public static final String FUNCTION_COUNT_LIMIT = "PBC_FUNCTION_COUNT_LIMIT";
+    public static final String FUNCTION_METADATA_INVALID = "PBC_FUNCTION_METADATA_INVALID";
+    public static final String SLOT_INVALID = "PBC_SLOT_INVALID";
+    public static final String CAPTURE_INVALID = "PBC_CAPTURE_INVALID";
+    public static final String GLOBAL_INVALID = "PBC_GLOBAL_INVALID";
+    public static final String BUILTIN_INVALID = "PBC_BUILTIN_INVALID";
+    public static final String MODULE_INVALID = "PBC_MODULE_INVALID";
+    public static final String MODULE_UNKNOWN = "PBC_MODULE_UNKNOWN";
+    public static final String MODULE_VERSION_UNSUPPORTED = "PBC_MODULE_VERSION_UNSUPPORTED";
+    public static final String CAPABILITY_UNAVAILABLE = "PBC_CAPABILITY_UNAVAILABLE";
+    public static final String CAPABILITY_NOT_GRANTED = "PBC_CAPABILITY_NOT_GRANTED";
+    public static final String OPCODE_UNKNOWN = "PBC_OPCODE_UNKNOWN";
+    public static final String OPERAND_TRUNCATED = "PBC_OPERAND_TRUNCATED";
+    public static final String INSTRUCTION_TRAILING = "PBC_INSTRUCTION_TRAILING";
+    public static final String INSTRUCTION_COUNT_MISMATCH = "PBC_INSTRUCTION_COUNT_MISMATCH";
+    public static final String INSTRUCTION_LIMIT = "PBC_INSTRUCTION_LIMIT";
+    public static final String INSTRUCTION_INVALID = "PBC_INSTRUCTION_INVALID";
+    public static final String REFERENCE_INVALID = "PBC_REFERENCE_INVALID";
+    public static final String JUMP_INVALID = "PBC_JUMP_INVALID";
+    public static final String JUMP_OVERFLOW = "PBC_JUMP_OVERFLOW";
+    public static final String CFG_INVALID = "PBC_CFG_INVALID";
+    public static final String STACK_UNDERFLOW = "PBC_STACK_UNDERFLOW";
+    public static final String STACK_MERGE = "PBC_STACK_MERGE";
+    public static final String STACK_LIMIT = "PBC_STACK_LIMIT";
+    public static final String MAX_STACK_MISMATCH = "PBC_MAX_STACK_MISMATCH";
+    public static final String UNREACHABLE_INSTRUCTION = "PBC_UNREACHABLE_INSTRUCTION";
+    public static final String TERMINAL_INVALID = "PBC_TERMINAL_INVALID";
+    public static final String EXCEPTION_INVALID = "PBC_EXCEPTION_INVALID";
+    public static final String EXCEPTION_RANGE_INVALID = "PBC_EXCEPTION_RANGE_INVALID";
+    public static final String EXCEPTION_NESTING = "PBC_EXCEPTION_NESTING";
+    public static final String EXCEPTION_HANDLER_STACK = "PBC_EXCEPTION_HANDLER_STACK";
+    public static final String EXCEPTION_SETUP_INVALID = "PBC_EXCEPTION_SETUP_INVALID";
+    public static final String RESOURCE_LIMIT = "PBC_RESOURCE_LIMIT";
+    public static final String SECURITY_UNSUPPORTED = "PBC_SECURITY_UNSUPPORTED";
+    public static final String MAGIC_INVALID = "PBC_MAGIC_INVALID";
+    public static final String TRUNCATED = "PBC_TRUNCATED";
+    public static final String CRC_MISMATCH = "PBC_CRC_MISMATCH";
+    public static final String UTF8_INVALID = "PBC_UTF8_INVALID";
+    public static final String CODEC_LIMIT = "PBC_CODEC_LIMIT";
+    public static final String DECODE_INVALID = "PBC_DECODE_INVALID";
+    public static final String ENCODE_INVALID = "PBC_ENCODE_INVALID";
+    public static final String VERIFICATION_FAILED = "PBC_VERIFICATION_FAILED";
+
+    private PbcDiagnosticCodes() {
+    }
+}
