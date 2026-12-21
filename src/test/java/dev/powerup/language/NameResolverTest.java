@@ -328,12 +328,12 @@ class NameResolverTest {
 
     @Test
     void attributeNamesAreNotVariableReferences() {
-        ResolutionResult result = resolve("powerup.robot.move()\n");
+        ResolutionResult result = resolve("mymodule.robot.move()\n");
 
-        assertEquals(List.of("powerup"), result.references().stream().map(BindingReference::name).toList());
+        assertEquals(List.of("mymodule"), result.references().stream().map(BindingReference::name).toList());
         assertEquals(AccessCategory.GLOBAL, result.references().get(0).category());
         assertFalse(result.symbols().stream()
-                .filter(symbol -> symbol.name().equals("powerup"))
+                .filter(symbol -> symbol.name().equals("mymodule"))
                 .findFirst().orElseThrow().declared());
     }
 

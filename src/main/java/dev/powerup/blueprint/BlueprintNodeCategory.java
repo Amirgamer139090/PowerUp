@@ -5,5 +5,6 @@ public enum BlueprintNodeCategory {
     MATH,
     LOGIC,
     CONTROL_FLOW,
-    SEQUENCE
+    SEQUENCE,
+    DEVICE
 }

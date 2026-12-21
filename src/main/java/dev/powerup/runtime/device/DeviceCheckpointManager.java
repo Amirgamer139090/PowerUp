@@ -46,6 +46,14 @@ public final class DeviceCheckpointManager {
     public DeviceRestoreResult restore(byte[] record, Scheduler scheduler, PbcModule module, VmExecutionProfile vmProfile,
                                        VmCheckpointProfile checkpointProfile, ProgramId expectedProgramId,
                                        CapabilityProfile currentCapabilities, DeviceQuota quota) {
+        return restore(record, scheduler, module, vmProfile, checkpointProfile, expectedProgramId,
+                currentCapabilities, quota, null);
+    }
+
+    public DeviceRestoreResult restore(byte[] record, Scheduler scheduler, PbcModule module, VmExecutionProfile vmProfile,
+                                       VmCheckpointProfile checkpointProfile, ProgramId expectedProgramId,
+                                       CapabilityProfile currentCapabilities, DeviceQuota quota,
+                                       java.util.function.Function<Long, dev.powerup.runtime.vm.VmDeviceBridge> bridgeFactory) {
         Objects.requireNonNull(record, "record");
         Objects.requireNonNull(scheduler, "scheduler");
         Objects.requireNonNull(module, "module");
@@ -113,8 +121,11 @@ public final class DeviceCheckpointManager {
             return DeviceRestoreResult.failure(List.of(error("CHECKPOINT_RESTORE_FAILED",
                     "Device execution context could not be restored")));
         }
+        final DeviceVmBridge deviceBridge = new DeviceVmBridge(context);
+        java.util.function.Function<Long, dev.powerup.runtime.vm.VmDeviceBridge> effectiveFactory = bridgeFactory != null
+                ? bridgeFactory : taskId -> deviceBridge;
         SchedulerRestoreResult restored = scheduler.restoreCheckpoint(checkpoint.schedulerCheckpoint(), module, vmProfile,
-                checkpointProfile);
+                checkpointProfile, effectiveFactory);
         if (!restored.isSuccess()) {
             return DeviceRestoreResult.failure(convert(restored.diagnostics()));
         }

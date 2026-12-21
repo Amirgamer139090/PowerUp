@@ -1,6 +1,6 @@
 # Power Up! device API and capability contract
 
-> **Status:** the platform-independent device model, capability checks, host adapter interfaces, fixed operation bindings, deterministic test adapter, scheduler integration, storage integration, and device checkpoint/restore are implemented in `dev.powerup.runtime.device`. Guest source imports and `LOAD_ATTR` device access are not implemented; PBC v1.0 and the grammar are unchanged. No Minecraft, NeoForge, world, robot, machine, sensor, network-transport, or other real device adapter is implemented.
+> **Status:** the platform-independent device model, capability checks, host adapter interfaces, fixed operation bindings, deterministic test adapter, scheduler integration, storage integration, device checkpoint/restore, and guest-language device access are implemented in `dev.powerup.runtime.device` and `dev.powerup.runtime.vm`. Guest programs can access device APIs through the `powerup` builtin module namespace (for example, `powerup.energy.state()`). No Minecraft, NeoForge, world, robot, machine, sensor, network-transport, or other real device adapter is implemented beyond the computer block entity adapter.
 
 ## 1. Execution and trust boundary
 
@@ -16,7 +16,7 @@ DeviceExecutionContext (one scheduler task and one assigned device)
 
 The scheduler task owns the actual `VmExecutionSession` and its VM context. `DeviceExecutionContext` is a capability wrapper around that task; it does not create a second VM or share another task's session. Device adapters are host-side objects and are never inserted into the guest value model. Guest values crossing a binding are restricted to safe runtime values; host references, closures, iterators, and arbitrary Java objects are rejected, including values nested in lists and dictionaries.
 
-The current language has no implemented module import statement, and `LOAD_ATTR` remains denied. Consequently, the binding registry is a host integration contract, not a claim that guest programs can already import `powerup.*` modules. No new syntax or opcode is introduced in M15.
+The current language exposes device APIs through the `powerup` builtin module namespace. Guest programs write attribute-access expressions such as `powerup.energy.state()` or `powerup.system.info()`. The compiler emits `LOAD_BUILTIN` for `powerup` followed by `LOAD_ATTR` chains and `CALL`. The VM resolves these through the configured `VmDeviceBridge`, which delegates to the `DeviceExecutionContext` for the executing scheduler task. No `import` statement syntax is required; the `powerup` namespace is always available as a builtin. Importing a module never grants a capability that the device profile does not already grant — every operation is checked against the executing computer's `CapabilityProfile` at call time.
 
 ## 2. Device identity and lifecycle
 
@@ -98,11 +98,12 @@ Implemented:
 - fixed host-side operation bindings and structured results;
 - deterministic test adapter and in-memory network bus;
 - scheduler-time waits, per-task quotas, storage ownership, and device checkpoint/restore;
+- guest-language device access through the `powerup` builtin module namespace, with `LOAD_ATTR` resolution and `CALL` dispatch through the `VmDeviceBridge`;
 - the NeoForge computer adapter (`dev.powerup.integration.neoforge.ComputerDeviceAdapter`), which exposes the `system`, `time`, `energy`, and `storage` domains of a real computer block entity through capability-checked host contexts, plus bounded server-tick execution of the owning scheduler task;
 - adversarial tests for permissions, numeric values, host references, quotas, corruption, and restore transactions.
 
 Deferred:
 
-- guest import syntax and VM `LOAD_ATTR` binding, so guest programs cannot yet invoke these device operations;
+- `import` statement syntax (the `powerup` builtin namespace replaces the need for imports in v1);
 - real robot, energy-network, machine, sensor, storage-device, and communication-device implementations;
 - world access beyond the computer block entity, host filesystem/network access, threads, executors, asynchronous event queues, and device side-effect recovery.

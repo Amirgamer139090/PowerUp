@@ -1,6 +1,6 @@
 # Blueprint node registry and pin types
 
-> **Status (M18–M19):** immutable node/pin definitions, a deterministic concurrent node registry, explicit pin compatibility rules, a built-in declarative catalog, registry-aware graph validation, and the M19 graph-to-AST compiler are implemented in the JDK-only `dev.powerup.blueprint` package. No execution engine, UI, serialization format, PBC change, VM change, or Minecraft/NeoForge dependency is included.
+> **Status (M18–M21):** immutable node/pin definitions, a deterministic concurrent node registry, explicit pin compatibility rules, a built-in declarative catalog (including device operation nodes), registry-aware graph validation, and the M19 graph-to-AST compiler are implemented in the JDK-only `dev.powerup.blueprint` package. Device operation nodes lower to `powerup.*` attribute-access calls that execute through the secure VM device bridge. No UI, serialization format, PBC change, or Minecraft/NeoForge dependency is included in the Blueprint package itself.
 
 ## 1. Architecture and pipeline
 
@@ -88,7 +88,7 @@ Definitions remain registered for the registry's lifetime. A future versioned re
 
 ## 7. Built-in node catalog
 
-`BlueprintBuiltinNodes` provides 12 declarative definitions, all version 1.0:
+`BlueprintBuiltinNodes` provides 17 declarative definitions, all version 1.0:
 
 | Type identifier | Purpose |
 | --- | --- |
@@ -104,8 +104,13 @@ Definitions remain registered for the registry's lifetime. A future versioned re
 | `powerup:logic/compare` | Integer comparison to boolean |
 | `powerup:control/branch` | Boolean-controlled flow branch |
 | `powerup:control/sequence` | Sequential flow definition |
+| `powerup:device/system/info` | Get computer system information (returns dict) |
+| `powerup:device/time/logicalTime` | Get scheduler logical time (returns int) |
+| `powerup:device/energy/state` | Get energy state (returns list) |
+| `powerup:device/energy/extract` | Extract energy (int input, returns int) |
+| `powerup:device/energy/insert` | Insert energy (int input, returns int) |
 
-These definitions are declarative; the registry never executes them. M19 lowers the supported built-ins into the existing AST as documented in [the compiler contract](blueprint-compiler.md). Built-in data outputs use `MULTIPLE` cardinality for fan-out, and Branch/Sequence/End flow inputs use `MULTIPLE` so structural validation can represent joins and cycles for the compiler's stricter semantic diagnostics. Custom definitions retain their declared cardinality rules.
+Device operation nodes carry `module` and `function` metadata that the graph-to-AST compiler lowers to the corresponding `powerup.*` attribute-access call (for example, `powerup.energy.state()`). These definitions are declarative; the registry never executes them. M19 lowers the supported built-ins into the existing AST as documented in [the compiler contract](blueprint-compiler.md). Built-in data outputs use `MULTIPLE` cardinality for fan-out, and Branch/Sequence/End flow inputs use `MULTIPLE` so structural validation can represent joins and cycles for the compiler's stricter semantic diagnostics. Custom definitions retain their declared cardinality rules.
 
 ## 8. Registry-aware graph validation
 

@@ -128,7 +128,14 @@ public final class ComputerRuntime {
         try {
             Scheduler created = new Scheduler(hardware.toSchedulerProfile());
             TaskSnapshot task = created.register(installedModule, hardware.toVmExecutionProfile(),
-                    programReference.entrypoint(), List.of());
+                    programReference.entrypoint(), List.of(),
+                    taskId -> {
+                        DeviceExecutionContext context = contexts.computeIfAbsent(taskId, id ->
+                                new DeviceExecutionContext(created, id, programReference.programId(), deviceId,
+                                        CapabilityProfile.of(hardware.supportedCapabilities().toArray(Capability[]::new)),
+                                        devices, bindings, hardware.toDeviceQuota()));
+                        return new dev.powerup.runtime.device.DeviceVmBridge(context);
+                    });
             scheduler = created;
             taskId = task.taskId();
             contexts.clear();

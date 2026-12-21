@@ -47,11 +47,17 @@ public final class Scheduler {
     }
 
     public TaskSnapshot register(PbcModule module, VmExecutionProfile vmProfile) {
-        return register(module, vmProfile, null, null);
+        return register(module, vmProfile, null, null, null);
     }
 
     public TaskSnapshot register(PbcModule module, VmExecutionProfile vmProfile,
                                  String functionName, List<Value> arguments) {
+        return register(module, vmProfile, functionName, arguments, null);
+    }
+
+    public TaskSnapshot register(PbcModule module, VmExecutionProfile vmProfile,
+                                 String functionName, List<Value> arguments,
+                                 java.util.function.Function<Long, dev.powerup.runtime.vm.VmDeviceBridge> bridgeFactory) {
         Objects.requireNonNull(module, "module");
         Objects.requireNonNull(vmProfile, "vmProfile");
         if (tasks.size() >= profile.maxTaskRecords()) {
@@ -68,7 +74,9 @@ public final class Scheduler {
         chargeMetadata();
         Task task = new Task(id);
         tasks.put(id, task);
-        VmSessionCreationResult created = VirtualMachine.createSession(module, vmProfile, functionName, arguments);
+        dev.powerup.runtime.vm.VmDeviceBridge bridge = bridgeFactory != null ? bridgeFactory.apply(id) : null;
+        VmSessionCreationResult created = VirtualMachine.createSession(module, vmProfile, functionName, arguments,
+                bridge);
         if (!created.isSuccess()) {
             task.status = TaskStatus.FAILED;
             task.diagnostics = created.diagnostics();
@@ -109,6 +117,12 @@ public final class Scheduler {
 
     public SchedulerRestoreResult restoreCheckpoint(byte[] record, PbcModule module, VmExecutionProfile vmProfile,
                                                     VmCheckpointProfile checkpointProfile) {
+        return restoreCheckpoint(record, module, vmProfile, checkpointProfile, null);
+    }
+
+    public SchedulerRestoreResult restoreCheckpoint(byte[] record, PbcModule module, VmExecutionProfile vmProfile,
+                                                    VmCheckpointProfile checkpointProfile,
+                                                    java.util.function.Function<Long, dev.powerup.runtime.vm.VmDeviceBridge> bridgeFactory) {
         Objects.requireNonNull(record, "record");
         Objects.requireNonNull(module, "module");
         Objects.requireNonNull(vmProfile, "vmProfile");
@@ -157,8 +171,10 @@ public final class Scheduler {
             return SchedulerRestoreResult.failure(List.of(new VmDiagnostic("CHECKPOINT_CAPACITY",
                     error.getMessage(), -1, -1)));
         }
+        dev.powerup.runtime.vm.VmDeviceBridge bridge = bridgeFactory != null
+                ? bridgeFactory.apply(checkpoint.taskId()) : null;
         VmSessionCreationResult restored = VirtualMachine.restoreSession(module, vmProfile,
-                checkpoint.vmCheckpoint(), checkpointProfile);
+                checkpoint.vmCheckpoint(), checkpointProfile, bridge);
         if (!restored.isSuccess()) {
             return SchedulerRestoreResult.failure(restored.diagnostics());
         }

@@ -34,6 +34,18 @@ public final class BlueprintBuiltinNodes {
                 BlueprintNodeCategory.LOGIC, BlueprintNodeBehavior.PURE,
                 List.of(dataInput("a", "int", true), dataInput("b", "int", true)),
                 List.of(dataOutput("result", "bool")), new BlueprintMetadata(Map.of("operator", "str"))));
+        definitions.add(deviceOperation("powerup:device/system/info", "System info",
+                "Get computer system information.", "system", "info", List.of(), "dict"));
+        definitions.add(deviceOperation("powerup:device/time/logicalTime", "Logical time",
+                "Get the scheduler logical time.", "time", "logicalTime", List.of(), "int"));
+        definitions.add(deviceOperation("powerup:device/energy/state", "Energy state",
+                "Get the energy state.", "energy", "state", List.of(), "list"));
+        definitions.add(deviceOperation("powerup:device/energy/extract", "Extract energy",
+                "Extract energy from the computer.", "energy", "extract",
+                List.of(dataInput("amount", "int", true)), "int"));
+        definitions.add(deviceOperation("powerup:device/energy/insert", "Insert energy",
+                "Insert energy into the computer.", "energy", "insert",
+                List.of(dataInput("amount", "int", true)), "int"));
         definitions.add(definition("powerup:control/branch", "Branch", "Branch execution flow on a boolean.",
                 BlueprintNodeCategory.CONTROL_FLOW, BlueprintNodeBehavior.CONTROL_FLOW,
                 List.of(flowInput("exec-in"), dataInput("condition", "bool", true),
@@ -50,6 +62,15 @@ public final class BlueprintBuiltinNodes {
         return definition(typeId, displayName, description, BlueprintNodeCategory.MATH, BlueprintNodeBehavior.PURE,
                 List.of(dataInput("a", "int", true), dataInput("b", "int", true)),
                 List.of(dataOutput("result", "int")));
+    }
+
+    private static BlueprintNodeTypeDefinition deviceOperation(String typeId, String displayName, String description,
+                                                                String module, String function,
+                                                                List<BlueprintPinDefinition> inputs, String outputType) {
+        List<BlueprintPinDefinition> allInputs = new ArrayList<>(inputs);
+        return definition(typeId, displayName, description, BlueprintNodeCategory.DEVICE, BlueprintNodeBehavior.PURE,
+                allInputs, List.of(dataOutput("result", outputType)),
+                new BlueprintMetadata(Map.of("module", "powerup." + module, "function", function)));
     }
 
     private static BlueprintNodeTypeDefinition definition(String typeId, String displayName, String description,

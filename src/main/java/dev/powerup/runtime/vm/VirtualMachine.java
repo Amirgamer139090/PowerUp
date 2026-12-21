@@ -42,11 +42,17 @@ public final class VirtualMachine {
     }
 
     public static VmSessionCreationResult createSession(PbcModule module, VmExecutionProfile profile) {
-        return createSession(module, profile, null, null);
+        return createSession(module, profile, null, null, null);
     }
 
     public static VmSessionCreationResult createSession(PbcModule module, VmExecutionProfile profile,
                                                         String functionName, List<Value> arguments) {
+        return createSession(module, profile, functionName, arguments, null);
+    }
+
+    public static VmSessionCreationResult createSession(PbcModule module, VmExecutionProfile profile,
+                                                        String functionName, List<Value> arguments,
+                                                        VmDeviceBridge deviceBridge) {
         Objects.requireNonNull(module, "module");
         Objects.requireNonNull(profile, "profile");
         if (functionName != null) {
@@ -63,7 +69,7 @@ public final class VirtualMachine {
         try {
             validateArguments(arguments, profile);
             return VmSessionCreationResult.success(new VmExecutionSession(
-                    new VmExecutionContext(module, profile, functionName, arguments, true)));
+                    new VmExecutionContext(module, profile, functionName, arguments, true, deviceBridge)));
         } catch (VmFailure failure) {
             return VmSessionCreationResult.failure(List.of(failure.diagnostic()));
         } catch (MemoryError error) {
@@ -80,7 +86,13 @@ public final class VirtualMachine {
 
     public static VmSessionCreationResult restoreSession(PbcModule module, VmExecutionProfile profile,
                                                          byte[] checkpoint, VmCheckpointProfile checkpointProfile) {
-        return VmCheckpointCodec.decode(checkpoint, module, profile, checkpointProfile);
+        return restoreSession(module, profile, checkpoint, checkpointProfile, null);
+    }
+
+    public static VmSessionCreationResult restoreSession(PbcModule module, VmExecutionProfile profile,
+                                                         byte[] checkpoint, VmCheckpointProfile checkpointProfile,
+                                                         VmDeviceBridge deviceBridge) {
+        return VmCheckpointCodec.decode(checkpoint, module, profile, checkpointProfile, deviceBridge);
     }
 
     private static VmExecutionResult executeRequest(PbcModule module, VmExecutionProfile profile,

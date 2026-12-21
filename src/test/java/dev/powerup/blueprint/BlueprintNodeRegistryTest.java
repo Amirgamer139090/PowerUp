@@ -133,11 +133,12 @@ class BlueprintNodeRegistryTest {
         Set<String> expected = Set.of("powerup:control/entry", "powerup:control/end", "powerup:constant/integer",
                 "powerup:constant/boolean", "powerup:constant/string", "powerup:math/add", "powerup:math/subtract",
                 "powerup:math/multiply", "powerup:math/divide", "powerup:logic/compare", "powerup:control/branch",
-                "powerup:control/sequence");
-        assertEquals(12, definitions.size());
+                "powerup:control/sequence", "powerup:device/system/info", "powerup:device/time/logicalTime",
+                "powerup:device/energy/state", "powerup:device/energy/extract", "powerup:device/energy/insert");
+        assertEquals(17, definitions.size());
         assertEquals(expected, definitions.stream().map(definition -> definition.typeId().value()).collect(
                 java.util.stream.Collectors.toSet()));
-        assertEquals(12, BlueprintNodeRegistry.withBuiltins().size());
+        assertEquals(17, BlueprintNodeRegistry.withBuiltins().size());
         for (BlueprintNodeTypeDefinition definition : definitions) {
             assertTrue(definition.typeId().isValid());
             assertTrue(definition.typeId().isNamespaced());

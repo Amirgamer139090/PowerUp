@@ -70,16 +70,24 @@ final class VmExecutionContext {
     private long currentOffset = -1;
     private long executedInstructions;
     private boolean exceptionTransition;
+    private final VmDeviceBridge deviceBridge;
 
     VmExecutionContext(PbcModule module, VmExecutionProfile profile, String requestedFunction,
                        List<Value> requestedArguments) {
-        this(module, profile, requestedFunction, requestedArguments, false);
+        this(module, profile, requestedFunction, requestedArguments, false, null);
     }
 
     VmExecutionContext(PbcModule module, VmExecutionProfile profile, String requestedFunction,
                        List<Value> requestedArguments, boolean schedulerControlled) {
+        this(module, profile, requestedFunction, requestedArguments, schedulerControlled, null);
+    }
+
+    VmExecutionContext(PbcModule module, VmExecutionProfile profile, String requestedFunction,
+                       List<Value> requestedArguments, boolean schedulerControlled,
+                       VmDeviceBridge deviceBridge) {
         this.profile = profile;
         this.schedulerControlled = schedulerControlled;
+        this.deviceBridge = deviceBridge;
         this.requestedFunction = requestedFunction;
         this.requestedArguments = requestedArguments == null ? null : List.copyOf(requestedArguments);
         this.moduleView = VmModuleView.decode(module);
@@ -103,9 +111,11 @@ final class VmExecutionContext {
     }
 
     private VmExecutionContext(PbcModule module, VmExecutionProfile profile, String requestedFunction,
-                               List<Value> requestedArguments, VmCheckpointGraph.Graph graph, long maxGraphWork) {
+                               List<Value> requestedArguments, VmCheckpointGraph.Graph graph, long maxGraphWork,
+                               VmDeviceBridge deviceBridge) {
         this.profile = profile;
         this.schedulerControlled = true;
+        this.deviceBridge = deviceBridge;
         this.requestedFunction = requestedFunction;
         this.requestedArguments = requestedArguments;
         this.moduleView = VmModuleView.decode(module);
@@ -127,8 +137,10 @@ final class VmExecutionContext {
     }
 
     static VmExecutionContext restore(PbcModule module, VmExecutionProfile profile, String requestedFunction,
-                                      List<Value> requestedArguments, VmCheckpointGraph.Graph graph, long maxGraphWork) {
-        return new VmExecutionContext(module, profile, requestedFunction, requestedArguments, graph, maxGraphWork);
+                                      List<Value> requestedArguments, VmCheckpointGraph.Graph graph, long maxGraphWork,
+                                      VmDeviceBridge deviceBridge) {
+        return new VmExecutionContext(module, profile, requestedFunction, requestedArguments, graph, maxGraphWork,
+                deviceBridge);
     }
 
     VmExecutionResult run() {
@@ -454,8 +466,64 @@ final class VmExecutionContext {
             case CALL -> call(frame, Math.toIntExact(operand));
             case RETURN -> returnFromFrame(frame);
             case HALT -> halt(frame);
-            case LOAD_ATTR -> throw failure(VmExecutionStatus.UNSUPPORTED_FEATURE,
-                    "ATTRIBUTE_CAPABILITY_UNAVAILABLE", "No device capability adapter is available for attributes");
+            case LOAD_ATTR -> {
+                Value object = stack.pop();
+                if (object instanceof VmModuleValue moduleValue) {
+                    if (deviceBridge == null) {
+                        throw failure(VmExecutionStatus.UNSUPPORTED_FEATURE,
+                                "ATTRIBUTE_CAPABILITY_UNAVAILABLE",
+                                "No device capability adapter is available for attributes");
+                    }
+                    String attributeName = moduleView.name(operand);
+                    String modulePath = moduleValue.modulePath();
+                    if (modulePath.equals("powerup")) {
+                        String submodule = "powerup." + attributeName;
+                        if (deviceBridge.isKnownModule(submodule)) {
+                            accounting.checkAllocation(VmModuleValue.BYTES);
+                            ObjectIdentity identity = identities.next(ValueKind.REFERENCE);
+                            accounting.objectAllocated(VmModuleValue.BYTES);
+                            VmModuleValue submoduleValue = null;
+                            try {
+                                submoduleValue = new VmModuleValue(submodule, identity);
+                                heap.registerAllocated(submoduleValue, VmModuleValue.BYTES, true, null);
+                                stack.push(submoduleValue);
+                            } catch (RuntimeException | Error error) {
+                                if (submoduleValue != null) {
+                                    heap.unregister(submoduleValue);
+                                }
+                                accounting.objectReleased(VmModuleValue.BYTES);
+                                throw error;
+                            }
+                        } else {
+                            throw failure(VmExecutionStatus.FAILED, "NAME_ERROR",
+                                    "Unknown module attribute: " + attributeName);
+                        }
+                    } else if (deviceBridge.isKnownFunction(modulePath, attributeName)) {
+                        accounting.checkAllocation(VmDeviceFunctionValue.BYTES);
+                        ObjectIdentity identity = identities.next(ValueKind.REFERENCE);
+                        accounting.objectAllocated(VmDeviceFunctionValue.BYTES);
+                        VmDeviceFunctionValue functionValue = null;
+                        try {
+                            functionValue = new VmDeviceFunctionValue(modulePath, attributeName, identity);
+                            heap.registerAllocated(functionValue, VmDeviceFunctionValue.BYTES, true, null);
+                            stack.push(functionValue);
+                        } catch (RuntimeException | Error error) {
+                            if (functionValue != null) {
+                                heap.unregister(functionValue);
+                            }
+                            accounting.objectReleased(VmDeviceFunctionValue.BYTES);
+                            throw error;
+                        }
+                    } else {
+                        throw failure(VmExecutionStatus.FAILED, "NAME_ERROR",
+                                "Unknown function '" + attributeName + "' on module '" + modulePath + "'");
+                    }
+                } else {
+                    throw failure(VmExecutionStatus.UNSUPPORTED_FEATURE,
+                            "ATTRIBUTE_CAPABILITY_UNAVAILABLE",
+                            "No device capability adapter is available for attributes");
+                }
+            }
             case IMPORT_MODULE -> throw failure(VmExecutionStatus.UNSUPPORTED_FEATURE,
                     "MODULE_IMPORT_UNAVAILABLE", "Module imports require a capability layer");
             case YIELD -> {
@@ -915,6 +983,27 @@ final class VmExecutionContext {
             throw failure(VmExecutionStatus.FAILED, "REFERENCE_INVALID", "Built-in slot is invalid");
         }
         String name = moduleView.name(moduleFunction.builtinSlots().get(slot).nameIndex());
+        if (name.equals("powerup")) {
+            if (deviceBridge == null) {
+                throw failure(VmExecutionStatus.UNSUPPORTED_FEATURE,
+                        "ATTRIBUTE_CAPABILITY_UNAVAILABLE", "No device capability adapter is available for attributes");
+            }
+            accounting.checkAllocation(VmModuleValue.BYTES);
+            ObjectIdentity identity = identities.next(ValueKind.REFERENCE);
+            accounting.objectAllocated(VmModuleValue.BYTES);
+            VmModuleValue module = null;
+            try {
+                module = new VmModuleValue("powerup", identity);
+                heap.registerAllocated(module, VmModuleValue.BYTES, true, null);
+            } catch (RuntimeException | Error error) {
+                if (module != null) {
+                    heap.unregister(module);
+                }
+                accounting.objectReleased(VmModuleValue.BYTES);
+                throw error;
+            }
+            return module;
+        }
         if (!VmBuiltin.SUPPORTED.contains(name)) {
             throw failure(VmExecutionStatus.UNSUPPORTED_FEATURE, "UNSUPPORTED_BUILTIN",
                     "Built-in is not implemented: " + name);
@@ -1073,9 +1162,35 @@ final class VmExecutionContext {
             caller.stack().push(builtins.call(builtin, List.of(arguments)));
         } else if (callable instanceof VmClosure closure) {
             invokeClosure(closure, List.of(arguments), false);
+        } else if (callable instanceof VmDeviceFunctionValue functionValue) {
+            if (deviceBridge == null) {
+                throw failure(VmExecutionStatus.UNSUPPORTED_FEATURE,
+                        "ATTRIBUTE_CAPABILITY_UNAVAILABLE",
+                        "No device capability adapter is available for attributes");
+            }
+            VmDeviceResult result = deviceBridge.invoke(functionValue.module(), functionValue.function(),
+                    List.of(arguments));
+            if (result.success()) {
+                caller.stack().push(result.value());
+            } else if (result.catchable()) {
+                GuestExceptionType exceptionType = mapDeviceErrorToGuestException(result.errorCode());
+                throw failure(VmExecutionStatus.FAILED, exceptionType.diagnosticCode(), result.errorMessage());
+            } else {
+                throw failure(VmExecutionStatus.FAILED, result.errorCode(), result.errorMessage());
+            }
         } else {
             throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR", "Value is not callable");
         }
+    }
+
+    private static GuestExceptionType mapDeviceErrorToGuestException(String code) {
+        return switch (code) {
+            case "DEVICE_ARGUMENT_COUNT", "DEVICE_ARGUMENT_TYPE", "DEVICE_NEGATIVE_WAIT",
+                    "DEVICE_INVALID_ARGUMENT", "DEVICE_ENERGY_TARGET", "DEVICE_NETWORK_TARGET",
+                    "DEVICE_WAIT_INVALID" -> GuestExceptionType.TYPE_ERROR;
+            case "DEVICE_PAYLOAD_LIMIT", "DEVICE_RESULT_LIMIT" -> GuestExceptionType.VALUE_ERROR;
+            default -> GuestExceptionType.RUNTIME_ERROR;
+        };
     }
 
     private void invokeClosure(VmClosure closure, List<Value> arguments, boolean requested) {

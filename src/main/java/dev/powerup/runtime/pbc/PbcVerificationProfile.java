@@ -13,7 +13,7 @@ public record PbcVerificationProfile(PbcLimits limits, Set<String> builtinNames,
     private static final Set<String> DEFAULT_BUILTINS = Set.of("int", "iter", "len", "next", "range", "Exception",
             "RuntimeError", "TypeError", "ValueError", "NameError", "UnboundLocalError", "ZeroDivisionError",
             "OverflowError", "IndexError", "KeyError", "ImportError", "PermissionError", "MemoryError",
-            "RecursionError", "StopIteration");
+            "RecursionError", "StopIteration", "powerup");
     private static final Set<String> DEFAULT_EXCEPTIONS = Set.of("Exception", "RuntimeError", "TypeError",
             "ValueError", "NameError", "UnboundLocalError", "ZeroDivisionError", "OverflowError", "IndexError",
             "KeyError", "ImportError", "PermissionError", "MemoryError", "RecursionError", "StopIteration");

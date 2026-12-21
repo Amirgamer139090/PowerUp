@@ -171,7 +171,7 @@ dotted_name          ::= IDENTIFIER ("." IDENTIFIER)*
 import_names         ::= IDENTIFIER ("as" IDENTIFIER)? ("," IDENTIFIER ("as" IDENTIFIER)?)*
 ```
 
-This is planned syntax for the allow-list registry only. Arbitrary imports, Java package imports, dynamic host imports, and package downloads remain forbidden. Parser/AST work must be accompanied by module identity, version, and capability checks.
+This is planned syntax for the allow-list registry only. Arbitrary imports, Java package imports, dynamic host imports, and package downloads remain forbidden. The `powerup` builtin module namespace provides device API access without import syntax: guest programs write `powerup.energy.state()` and similar attribute-access expressions, which the compiler lowers to `LOAD_BUILTIN` + `LOAD_ATTR` + `CALL`. Parser/AST work for explicit `import` statements must be accompanied by module identity, version, and capability checks.
 
 ### Advanced exception features
 

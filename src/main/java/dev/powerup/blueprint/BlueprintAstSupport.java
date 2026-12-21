@@ -2,6 +2,7 @@ package dev.powerup.blueprint;
 
 import dev.powerup.language.ast.Ast;
 import java.math.BigInteger;
+import java.util.List;
 
 final class BlueprintAstSupport {
     private static final BigInteger LONG_MIN = BigInteger.valueOf(Long.MIN_VALUE);
@@ -54,6 +55,15 @@ final class BlueprintAstSupport {
             case ">=" -> Ast.ComparisonOperator.GREATER_EQUAL;
             default -> null;
         };
+    }
+
+    static Ast.Expression deviceCall(String module, String function, List<Ast.Expression> arguments,
+                                     dev.powerup.language.SourceLocation location) {
+        Ast.Expression moduleRef = new Ast.AttributeAccess(new Ast.Name("powerup", location),
+                new Ast.Name(module.substring("powerup.".length()), location), location);
+        Ast.Expression functionRef = new Ast.AttributeAccess(moduleRef,
+                new Ast.Name(function, location), location);
+        return new Ast.FunctionCall(functionRef, arguments, location);
     }
 
     private static Ast.Expression integer(String raw, BlueprintCompilationContext.NodeContext context) {

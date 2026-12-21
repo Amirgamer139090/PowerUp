@@ -1,6 +1,6 @@
 # Power Up! security model
 
-> **Status:** the language front end, runtime value foundation, PBC codec/verifier, bounded VM, incremental sessions, cooperative scheduler, bounded managed heap, persistent storage, checkpoint/restore, and host-side device capability layer are implemented and JDK-only. Guest import/`LOAD_ATTR` binding and NeoForge device adapters remain deferred.
+> **Status:** the language front end, runtime value foundation, PBC codec/verifier, bounded VM, incremental sessions, cooperative scheduler, bounded managed heap, persistent storage, checkpoint/restore, host-side device capability layer, and guest-language device access through the `powerup` builtin namespace are implemented and JDK-only. NeoForge device adapters beyond the computer block entity remain deferred.
 
 ## 1. Trust boundaries
 
@@ -35,7 +35,7 @@ The runtime must enforce these invariants:
 
 ## 3. Input and bytecode safety
 
-The lexer, parser, immutable AST, contextual validator, decoded-PBC verifier, bounded VM, incremental sessions, scheduler, and supported guest-exception runtime are implemented stages. The verifier validates PBC metadata, references, stack effects, control-flow targets, exception ranges, closure metadata, and resource declarations before admission. Every public VM execution entry point, including `createSession`, performs that verification before creating an execution context and preserves verifier diagnostics on rejection. Scheduler registration uses the verified session factory, so invalid modules cannot execute. The VM accepts only an in-memory `PbcModule`; `PbcCodec` performs bounded file decoding and footer/CRC validation before verification, and runtime capability checks remain a separate default-deny responsibility. `LOAD_ATTR` remains default-denied because no guest binding is implemented; the host-side device binding registry is separate, and no opcode exposes Java reflection, host objects, process execution, filesystem, or networking.
+The lexer, parser, immutable AST, contextual validator, decoded-PBC verifier, bounded VM, incremental sessions, scheduler, and supported guest-exception runtime are implemented stages. The verifier validates PBC metadata, references, stack effects, control-flow targets, exception ranges, closure metadata, and resource declarations before admission. Every public VM execution entry point, including `createSession`, performs that verification before creating an execution context and preserves verifier diagnostics on rejection. Scheduler registration uses the verified session factory, so invalid modules cannot execute. The VM accepts only an in-memory `PbcModule`; `PbcCodec` performs bounded file decoding and footer/CRC validation before verification, and runtime capability checks remain a separate default-deny responsibility. The `powerup` builtin module namespace is resolved by the VM through a `VmDeviceBridge` that delegates to the executing task's `DeviceExecutionContext`. `LOAD_ATTR` on non-module values remains default-denied; no opcode exposes Java reflection, host objects, process execution, filesystem, or networking.
 
 Invalid source or bytecode produces controlled diagnostics and is not executed. Malformed persistent data is rejected during loading; it is not deserialized into arbitrary Java objects.
 

@@ -23,7 +23,7 @@ public record BuiltinRegistry(Set<String> names) {
         return new BuiltinRegistry(Set.of("int", "iter", "len", "next", "range", "Exception", "RuntimeError",
                 "TypeError", "ValueError", "NameError", "UnboundLocalError", "ZeroDivisionError", "OverflowError",
                 "IndexError", "KeyError", "ImportError", "PermissionError", "MemoryError", "RecursionError",
-                "StopIteration"));
+                "StopIteration", "powerup"));
     }
 
     public boolean contains(String name) {

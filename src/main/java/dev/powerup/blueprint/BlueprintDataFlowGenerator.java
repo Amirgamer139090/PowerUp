@@ -100,8 +100,29 @@ final class BlueprintDataFlowGenerator {
                     value = new Ast.ComparisonExpression(left, operator, right, node.location());
                 }
             }
-            default -> value = context.fail(BlueprintCompilerDiagnosticCodes.UNSUPPORTED_NODE_TYPE,
-                    "Unsupported data node", "node=" + key.nodeId());
+            default -> {
+                if (node.node().nodeType().startsWith("powerup:device/")) {
+                    String metadataModule = node.definition().metadata().entries().get("module");
+                    String metadataFunction = node.definition().metadata().entries().get("function");
+                    if (metadataModule == null || metadataFunction == null) {
+                        value = context.fail(BlueprintCompilerDiagnosticCodes.INVALID_CONFIGURATION,
+                                "Device node is missing module or function metadata", "node=" + key.nodeId());
+                    } else {
+                        List<Ast.Expression> args = new ArrayList<>();
+                        for (BlueprintPinDefinition input : node.definition().inputPins()) {
+                            if (input.kind() == BlueprintPinKind.DATA
+                                    && input.direction() == BlueprintPinDirection.INPUT) {
+                                args.add(resolveInput(node, input, depth + 1));
+                            }
+                        }
+                        value = BlueprintAstSupport.deviceCall(metadataModule, metadataFunction, args,
+                                node.location());
+                    }
+                } else {
+                    value = context.fail(BlueprintCompilerDiagnosticCodes.UNSUPPORTED_NODE_TYPE,
+                            "Unsupported data node", "node=" + key.nodeId());
+                }
+            }
         }
         String temporary = context.names().create(context, node);
         Ast.Name target = new Ast.Name(temporary, node.location());
