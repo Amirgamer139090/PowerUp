@@ -25,6 +25,10 @@ public final class BlueprintEditorClient {
 
     private static void handleSync(BlueprintEditorSyncPayload payload, IPayloadContext context) {
         Minecraft minecraft = Minecraft.getInstance();
+        minecraft.execute(() -> handleSyncOnClient(minecraft, payload));
+    }
+
+    private static void handleSyncOnClient(Minecraft minecraft, BlueprintEditorSyncPayload payload) {
         if (minecraft.screen instanceof BlueprintEditorScreen screen && screen.matches(payload)) {
             screen.applySync(payload);
             return;

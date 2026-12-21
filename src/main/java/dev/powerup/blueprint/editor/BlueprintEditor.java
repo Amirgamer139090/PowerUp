@@ -161,6 +161,50 @@ public final class BlueprintEditor {
         return edit(new BlueprintGraph(graph().id(), graph().version(), graph().metadata(), nodes, graph().connections()));
     }
 
+    public BlueprintEditorOperationResult removeNodes(Set<String> nodeIds) {
+        if (nodeIds == null || nodeIds.isEmpty()) {
+            return failure(BlueprintEditorDiagnosticCodes.INVALID_NODE, "No nodes selected", "selection");
+        }
+        for (String nodeId : nodeIds) {
+            if (node(nodeId) == null) {
+                return failure(BlueprintEditorDiagnosticCodes.NOT_FOUND, "Node does not exist", String.valueOf(nodeId));
+            }
+        }
+        List<BlueprintNode> nodes = graph().nodes().stream().filter(candidate -> !nodeIds.contains(candidate.id().value()))
+                .toList();
+        List<BlueprintConnection> connections = graph().connections().stream()
+                .filter(connection -> !nodeIds.contains(connection.sourceNodeId().value())
+                        && !nodeIds.contains(connection.destinationNodeId().value())).toList();
+        BlueprintEditorOperationResult result = edit(new BlueprintGraph(graph().id(), graph().version(), graph().metadata(),
+                nodes, connections));
+        if (result.isSuccess()) {
+            selectNothingForMissingNodes();
+            if (state.pendingConnection() != null && nodeIds.contains(state.pendingConnection().nodeId())) {
+                state = stateWithPending(null);
+            }
+        }
+        return result;
+    }
+
+    public BlueprintEditorOperationResult moveNodes(Map<String, BlueprintPosition> positions) {
+        if (positions == null || positions.isEmpty()) {
+            return failure(BlueprintEditorDiagnosticCodes.INVALID_POSITION, "No node positions supplied", "selection");
+        }
+        for (var entry : positions.entrySet()) {
+            if (node(entry.getKey()) == null || !validPosition(entry.getValue())) {
+                return failure(BlueprintEditorDiagnosticCodes.INVALID_POSITION, "Invalid node position",
+                        String.valueOf(entry.getKey()));
+            }
+        }
+        List<BlueprintNode> nodes = graph().nodes().stream().map(candidate -> {
+            BlueprintPosition position = positions.get(candidate.id().value());
+            return position == null || candidate.position().equals(position) ? candidate
+                    : new BlueprintNode(candidate.id(), candidate.nodeType(), candidate.nodeTypeVersion(), position,
+                            candidate.metadata(), candidate.pins());
+        }).toList();
+        return edit(new BlueprintGraph(graph().id(), graph().version(), graph().metadata(), nodes, graph().connections()));
+    }
+
     public BlueprintEditorOperationResult connect(String sourceNodeId, String sourcePinId, String destinationNodeId,
                                                    String destinationPinId) {
         return connect(nextId("connection", connectionIds()), sourceNodeId, sourcePinId, destinationNodeId,
@@ -290,12 +334,37 @@ public final class BlueprintEditor {
     }
 
     public BlueprintEditorOperationResult selectNode(String nodeId) {
+        if (nodeId == null) {
+            return failure(BlueprintEditorDiagnosticCodes.INVALID_NODE, "Node identifier is missing", "selection");
+        }
+        return selectNodes(Set.of(nodeId));
+    }
+
+    public BlueprintEditorOperationResult selectNodes(Set<String> nodeIds) {
+        if (nodeIds == null) {
+            return failure(BlueprintEditorDiagnosticCodes.INVALID_NODE, "Node selection is missing", "selection");
+        }
+        Set<String> selected = new java.util.TreeSet<>();
+        for (String nodeId : nodeIds) {
+            if (node(nodeId) == null) {
+                return failure(BlueprintEditorDiagnosticCodes.NOT_FOUND, "Node does not exist", String.valueOf(nodeId));
+            }
+            selected.add(nodeId);
+        }
+        state = new BlueprintEditorState(graph(), selected, Set.of(), state.viewport(), state.pendingConnection(),
+                state.dirty(), state.diagnostics(), state.revision(), state.canUndo(), state.canRedo());
+        return BlueprintEditorOperationResult.success(graph());
+    }
+
+    public BlueprintEditorOperationResult toggleNodeSelection(String nodeId) {
         if (node(nodeId) == null) {
             return failure(BlueprintEditorDiagnosticCodes.NOT_FOUND, "Node does not exist", String.valueOf(nodeId));
         }
-        state = new BlueprintEditorState(graph(), Set.of(nodeId), Set.of(), state.viewport(), state.pendingConnection(),
-                state.dirty(), state.diagnostics(), state.revision(), state.canUndo(), state.canRedo());
-        return BlueprintEditorOperationResult.success(graph());
+        Set<String> selected = new java.util.TreeSet<>(state.selectedNodeIds());
+        if (!selected.add(nodeId)) {
+            selected.remove(nodeId);
+        }
+        return selectNodes(selected);
     }
 
     public BlueprintEditorOperationResult selectConnection(String connectionId) {
@@ -347,6 +416,17 @@ public final class BlueprintEditor {
             return failure(BlueprintEditorDiagnosticCodes.INVALID_VIEWPORT, "Invalid editor zoom", "viewport");
         }
         return setViewport(new BlueprintViewport(state.viewport().x(), state.viewport().y(), zoom));
+    }
+
+    public BlueprintEditorOperationResult zoomAt(double factor, double screenX, double screenY,
+                                                  double originX, double originY) {
+        try {
+            BlueprintViewport updated = new BlueprintCanvasTransform(originX, originY, state.viewport())
+                    .zoomAt(factor, screenX, screenY, limits.minZoom(), limits.maxZoom());
+            return setViewport(updated);
+        } catch (RuntimeException error) {
+            return failure(BlueprintEditorDiagnosticCodes.INVALID_VIEWPORT, "Invalid cursor zoom", "viewport");
+        }
     }
 
     public BlueprintEditorOperationResult beginConnection(String nodeId, String pinId) {
@@ -561,6 +641,23 @@ public final class BlueprintEditor {
             index++;
         }
         return prefix + "-" + index;
+    }
+
+    public boolean canConnect(String sourceNodeId, String sourcePinId, String destinationNodeId, String destinationPinId) {
+        BlueprintNode source = node(sourceNodeId);
+        BlueprintNode destination = node(destinationNodeId);
+        if (source == null || destination == null) {
+            return false;
+        }
+        BlueprintPinDefinition sourceDefinition = definitionPin(source, sourcePinId);
+        BlueprintPinDefinition destinationDefinition = definitionPin(destination, destinationPinId);
+        return sourceDefinition != null && destinationDefinition != null
+                && sourceDefinition.direction() == BlueprintPinDirection.OUTPUT
+                && destinationDefinition.direction() == BlueprintPinDirection.INPUT
+                && sourceDefinition.kind() == destinationDefinition.kind()
+                && typeSystem.areCompatible(sourceDefinition, destinationDefinition)
+                && !wouldDuplicateEdge(sourceNodeId, sourcePinId, destinationNodeId, destinationPinId)
+                && hasCardinality(source, sourceDefinition, destination, destinationDefinition);
     }
 
     private boolean wouldDuplicateEdge(String sourceNode, String sourcePin, String destinationNode, String destinationPin) {

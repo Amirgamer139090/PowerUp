@@ -45,7 +45,13 @@ public final class BlueprintEditorNetwork {
                     computer.deviceId().value(), session.graphId(), 0, "", new byte[0], false, false, "OPEN_FAILED",
                     List.of(new BlueprintDiagnostic("OPEN_FAILED", "Blueprint editor could not be opened",
                             error.getClass().getSimpleName())));
+            BlueprintEditorSessions.close(player);
             sendRaw(player, response);
+            return;
+        }
+        if (!result.isSuccess()) {
+            BlueprintEditorSessions.close(player);
+            send(player, computer, session.graphId(), result);
             return;
         }
         BlueprintEditorSessions.revision(player, result.snapshot().revision());
