@@ -40,6 +40,7 @@ public final class ComputerRuntime {
     private String diagnostic = "STOPPED";
     private boolean removed;
     private SchedulerCycleResult lastCycle;
+    private TaskSnapshot lastTask;
 
     public ComputerRuntime(DeviceId deviceId, ComputerHardwareProfile hardware, DeviceAdapter adapter) {
         this.deviceId = Objects.requireNonNull(deviceId, "deviceId");
@@ -138,6 +139,7 @@ public final class ComputerRuntime {
                     });
             scheduler = created;
             taskId = task.taskId();
+            lastTask = task;
             contexts.clear();
             lastCycle = null;
             if (task.status() != TaskStatus.READY) {
@@ -192,7 +194,8 @@ public final class ComputerRuntime {
         }
         try {
             lastCycle = scheduler.advanceCycle();
-            TaskSnapshot task = scheduler.task(taskId);
+            lastTask = scheduler.task(taskId);
+            TaskSnapshot task = lastTask;
             if (isTerminal(task.status())) {
                 if (task.status() == TaskStatus.COMPLETED) {
                     state = ComputerRuntimeState.STOPPED;
@@ -256,6 +259,7 @@ public final class ComputerRuntime {
                 taskId = context.schedulerTaskId();
                 contexts.clear();
                 contexts.put(taskId, context);
+                lastTask = candidate.task(taskId);
                 state = ComputerRuntimeState.RUNNING;
                 diagnostic = "RESTORED";
                 lastCycle = null;
@@ -303,6 +307,10 @@ public final class ComputerRuntime {
         return Optional.ofNullable(lastCycle);
     }
 
+    public Optional<TaskSnapshot> lastTask() {
+        return Optional.ofNullable(lastTask);
+    }
+
     public DeviceRegistry deviceRegistry() {
         return devices;
     }
@@ -326,6 +334,7 @@ public final class ComputerRuntime {
         taskId = -1;
         contexts.clear();
         lastCycle = null;
+        lastTask = null;
         if (state == ComputerRuntimeState.RUNNING) {
             state = ComputerRuntimeState.STOPPED;
         }

@@ -260,7 +260,7 @@ public final class Scheduler {
                         sliceResult.instructionsExecuted());
                 if (sliceResult.isTerminal()) {
                     completeTask(task, sliceResult);
-                } else {
+                } else if (task.status != TaskStatus.WAITING) {
                     task.status = TaskStatus.READY;
                     enqueue(task);
                 }
@@ -300,7 +300,7 @@ public final class Scheduler {
 
     public TaskSnapshot waitUntil(long taskId, long deadline) {
         Task task = requireTask(taskId);
-        if (task.status != TaskStatus.READY) {
+        if (task.status != TaskStatus.READY && !(advancing && task.status == TaskStatus.RUNNING)) {
             throw new IllegalStateException("Only ready tasks can wait");
         }
         if (task.cancellationRequested) {
