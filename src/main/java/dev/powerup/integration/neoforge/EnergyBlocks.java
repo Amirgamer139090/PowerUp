@@ -5,6 +5,7 @@ import java.util.Objects;
 import java.util.Set;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.SoundType;
@@ -40,18 +41,27 @@ public final class EnergyBlocks {
     public static void register(RegisterEvent event) {
         if (event.getRegistryKey().equals(Registries.BLOCK)) {
             generatorBlock = new CoalGeneratorBlock(
-                    BlockBehaviour.Properties.of().strength(3.5F).sound(SoundType.METAL));
+                    BlockBehaviour.Properties.of()
+                            .setId(ResourceKey.create(Registries.BLOCK, GENERATOR_ID))
+                            .strength(3.5F).sound(SoundType.METAL));
             cableBlock = new EnergyCableBlock(
-                    BlockBehaviour.Properties.of().strength(1.0F).sound(SoundType.STONE));
+                    BlockBehaviour.Properties.of()
+                            .setId(ResourceKey.create(Registries.BLOCK, CABLE_ID))
+                            .strength(1.0F).sound(SoundType.STONE));
             batteryBlock = new BatteryBlock(
-                    BlockBehaviour.Properties.of().strength(3.5F).sound(SoundType.METAL));
+                    BlockBehaviour.Properties.of()
+                            .setId(ResourceKey.create(Registries.BLOCK, BATTERY_ID))
+                            .strength(3.5F).sound(SoundType.METAL));
             event.register(Registries.BLOCK, GENERATOR_ID, () -> generatorBlock);
             event.register(Registries.BLOCK, CABLE_ID, () -> cableBlock);
             event.register(Registries.BLOCK, BATTERY_ID, () -> batteryBlock);
         } else if (event.getRegistryKey().equals(Registries.ITEM)) {
-            generatorBlockItem = new BlockItem(generatorBlock(), new Item.Properties());
-            cableBlockItem = new BlockItem(cableBlock(), new Item.Properties());
-            batteryBlockItem = new BlockItem(batteryBlock(), new Item.Properties());
+            generatorBlockItem = new BlockItem(generatorBlock(), new Item.Properties()
+                    .setId(ResourceKey.create(Registries.ITEM, GENERATOR_ID)));
+            cableBlockItem = new BlockItem(cableBlock(), new Item.Properties()
+                    .setId(ResourceKey.create(Registries.ITEM, CABLE_ID)));
+            batteryBlockItem = new BlockItem(batteryBlock(), new Item.Properties()
+                    .setId(ResourceKey.create(Registries.ITEM, BATTERY_ID)));
             event.register(Registries.ITEM, GENERATOR_ID, () -> generatorBlockItem);
             event.register(Registries.ITEM, CABLE_ID, () -> cableBlockItem);
             event.register(Registries.ITEM, BATTERY_ID, () -> batteryBlockItem);
