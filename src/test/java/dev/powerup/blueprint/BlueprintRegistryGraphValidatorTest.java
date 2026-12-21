@@ -85,13 +85,22 @@ class BlueprintRegistryGraphValidatorTest {
                 graph(List.of(missingInputs), List.of()), registry);
         assertTrue(codes(required).contains(BlueprintDiagnosticCodes.REQUIRED_INPUT_MISSING));
 
-        BlueprintNode source = withPins(instance("source", addition), "result", BlueprintPinCardinality.ONE);
-        BlueprintNode firstDestination = instance("destination-a", addition);
-        BlueprintNode secondDestination = instance("destination-b", addition);
+        BlueprintNodeRegistry cardinalityRegistry = new BlueprintNodeRegistry();
+        cardinalityRegistry.register(definition("powerup:test/single-source", List.of(), List.of(
+                pinDefinition("result", BlueprintPinDirection.OUTPUT, "int",
+                        BlueprintPinDefinitionCardinality.SINGLE, false, null, BlueprintPinKind.DATA))));
+        cardinalityRegistry.register(definition("powerup:test/single-destination", List.of(
+                pinDefinition("a", BlueprintPinDirection.INPUT, "int",
+                        BlueprintPinDefinitionCardinality.SINGLE, true, null, BlueprintPinKind.DATA)), List.of()));
+        BlueprintNode source = instance("source", cardinalityRegistry.lookup("powerup:test/single-source").orElseThrow());
+        BlueprintNode firstDestination = instance("destination-a",
+                cardinalityRegistry.lookup("powerup:test/single-destination").orElseThrow());
+        BlueprintNode secondDestination = instance("destination-b",
+                cardinalityRegistry.lookup("powerup:test/single-destination").orElseThrow());
         BlueprintGraph multipleOutputs = graph(List.of(source, firstDestination, secondDestination), List.of(
                 connection("connection-1", "source", "result", "destination-a", "a"),
                 connection("connection-2", "source", "result", "destination-b", "a")));
-        assertTrue(codes(BlueprintRegistryGraphValidator.validate(multipleOutputs, registry))
+        assertTrue(codes(BlueprintRegistryGraphValidator.validate(multipleOutputs, cardinalityRegistry))
                 .contains(BlueprintDiagnosticCodes.CARDINALITY_VIOLATION));
     }
 
@@ -160,12 +169,6 @@ class BlueprintRegistryGraphValidatorTest {
                 pin.dataType(), pin.graphCardinality())).toList();
         return new BlueprintNode(BlueprintIdentifier.of(nodeId), definition.typeId().value(), definition.version(),
                 BlueprintPosition.of(0, 0), BlueprintMetadata.empty(), pins);
-    }
-
-    private static BlueprintNode withPins(BlueprintNode node, String pinId, BlueprintPinCardinality cardinality) {
-        List<BlueprintPin> pins = node.pins().stream().map(pin -> pin.id().value().equals(pinId)
-                ? new BlueprintPin(pin.id(), pin.direction(), pin.dataType(), cardinality) : pin).toList();
-        return new BlueprintNode(node.id(), node.nodeType(), node.nodeTypeVersion(), node.position(), node.metadata(), pins);
     }
 
     private static BlueprintNodeTypeDefinition definition(String typeId, List<BlueprintPinDefinition> inputs,

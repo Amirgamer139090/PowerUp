@@ -16,7 +16,7 @@ public final class BlueprintBuiltinNodes {
                 List.of(flowOutput("exec-out"))));
         definitions.add(definition("powerup:control/end", "End", "End execution flow.",
                 BlueprintNodeCategory.CONTROL_FLOW, BlueprintNodeBehavior.CONTROL_FLOW,
-                List.of(flowInput("exec-in")), List.of()));
+                List.of(flowInput("exec-in", BlueprintPinDefinitionCardinality.MULTIPLE)), List.of()));
         definitions.add(definition("powerup:constant/integer", "Integer constant", "Define an integer value.",
                 BlueprintNodeCategory.CONSTANT, BlueprintNodeBehavior.CONSTANT, List.of(),
                 List.of(dataOutput("value", "int")), schema("int")));
@@ -33,7 +33,7 @@ public final class BlueprintBuiltinNodes {
         definitions.add(definition("powerup:logic/compare", "Comparison", "Compare two integers.",
                 BlueprintNodeCategory.LOGIC, BlueprintNodeBehavior.PURE,
                 List.of(dataInput("a", "int", true), dataInput("b", "int", true)),
-                List.of(dataOutput("result", "bool"))));
+                List.of(dataOutput("result", "bool")), new BlueprintMetadata(Map.of("operator", "str"))));
         definitions.add(definition("powerup:control/branch", "Branch", "Branch execution flow on a boolean.",
                 BlueprintNodeCategory.CONTROL_FLOW, BlueprintNodeBehavior.CONTROL_FLOW,
                 List.of(flowInput("exec-in"), dataInput("condition", "bool", true),
@@ -87,13 +87,16 @@ public final class BlueprintBuiltinNodes {
 
     private static BlueprintPinDefinition dataOutput(String id, String dataType) {
         return new BlueprintPinDefinition(BlueprintIdentifier.of(id), id, BlueprintPinDirection.OUTPUT, dataType,
-                BlueprintPinDefinitionCardinality.SINGLE, false, null, BlueprintPinKind.DATA);
+                BlueprintPinDefinitionCardinality.MULTIPLE, false, null, BlueprintPinKind.DATA);
     }
 
     private static BlueprintPinDefinition flowInput(String id) {
+        return flowInput(id, BlueprintPinDefinitionCardinality.MULTIPLE);
+    }
+
+    private static BlueprintPinDefinition flowInput(String id, BlueprintPinDefinitionCardinality cardinality) {
         return new BlueprintPinDefinition(BlueprintIdentifier.of(id), "Execution input", BlueprintPinDirection.INPUT,
-                BlueprintPinTypeSystem.EXECUTION_FLOW_TYPE, BlueprintPinDefinitionCardinality.SINGLE, true, null,
-                BlueprintPinKind.EXECUTION_FLOW);
+                BlueprintPinTypeSystem.EXECUTION_FLOW_TYPE, cardinality, true, null, BlueprintPinKind.EXECUTION_FLOW);
     }
 
     private static BlueprintPinDefinition flowOutput(String id) {
