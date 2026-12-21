@@ -1,0 +1,62 @@
+name: Power Up! CI
+
+on:
+  push:
+    branches:
+      - main
+      - vibe/feat/parser-ast-225498
+  pull_request:
+    branches:
+      - main
+      - vibe/feat/parser-ast-225498
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: powerup-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Test and build (Java 21)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Verify Gradle wrapper
+        uses: gradle/actions/wrapper-validation@v4
+
+      - name: Run tests and build the NeoForge mod
+        run: ./gradlew clean build --no-daemon --stacktrace
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: powerup-test-reports
+          path: build/reports/tests/test/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload mod JAR
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: powerup-mod-${{ github.sha }}
+          path: build/libs/*.jar
+          if-no-files-found: error
+          retention-days: 14
