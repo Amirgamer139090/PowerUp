@@ -7,23 +7,26 @@ import dev.powerup.blueprint.BlueprintNode;
 import dev.powerup.blueprint.BlueprintNodeCategory;
 import dev.powerup.blueprint.BlueprintNodeRegistry;
 import dev.powerup.blueprint.BlueprintNodeTypeDefinition;
-import dev.powerup.blueprint.BlueprintPin;
-import dev.powerup.blueprint.BlueprintPinDirection;
 import dev.powerup.blueprint.BlueprintPosition;
 import dev.powerup.blueprint.editor.BlueprintEditor;
+import dev.powerup.blueprint.editor.BlueprintEditorLayout;
 import dev.powerup.blueprint.editor.BlueprintEditorOperationResult;
+import dev.powerup.blueprint.editor.BlueprintEditorSyncPolicy;
 import dev.powerup.blueprint.editor.BlueprintGraphCodec;
-import dev.powerup.blueprint.editor.BlueprintPinRef;
 import dev.powerup.integration.neoforge.BlueprintEditorRequestPayload;
 import dev.powerup.integration.neoforge.BlueprintEditorSyncPayload;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
@@ -31,15 +34,16 @@ import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import org.lwjgl.glfw.GLFW;
 
-public final class BlueprintEditorScreen extends Screen {
-    private static final int NODE_WIDTH = 150;
-    private static final int PIN_ROW = 14;
-    private static final List<String> CATEGORIES = List.of("ALL", "CONSTANT", "MATH", "LOGIC", "CONTROL_FLOW",
-            "SEQUENCE");
+public final class BlueprintEditorScreen extends Screen implements BlueprintCanvasInput.Listener {
+    private static final int CONTEXT_ROW_HEIGHT = 18;
+    private static final int CONTEXT_WIDTH = 190;
 
     private final BlueprintEditorSyncPayload initial;
     private final BlueprintNodeRegistry registry;
     private BlueprintEditor editor;
+    private BlueprintEditorLayout layout;
+    private BlueprintCanvasInput canvasInput;
+    private final BlueprintEditorPanels panels = new BlueprintEditorPanels();
     private long serverRevision;
     private boolean writable;
     private String status = "";
@@ -50,26 +54,25 @@ public final class BlueprintEditorScreen extends Screen {
     private EditBox constantValue;
     private Button saveButton;
     private Button compileButton;
+    private Button undoButton;
+    private Button redoButton;
+    private Button reloadButton;
+    private Button fitButton;
+    private Button gridButton;
     private Button resetButton;
     private Button apply;
     private Button delete;
     private Button disconnect;
-    private Button category;
-    private Button previousPage;
-    private Button nextPage;
     private final List<Button> paletteButtons = new ArrayList<>();
-    private int palettePage;
-    private int categoryIndex;
-    private boolean updatingSearch;
+    private final Set<BlueprintNodeCategory> collapsedCategories = EnumSet.noneOf(BlueprintNodeCategory.class);
+    private int libraryPage;
+    private int libraryPages = 1;
     private boolean replaceNextSync;
     private boolean closeSent;
-    private String dragNodeId;
-    private double dragStartMouseX;
-    private double dragStartMouseY;
-    private BlueprintPosition dragPosition;
-    private boolean panning;
-    private double panLastX;
-    private double panLastY;
+    private boolean contextMenuOpen;
+    private double contextMenuX;
+    private double contextMenuY;
+    private List<ContextItem> contextItems = List.of();
 
     public BlueprintEditorScreen(BlueprintEditorSyncPayload initial, BlueprintEditor editor) {
         super(Component.literal("Power Up! Blueprint Editor"));
@@ -79,6 +82,8 @@ public final class BlueprintEditorScreen extends Screen {
         this.serverRevision = initial.revision();
         this.writable = initial.writable();
         this.diagnostics = initial.diagnostics();
+        this.layout = BlueprintEditorLayout.create(320, 240);
+        this.canvasInput = new BlueprintCanvasInput(this);
     }
 
     public boolean matches(BlueprintEditorSyncPayload payload) {
@@ -93,142 +98,183 @@ public final class BlueprintEditorScreen extends Screen {
         boolean replace = replaceNextSync;
         replaceNextSync = false;
         writable = payload.writable();
-        diagnostics = payload.diagnostics();
         status = payload.code();
-        updateMutationControls();
+        diagnostics = payload.diagnostics();
         if (!payload.success()) {
+            updateMutationControls();
+            updateInspector();
             return;
         }
         if (payload.graphBytes().length == 0) {
             status = "EMPTY_SYNC";
+            updateMutationControls();
+            return;
+        }
+        if (BlueprintEditorSyncPolicy.isStale(serverRevision, payload.revision())) {
+            status = "STALE_SYNC";
+            diagnostics = List.of(new BlueprintDiagnostic("STALE_SYNC",
+                    "Ignoring an older server snapshot", "blueprint-editor"));
+            updateMutationControls();
+            updateInspector();
             return;
         }
         try {
             var graph = BlueprintGraphCodec.decodeForEditing(payload.graphBytes(), registry);
-            if (replace || !editor.state().dirty() && !graph.equals(editor.graph())) {
-                editor.replaceFromServer(graph);
-            } else if (graph.equals(editor.graph())) {
-                editor.markSaved();
-            } else {
+            BlueprintEditorSyncPolicy.Action action = BlueprintEditorSyncPolicy.evaluate(serverRevision,
+                    payload.revision(), editor.state().dirty(), graph.equals(editor.graph()), replace);
+            if (action == BlueprintEditorSyncPolicy.Action.PRESERVE_DRAFT) {
                 status = "SERVER_GRAPH_DIFFERS";
+                diagnostics = new ArrayList<>(editor.state().diagnostics());
+                diagnostics.add(new BlueprintDiagnostic("SERVER_GRAPH_DIFFERS",
+                        "The server has a newer graph; reload explicitly before saving", "blueprint-editor"));
+            } else if (action == BlueprintEditorSyncPolicy.Action.REPLACE) {
+                BlueprintEditorOperationResult result = editor.replaceFromServer(graph);
+                if (!result.isSuccess()) {
+                    status = "INVALID_SERVER_GRAPH";
+                    diagnostics = result.diagnostics();
+                    return;
+                }
+                serverRevision = payload.revision();
+                diagnostics = editor.state().diagnostics();
+                status = "SYNCED";
+                if (programName != null) {
+                    programName.setValue(editor.programName());
+                }
+            } else if (action == BlueprintEditorSyncPolicy.Action.MARK_SAVED) {
+                editor.markSaved();
+                serverRevision = payload.revision();
+                diagnostics = editor.state().diagnostics();
+                status = "SAVED";
             }
-            serverRevision = payload.revision();
-            if (programName != null) {
-                programName.setValue(editor.programName());
-            }
-            refreshDiagnostics();
         } catch (RuntimeException error) {
             status = "INVALID_SERVER_GRAPH";
             diagnostics = List.of(new BlueprintDiagnostic("BLUEPRINT_EDITOR_INVALID_SERVER_GRAPH",
                     "The server graph could not be decoded", error.getClass().getSimpleName()));
         }
+        updateMutationControls();
+        updateInspector();
     }
 
     @Override
     protected void init() {
+        canvasInput.cancelInteraction();
+        layout = BlueprintEditorLayout.create(width, height);
         clearWidgets();
         paletteButtons.clear();
-        int buttonWidth = Math.max(42, Math.min(62, (width - 12) / 6 - 4));
-        saveButton = addToolbarButton(4, 4, buttonWidth, "Save", button -> request(BlueprintEditorRequestPayload.SAVE));
-        compileButton = addToolbarButton(4 + buttonWidth + 4, 4, buttonWidth, "Compile",
-                button -> request(BlueprintEditorRequestPayload.COMPILE));
-        addToolbarButton(8 + buttonWidth * 2 + 8, 4, buttonWidth, "Undo", button -> undo());
-        addToolbarButton(12 + buttonWidth * 3 + 12, 4, buttonWidth, "Redo", button -> redo());
-        addToolbarButton(16 + buttonWidth * 4 + 16, 4, buttonWidth, "Reload", button -> reload());
-        resetButton = addToolbarButton(20 + buttonWidth * 5 + 20, 4, buttonWidth, "Reset", button -> reset());
-        programName = new EditBox(font, 4, 30, Math.min(220, width - 8), 18, Component.literal("Program name"));
-        programName.setMaxLength(128);
-        programName.setValue(editor.programName());
-        addRenderableWidget(programName);
-        int paletteWidth = paletteWidth();
-        search = new EditBox(font, 4, 72, paletteWidth - 8, 18, Component.literal("Search nodes"));
-        search.setMaxLength(64);
-        search.setHint(Component.literal("Search nodes"));
-        search.setResponder(value -> {
-            if (!updatingSearch) {
-                palettePage = 0;
-                rebuildPalette();
-            }
-        });
-        addRenderableWidget(search);
-        category = addToolbarButton(4, 96, paletteWidth - 8, categoryLabel(), button -> cycleCategory());
-        int inspectorX = width - inspectorWidth() + 4;
-        int inspectorWidgetWidth = inspectorWidth() - 8;
-        configuration = new EditBox(font, inspectorX, 104, inspectorWidgetWidth, 18,
-                Component.literal("Node configuration"));
-        configuration.setMaxLength(256);
-        configuration.setHint(Component.literal("Configuration"));
-        addRenderableWidget(configuration);
-        constantValue = new EditBox(font, inspectorX, 140, inspectorWidgetWidth, 18,
-                Component.literal("Constant value"));
-        constantValue.setMaxLength(256);
-        constantValue.setHint(Component.literal("Constant value"));
-        addRenderableWidget(constantValue);
-        apply = addToolbarButton(inspectorX, 164, inspectorWidgetWidth, "Apply", button -> applyInspector());
-        delete = addToolbarButton(inspectorX, 188, inspectorWidgetWidth, "Delete node", button -> deleteNode());
-        disconnect = addToolbarButton(inspectorX, 212, inspectorWidgetWidth, "Disconnect", button -> disconnect());
-        previousPage = addToolbarButton(4, height - 116, 34, "<", button -> changePage(-1));
-        nextPage = addToolbarButton(paletteWidth - 38, height - 116, 34, ">", button -> changePage(1));
-        rebuildPalette();
+        contextMenuOpen = false;
+        createToolbar();
+        createLibrary();
+        createInspector();
+        rebuildLibrary();
         updateInspector();
         updateMutationControls();
     }
 
+    private void createToolbar() {
+        int gap = 4;
+        int buttonWidth = Math.max(28, Math.min(64, (width - 16 - gap * 7) / 8));
+        int x = 8;
+        saveButton = addToolbarButton(x, 5, buttonWidth, "Save", button -> request(BlueprintEditorRequestPayload.SAVE));
+        x += buttonWidth + gap;
+        compileButton = addToolbarButton(x, 5, buttonWidth, "Compile",
+                button -> request(BlueprintEditorRequestPayload.COMPILE));
+        x += buttonWidth + gap;
+        undoButton = addToolbarButton(x, 5, buttonWidth, "Undo", button -> undo());
+        x += buttonWidth + gap;
+        redoButton = addToolbarButton(x, 5, buttonWidth, "Redo", button -> redo());
+        x += buttonWidth + gap;
+        reloadButton = addToolbarButton(x, 5, buttonWidth, "Reload", button -> reload());
+        x += buttonWidth + gap;
+        fitButton = addToolbarButton(x, 5, buttonWidth, "Fit", button -> canvasInput.fit());
+        x += buttonWidth + gap;
+        gridButton = addToolbarButton(x, 5, buttonWidth, "Grid", button -> toggleGrid());
+        x += buttonWidth + gap;
+        resetButton = addToolbarButton(x, 5, buttonWidth, "Reset", button -> reset());
+        programName = new EditBox(font, 8, 29, Math.max(20, width - 16), 18, Component.literal("Program name"));
+        programName.setMaxLength(128);
+        programName.setValue(editor.programName());
+        programName.setEditable(writable);
+        addRenderableWidget(programName);
+    }
+
+    private void createLibrary() {
+        int libraryWidth = Math.max(20, layout.libraryWidth() - 16);
+        search = new EditBox(font, layout.libraryLeft() + 8, layout.canvasTop() + 21, libraryWidth, 18,
+                Component.literal("Search nodes"));
+        search.setMaxLength(64);
+        search.setHint(Component.literal("Search nodes"));
+        search.setResponder(value -> {
+            libraryPage = 0;
+            rebuildLibrary();
+        });
+        addRenderableWidget(search);
+    }
+
+    private void createInspector() {
+        configuration = null;
+        constantValue = null;
+        apply = null;
+        delete = null;
+        disconnect = null;
+        if (!layout.inspectorVisible()) {
+            return;
+        }
+        int x = layout.inspectorLeft() + 8;
+        int inspectorWidth = Math.max(20, layout.inspectorWidth() - 16);
+        configuration = new EditBox(font, x, layout.canvasBottom() - 100, inspectorWidth, 18,
+                Component.literal("Configuration"));
+        configuration.setMaxLength(256);
+        configuration.setHint(Component.literal("key=value entries"));
+        addRenderableWidget(configuration);
+        constantValue = new EditBox(font, x, layout.canvasBottom() - 78, inspectorWidth, 18,
+                Component.literal("Constant value"));
+        constantValue.setMaxLength(256);
+        constantValue.setHint(Component.literal("Constant value"));
+        addRenderableWidget(constantValue);
+        apply = addToolbarButton(x, layout.canvasBottom() - 54, inspectorWidth, "Apply configuration",
+                button -> applyInspector());
+        int smallGap = 4;
+        int smallWidth = Math.max(20, (inspectorWidth - smallGap * 2) / 3);
+        delete = addToolbarButton(x, layout.canvasBottom() - 30, smallWidth, "Delete", button -> deleteSelection());
+        disconnect = addToolbarButton(x + smallWidth + smallGap, layout.canvasBottom() - 30, smallWidth, "Disconnect",
+                button -> disconnect());
+        addToolbarButton(x + (smallWidth + smallGap) * 2, layout.canvasBottom() - 30, smallWidth, "Fit",
+                button -> canvasInput.fit());
+    }
+
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        graphics.fill(0, 0, width, height, 0xFF10151B);
+        canvasInput.render(graphics, mouseX, mouseY);
+        panels.render(graphics, font, canvasInput.view(), status, serverRevision, diagnostics);
+        renderLibraryFooter(graphics);
         super.render(graphics, mouseX, mouseY, partialTick);
-        renderCanvas(graphics, mouseX, mouseY);
-        renderPanelText(graphics);
+        renderContextMenu(graphics, mouseX, mouseY);
     }
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        if (contextMenuOpen) {
+            if (event.button() == 0 && contextMenuContains(event.x(), event.y())) {
+                ContextItem item = contextItemAt(event.x(), event.y());
+                closeContextMenu();
+                if (item != null) {
+                    item.action().run();
+                }
+            } else {
+                closeContextMenu();
+            }
+            return true;
+        }
         if (super.mouseClicked(event, doubleClick)) {
             return true;
         }
-        if (!inCanvas(event.x(), event.y())) {
-            return false;
-        }
-        if (event.button() == 0) {
-            PinHit pin = pinAt(event.x(), event.y());
-            if (pin != null) {
-                if (pin.pin.direction() == BlueprintPinDirection.OUTPUT) {
-                    perform(editor.beginConnection(pin.node.id().value(), pin.pin.id().value()));
-                } else if (editor.state().pendingConnection() != null) {
-                    perform(editor.completeConnection(pin.node.id().value(), pin.pin.id().value()));
-                } else {
-                    perform(editor.selectNode(pin.node.id().value()));
-                }
-                updateInspector();
-                return true;
-            }
-            NodeHit node = nodeAt(event.x(), event.y());
-            if (node != null) {
-                perform(editor.selectNode(node.node.id().value()));
-                dragNodeId = node.node.id().value();
-                dragStartMouseX = event.x();
-                dragStartMouseY = event.y();
-                dragPosition = node.node.position();
-                updateInspector();
-                return true;
-            }
-            BlueprintConnection connection = connectionAt(event.x(), event.y());
-            if (connection != null) {
-                perform(editor.selectConnection(connection.id().value()));
-                updateInspector();
-                return true;
-            }
-            perform(editor.clearSelection());
-            panning = true;
-            panLastX = event.x();
-            panLastY = event.y();
-            updateInspector();
+        if (canvasInput.mouseClicked(event, doubleClick)) {
             return true;
         }
-        if (event.button() == 2) {
-            panning = true;
-            panLastX = event.x();
-            panLastY = event.y();
+        int diagnostic = panels.diagnosticAt(canvasInput.view(), event.x(), event.y(), diagnostics.size());
+        if (diagnostic >= 0) {
+            navigateDiagnostic(diagnostic);
             return true;
         }
         return false;
@@ -236,62 +282,73 @@ public final class BlueprintEditorScreen extends Screen {
 
     @Override
     public boolean mouseDragged(MouseButtonEvent event, double deltaX, double deltaY) {
-        if (dragNodeId != null) {
-            double zoom = editor.state().viewport().zoom();
-            double x = dragPosition.x() + (event.x() - dragStartMouseX) / zoom;
-            double y = dragPosition.y() + (event.y() - dragStartMouseY) / zoom;
-            dragPosition = BlueprintPosition.of(x, y);
+        if (contextMenuOpen) {
             return true;
         }
-        if (panning) {
-            double zoom = editor.state().viewport().zoom();
-            perform(editor.pan(-(event.x() - panLastX) / zoom, -(event.y() - panLastY) / zoom));
-            panLastX = event.x();
-            panLastY = event.y();
-            return true;
-        }
-        return super.mouseDragged(event, deltaX, deltaY);
+        return canvasInput.mouseDragged(event, deltaX, deltaY) || super.mouseDragged(event, deltaX, deltaY);
     }
 
     @Override
     public boolean mouseReleased(MouseButtonEvent event) {
-        if (dragNodeId != null) {
-            String nodeId = dragNodeId;
-            BlueprintPosition position = dragPosition;
-            dragNodeId = null;
-            dragPosition = null;
-            perform(editor.moveNode(nodeId, position.x(), position.y()));
-            updateInspector();
+        if (contextMenuOpen) {
             return true;
         }
-        if (panning) {
-            panning = false;
-            return true;
-        }
-        return super.mouseReleased(event);
+        return canvasInput.mouseReleased(event) || super.mouseReleased(event);
     }
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double horizontal, double vertical) {
-        if (inCanvas(mouseX, mouseY) && vertical != 0) {
-            perform(editor.zoom(vertical > 0 ? 1.1 : 1 / 1.1));
-            return true;
+        if (contextMenuOpen) {
+            closeContextMenu();
         }
-        return super.mouseScrolled(mouseX, mouseY, horizontal, vertical);
+        return canvasInput.mouseScrolled(mouseX, mouseY, horizontal, vertical)
+                || super.mouseScrolled(mouseX, mouseY, horizontal, vertical);
     }
 
     @Override
     public boolean keyPressed(KeyEvent event) {
         if (event.key() == GLFW.GLFW_KEY_ESCAPE) {
-            onClose();
+            if (contextMenuOpen) {
+                closeContextMenu();
+            } else if (editor.state().pendingConnection() != null) {
+                canvasInput.cancelPendingConnection();
+            } else {
+                onClose();
+            }
             return true;
         }
-        if (event.key() == GLFW.GLFW_KEY_Z && (event.modifiers() & GLFW.GLFW_MOD_CONTROL) != 0) {
-            if ((event.modifiers() & GLFW.GLFW_MOD_SHIFT) != 0) {
+        if (isEditingText()) {
+            return super.keyPressed(event);
+        }
+        if (event.key() == GLFW.GLFW_KEY_DELETE) {
+            canvasInput.deleteSelection();
+            return true;
+        }
+        if (event.hasControlDown() && event.key() == GLFW.GLFW_KEY_Z) {
+            if (event.hasShiftDown()) {
                 redo();
             } else {
                 undo();
             }
+            return true;
+        }
+        if (event.hasControlDown() && event.key() == GLFW.GLFW_KEY_Y) {
+            redo();
+            return true;
+        }
+        if (event.hasControlDown() && event.key() == GLFW.GLFW_KEY_S) {
+            request(BlueprintEditorRequestPayload.SAVE);
+            return true;
+        }
+        if (event.hasControlDown() && event.key() == GLFW.GLFW_KEY_A) {
+            Set<String> ids = editor.graph().nodes().stream().map(node -> node.id().value())
+                    .collect(java.util.stream.Collectors.toCollection(java.util.TreeSet::new));
+            perform(editor.selectNodes(ids));
+            selectionChanged();
+            return true;
+        }
+        if (event.key() == GLFW.GLFW_KEY_F) {
+            canvasInput.fit();
             return true;
         }
         return super.keyPressed(event);
@@ -314,12 +371,85 @@ public final class BlueprintEditorScreen extends Screen {
         super.removed();
     }
 
+    @Override
+    public BlueprintEditor editor() {
+        return editor;
+    }
+
+    @Override
+    public BlueprintEditorLayout layout() {
+        return layout;
+    }
+
+    @Override
+    public boolean writable() {
+        return writable;
+    }
+
+    @Override
+    public void perform(BlueprintEditorOperationResult result) {
+        if (result == null) {
+            return;
+        }
+        if (result.isSuccess()) {
+            status = "";
+            diagnostics = editor.state().diagnostics();
+        } else {
+            diagnostics = result.diagnostics();
+            status = diagnostics.isEmpty() ? "EDIT_FAILED" : diagnostics.getFirst().code();
+        }
+        updateMutationControls();
+        updateInspector();
+    }
+
+    @Override
+    public void selectionChanged() {
+        updateMutationControls();
+        updateInspector();
+    }
+
+    @Override
+    public void readOnly() {
+        status = "READ_ONLY";
+    }
+
+    @Override
+    public void showContextMenu(BlueprintCanvasInput.ContextTarget target, double x, double y) {
+        contextMenuX = x;
+        contextMenuY = y;
+        contextItems = buildContextItems(target);
+        contextMenuOpen = !contextItems.isEmpty();
+    }
+
+    @Override
+    public void closeContextMenu() {
+        contextMenuOpen = false;
+        contextItems = List.of();
+    }
+
+    private List<ContextItem> buildContextItems(BlueprintCanvasInput.ContextTarget target) {
+        List<ContextItem> items = new ArrayList<>();
+        if (writable && !editor.state().selectedNodeIds().isEmpty()) {
+            items.add(new ContextItem("Delete selection", this::deleteSelection));
+        } else if (writable && target.connection() != null) {
+            items.add(new ContextItem("Disconnect", this::disconnect));
+        }
+        if (editor.state().pendingConnection() != null) {
+            items.add(new ContextItem("Cancel connection", canvasInput::cancelPendingConnection));
+        }
+        items.add(new ContextItem("Fit graph", canvasInput::fit));
+        items.add(new ContextItem("Reset view", canvasInput::resetView));
+        items.add(new ContextItem("Toggle grid", this::toggleGrid));
+        return List.copyOf(items);
+    }
+
     private void request(byte action) {
         if (!writable && (action == BlueprintEditorRequestPayload.SAVE || action == BlueprintEditorRequestPayload.COMPILE
                 || action == BlueprintEditorRequestPayload.RESET)) {
-            status = "READ_ONLY";
-            diagnostics = List.of(new BlueprintDiagnostic("EDITOR_UNAUTHORIZED",
-                    "Only the computer editor owner can modify it", "blueprint-editor"));
+            readOnly();
+            return;
+        }
+        if (programName == null) {
             return;
         }
         if (action == BlueprintEditorRequestPayload.SAVE || action == BlueprintEditorRequestPayload.COMPILE) {
@@ -349,6 +479,9 @@ public final class BlueprintEditorScreen extends Screen {
             net.neoforged.neoforge.client.network.ClientPacketDistributor.sendToServer(payload);
             status = "SENT_" + action;
         } catch (RuntimeException error) {
+            if (action == BlueprintEditorRequestPayload.RELOAD || action == BlueprintEditorRequestPayload.RESET) {
+                replaceNextSync = false;
+            }
             status = "NETWORK_ERROR";
             diagnostics = List.of(new BlueprintDiagnostic("BLUEPRINT_EDITOR_NETWORK_ERROR",
                     "The editor request could not be sent", error.getClass().getSimpleName()));
@@ -370,13 +503,21 @@ public final class BlueprintEditorScreen extends Screen {
     }
 
     private void undo() {
+        if (!writable) {
+            readOnly();
+            return;
+        }
         perform(editor.undo());
-        updateInspector();
+        selectionChanged();
     }
 
     private void redo() {
+        if (!writable) {
+            readOnly();
+            return;
+        }
         perform(editor.redo());
-        updateInspector();
+        selectionChanged();
     }
 
     private void reload() {
@@ -387,20 +528,14 @@ public final class BlueprintEditorScreen extends Screen {
         request(BlueprintEditorRequestPayload.RESET);
     }
 
-    private void cycleCategory() {
-        categoryIndex = (categoryIndex + 1) % CATEGORIES.size();
-        palettePage = 0;
-        category.setMessage(Component.literal(categoryLabel()));
-        rebuildPalette();
+    private void toggleGrid() {
+        canvasInput.toggleGrid();
+        if (gridButton != null) {
+            gridButton.setMessage(Component.literal(canvasInput.gridVisible() ? "Grid" : "Grid off"));
+        }
     }
 
-    private void changePage(int amount) {
-        int pages = Math.max(1, (filteredDefinitions().size() + paletteVisibleCount() - 1) / paletteVisibleCount());
-        palettePage = Math.floorMod(palettePage + amount, pages);
-        rebuildPalette();
-    }
-
-    private void rebuildPalette() {
+    private void rebuildLibrary() {
         for (Button button : paletteButtons) {
             removeWidget(button);
         }
@@ -408,36 +543,103 @@ public final class BlueprintEditorScreen extends Screen {
         if (search == null) {
             return;
         }
-        List<BlueprintNodeTypeDefinition> definitions = filteredDefinitions();
-        int visible = paletteVisibleCount();
-        int pages = Math.max(1, (definitions.size() + visible - 1) / visible);
-        palettePage = Math.floorMod(palettePage, pages);
-        int start = palettePage * visible;
-        for (int index = start; index < Math.min(start + visible, definitions.size()); index++) {
-            BlueprintNodeTypeDefinition definition = definitions.get(index);
-            int y = 120 + (index - start) * 22;
-            Button button = Button.builder(Component.literal(definition.displayName()), pressed -> addDefinition(definition))
-                    .bounds(4, y, paletteWidth() - 8, 20).build();
-            button.active = writable;
-            paletteButtons.add(addRenderableWidget(button));
+        List<LibraryRow> rows = libraryRows();
+        int visible = libraryVisibleCount();
+        libraryPages = visible == 0 ? 1 : Math.max(1, (rows.size() + visible - 1) / visible);
+        libraryPage = Math.floorMod(libraryPage, libraryPages);
+        int start = visible == 0 ? 0 : libraryPage * visible;
+        int rowY = layout.canvasTop() + 45;
+        for (int index = start; index < Math.min(start + visible, rows.size()); index++) {
+            LibraryRow row = rows.get(index);
+            int y = rowY + (index - start) * 20;
+            if (row.definition() == null) {
+                boolean collapsed = collapsedCategories.contains(row.category());
+                Button button = Button.builder(Component.literal((collapsed ? "+ " : "- ") + row.category().name()),
+                        pressed -> toggleCategory(row.category())).bounds(layout.libraryLeft() + 8, y,
+                        Math.max(20, layout.libraryWidth() - 16), 18).build();
+                paletteButtons.add(addRenderableWidget(button));
+            } else {
+                Button button = Button.builder(Component.literal(row.definition().displayName()),
+                        pressed -> addDefinition(row.definition())).bounds(layout.libraryLeft() + 8, y,
+                        Math.max(20, layout.libraryWidth() - 16), 18).build();
+                button.active = writable;
+                button.setTooltip(Tooltip.create(Component.literal(row.definition().description())));
+                paletteButtons.add(addRenderableWidget(button));
+            }
+        }
+        if (visible > 0) {
+            int footerY = layout.canvasBottom() - 20;
+            Button previous = Button.builder(Component.literal("<"), pressed -> changeLibraryPage(-1))
+                    .bounds(layout.libraryLeft() + 8, footerY, 30, 18).build();
+            Button next = Button.builder(Component.literal(">"), pressed -> changeLibraryPage(1))
+                    .bounds(layout.libraryRight() - 38, footerY, 30, 18).build();
+            previous.active = libraryPages > 1;
+            next.active = libraryPages > 1;
+            paletteButtons.add(addRenderableWidget(previous));
+            paletteButtons.add(addRenderableWidget(next));
+        }
+        updateMutationControls();
+    }
+
+    private List<LibraryRow> libraryRows() {
+        String query = search == null ? "" : search.getValue().trim().toLowerCase(Locale.ROOT);
+        List<LibraryRow> rows = new ArrayList<>();
+        for (BlueprintNodeCategory category : BlueprintNodeCategory.values()) {
+            List<BlueprintNodeTypeDefinition> definitions = registry.snapshot().stream()
+                    .filter(definition -> definition.category() == category)
+                    .filter(definition -> query.isEmpty() || definition.displayName().toLowerCase(Locale.ROOT).contains(query)
+                            || definition.typeId().value().toLowerCase(Locale.ROOT).contains(query))
+                    .sorted(Comparator.comparing(BlueprintNodeTypeDefinition::displayName)
+                            .thenComparing(definition -> definition.typeId().value()))
+                    .toList();
+            if (definitions.isEmpty()) {
+                continue;
+            }
+            rows.add(new LibraryRow(category, null));
+            if (!collapsedCategories.contains(category)) {
+                for (BlueprintNodeTypeDefinition definition : definitions) {
+                    rows.add(new LibraryRow(category, definition));
+                }
+            }
+        }
+        return rows;
+    }
+
+    private int libraryVisibleCount() {
+        int available = layout.canvasBottom() - (layout.canvasTop() + 45) - 26;
+        return Math.max(0, available / 20);
+    }
+
+    private void toggleCategory(BlueprintNodeCategory category) {
+        if (!collapsedCategories.add(category)) {
+            collapsedCategories.remove(category);
+        }
+        libraryPage = 0;
+        rebuildLibrary();
+    }
+
+    private void changeLibraryPage(int amount) {
+        libraryPage = Math.floorMod(libraryPage + amount, libraryPages);
+        rebuildLibrary();
+    }
+
+    private void renderLibraryFooter(GuiGraphics graphics) {
+        if (libraryPages <= 1) {
+            return;
+        }
+        String page = (libraryPage + 1) + "/" + libraryPages;
+        int x = layout.libraryLeft() + 42;
+        int maximum = Math.max(0, layout.libraryWidth() - 84);
+        if (font.width(page) <= maximum) {
+            graphics.drawString(font, page, x, layout.canvasBottom() - 15, 0xFF9AAABD);
         }
     }
 
-    private List<BlueprintNodeTypeDefinition> filteredDefinitions() {
-        String query = search == null ? "" : search.getValue().trim().toLowerCase(Locale.ROOT);
-        String selectedCategory = CATEGORIES.get(categoryIndex);
-        return registry.snapshot().stream()
-                .filter(definition -> selectedCategory.equals("ALL") || definition.category().name().equals(selectedCategory))
-                .filter(definition -> query.isEmpty() || definition.displayName().toLowerCase(Locale.ROOT).contains(query)
-                        || definition.typeId().value().toLowerCase(Locale.ROOT).contains(query))
-                .toList();
-    }
-
-    private int paletteVisibleCount() {
-        return Math.max(1, Math.min(6, (height - 250) / 22));
-    }
-
     private void addDefinition(BlueprintNodeTypeDefinition definition) {
+        if (!writable) {
+            readOnly();
+            return;
+        }
         int index = editor.graph().nodes().size();
         BlueprintPosition position = BlueprintPosition.of(40 + (index % 4) * 190, 40 + (index / 4 % 4) * 140);
         BlueprintEditorOperationResult result = editor.addNode(definition.typeId().value(), position, null);
@@ -446,12 +648,16 @@ public final class BlueprintEditorScreen extends Screen {
             BlueprintNode added = editor.graph().nodes().getLast();
             perform(editor.selectNode(added.id().value()));
         }
-        updateInspector();
+        selectionChanged();
     }
 
     private void applyInspector() {
+        if (!writable) {
+            readOnly();
+            return;
+        }
         BlueprintNode node = selectedNode();
-        if (node == null) {
+        if (node == null || configuration == null || constantValue == null) {
             status = "NO_NODE_SELECTED";
             return;
         }
@@ -464,7 +670,7 @@ public final class BlueprintEditorScreen extends Screen {
             BlueprintEditorOperationResult result;
             if (node.nodeType().startsWith("powerup:constant/")) {
                 result = editor.updateConstantValue(node.id().value(), constantValue.getValue());
-            } else if (definition.typeId().value().equals("powerup:logic/compare")) {
+            } else if (node.nodeType().equals("powerup:logic/compare")) {
                 result = editor.updateConfiguration(node.id().value(),
                         new BlueprintMetadata(Map.of("operator", configuration.getValue().trim())));
             } else if (!definition.configurationSchema().entries().isEmpty()) {
@@ -497,51 +703,61 @@ public final class BlueprintEditorScreen extends Screen {
         return new BlueprintMetadata(values);
     }
 
-    private void deleteNode() {
-        BlueprintNode node = selectedNode();
-        if (node != null) {
-            perform(editor.removeNode(node.id().value()));
-            perform(editor.clearSelection());
-        }
-        updateInspector();
+    private void deleteSelection() {
+        canvasInput.deleteSelection();
+        selectionChanged();
     }
 
     private void disconnect() {
+        if (!writable) {
+            readOnly();
+            return;
+        }
         if (!editor.state().selectedConnectionIds().isEmpty()) {
             perform(editor.disconnect(editor.state().selectedConnectionIds().iterator().next()));
         }
-        updateInspector();
+        selectionChanged();
     }
 
     private void updateMutationControls() {
         if (saveButton != null) {
             saveButton.active = writable;
             compileButton.active = writable;
+            undoButton.active = writable && editor.state().canUndo();
+            redoButton.active = writable && editor.state().canRedo();
+            reloadButton.active = true;
+            fitButton.active = true;
             resetButton.active = writable;
             programName.setEditable(writable);
+            gridButton.setMessage(Component.literal(canvasInput.gridVisible() ? "Grid" : "Grid off"));
             for (Button button : paletteButtons) {
-                button.active = writable;
+                if (button.getMessage().getString().startsWith("+ ") || button.getMessage().getString().startsWith("- ")
+                        || button.getMessage().getString().equals("<") || button.getMessage().getString().equals(">")) {
+                    button.active = true;
+                } else {
+                    button.active = writable;
+                }
             }
         }
     }
 
     private void updateInspector() {
-        if (configuration == null || constantValue == null) {
+        if (configuration == null || constantValue == null || apply == null || delete == null || disconnect == null) {
             return;
         }
         BlueprintNode node = selectedNode();
         boolean hasNode = node != null;
-        configuration.setEditable(hasNode && writable);
+        BlueprintNodeTypeDefinition definition = node == null ? null : registry.lookup(node.nodeType()).orElse(null);
+        boolean hasConfiguration = definition != null && (!definition.configurationSchema().entries().isEmpty()
+                || node.nodeType().startsWith("powerup:constant/"));
+        configuration.setEditable(hasNode && writable && hasConfiguration);
         constantValue.setEditable(hasNode && writable && node.nodeType().startsWith("powerup:constant/"));
-        apply.active = hasNode && writable;
-        delete.active = hasNode && writable;
+        apply.active = hasNode && writable && hasConfiguration;
+        delete.active = writable && !editor.state().selectedNodeIds().isEmpty();
         disconnect.active = writable && !editor.state().selectedConnectionIds().isEmpty();
         if (node == null) {
             configuration.setValue("");
             constantValue.setValue("");
-            apply.active = false;
-            delete.active = false;
-            disconnect.active = false;
             return;
         }
         if (node.nodeType().startsWith("powerup:constant/")) {
@@ -558,298 +774,74 @@ public final class BlueprintEditorScreen extends Screen {
     }
 
     private BlueprintNode selectedNode() {
-        if (editor.state().selectedNodeIds().isEmpty()) {
+        if (editor.state().selectedNodeIds().size() != 1) {
             return null;
         }
         String id = editor.state().selectedNodeIds().iterator().next();
         return editor.graph().nodes().stream().filter(node -> node.id().value().equals(id)).findFirst().orElse(null);
     }
 
-    private void perform(BlueprintEditorOperationResult result) {
-        status = result.isSuccess() ? "EDIT_OK"
-                : result.diagnostics().isEmpty() ? "EDIT_FAILED" : result.diagnostics().getFirst().code();
-        diagnostics = result.isSuccess() ? editor.state().diagnostics() : result.diagnostics();
+    private boolean isEditingText() {
+        return programName != null && programName.isFocused() || search != null && search.isFocused()
+                || configuration != null && configuration.isFocused() || constantValue != null && constantValue.isFocused();
     }
 
-    private void refreshDiagnostics() {
-        if (diagnostics.isEmpty()) {
-            diagnostics = editor.state().diagnostics();
-        }
-    }
-
-    private void renderCanvas(GuiGraphics graphics, int mouseX, int mouseY) {
-        int left = canvasLeft();
-        int top = canvasTop();
-        int right = canvasRight();
-        int bottom = canvasBottom();
-        if (right <= left || bottom <= top) {
+    private void navigateDiagnostic(int index) {
+        if (index < 0 || index >= diagnostics.size()) {
             return;
         }
-        graphics.fill(left, top, right, bottom, 0xFF11151B);
-        double zoom = editor.state().viewport().zoom();
-        int grid = Math.max(12, (int) (24 * zoom));
-        for (int x = left; x < right; x += grid) {
-            graphics.fill(x, top, x + 1, bottom, 0xFF202832);
-        }
-        for (int y = top; y < bottom; y += grid) {
-            graphics.fill(left, y, right, y + 1, 0xFF202832);
-        }
-        for (BlueprintConnection connection : editor.graph().connections()) {
-            drawConnection(graphics, connection, null);
-        }
-        BlueprintPinRef pending = editor.state().pendingConnection();
-        if (pending != null) {
-            PinHit source = pinHit(pending.nodeId(), pending.pinId());
-            if (source != null) {
-                drawWire(graphics, source.screenX(), source.screenY(), mouseX, mouseY, 0xFF70B7FF);
-            }
-        }
+        String context = diagnostics.get(index).context();
         for (BlueprintNode node : editor.graph().nodes()) {
-            drawNode(graphics, node);
-        }
-        graphics.renderOutline(left, top, right - left, bottom - top, 0xFF506070);
-    }
-
-    private void drawConnection(GuiGraphics graphics, BlueprintConnection connection, BlueprintPosition overridden) {
-        PinHit source = pinHit(connection.sourceNodeId().value(), connection.sourcePinId().value());
-        PinHit destination = pinHit(connection.destinationNodeId().value(), connection.destinationPinId().value());
-        if (source != null && destination != null) {
-            int color = editor.state().selectedConnectionIds().contains(connection.id().value()) ? 0xFFFFD37A : 0xFF75C7A5;
-            drawWire(graphics, source.screenX(), source.screenY(), destination.screenX(), destination.screenY(), color);
-        }
-    }
-
-    private void drawWire(GuiGraphics graphics, int startX, int startY, int endX, int endY, int color) {
-        int middle = (startX + endX) / 2;
-        graphics.fill(Math.min(startX, middle), startY, Math.max(startX, middle) + 1, startY + 2, color);
-        graphics.fill(middle, Math.min(startY, endY), middle + 2, Math.max(startY, endY) + 1, color);
-        graphics.fill(Math.min(middle, endX), endY, Math.max(middle, endX) + 1, endY + 2, color);
-    }
-
-    private void drawNode(GuiGraphics graphics, BlueprintNode node) {
-        BlueprintPosition position = node.id().value().equals(dragNodeId) && dragPosition != null ? dragPosition : node.position();
-        int x = screenX(position.x());
-        int y = screenY(position.y());
-        int height = nodeHeight(node);
-        int color = switch (registry.lookup(node.nodeType()).map(BlueprintNodeTypeDefinition::category)
-                .orElse(BlueprintNodeCategory.LOGIC)) {
-            case CONSTANT -> 0xFF294B3A;
-            case MATH -> 0xFF303E5C;
-            case CONTROL_FLOW -> 0xFF50334E;
-            case SEQUENCE -> 0xFF504526;
-            case LOGIC -> 0xFF3B4650;
-            case DEVICE -> 0xFF2E4A5E;
-        };
-        graphics.fill(x, y, x + NODE_WIDTH, y + height, color);
-        graphics.renderOutline(x, y, NODE_WIDTH, height, 0xFF9AAABD);
-        drawFit(graphics, node.id().value() + "  " + node.nodeType(), x + 5, y + 5, NODE_WIDTH - 10, 0xFFFFFFFF);
-        int inputIndex = 0;
-        int outputIndex = 0;
-        for (BlueprintPin pin : node.pins()) {
-            int pinX = pin.direction() == BlueprintPinDirection.INPUT ? x : x + NODE_WIDTH - 6;
-            int pinY = y + 24 + (pin.direction() == BlueprintPinDirection.INPUT ? inputIndex++ : outputIndex++) * PIN_ROW;
-            graphics.fill(pinX, pinY, pinX + 6, pinY + 6,
-                    pin.direction() == BlueprintPinDirection.INPUT ? 0xFF80BFFF : 0xFF80E0B0);
-            int labelX = pin.direction() == BlueprintPinDirection.INPUT ? x + 10 : x + 70;
-            drawFit(graphics, pin.id().value() + ":" + pin.dataType(), labelX, pinY - 2,
-                    NODE_WIDTH - 80, 0xFFD5DDE8);
-        }
-    }
-
-    private void renderPanelText(GuiGraphics graphics) {
-        int paletteWidth = paletteWidth();
-        graphics.drawString(font, "Palette", 4, 58, 0xFFD5DDE8);
-        graphics.drawString(font, "Inspector", width - inspectorWidth() + 4, 72, 0xFFD5DDE8);
-        graphics.drawString(font, "Configuration", width - inspectorWidth() + 4, 90, 0xFF9AAABD);
-        graphics.drawString(font, "Constant", width - inspectorWidth() + 4, 126, 0xFF9AAABD);
-        BlueprintNode node = selectedNode();
-        if (node != null) {
-            drawFit(graphics, node.nodeType(), width - inspectorWidth() + 4, 238, inspectorWidth() - 8, 0xFFD5DDE8);
-            int pinY = 254;
-            for (BlueprintPin pin : node.pins()) {
-                if (pinY > canvasBottom() - 12) {
-                    break;
-                }
-                drawFit(graphics, pin.direction() + " " + pin.id().value() + " " + pin.dataType(),
-                        width - inspectorWidth() + 4, pinY, inspectorWidth() - 8, 0xFF9AAABD);
-                pinY += 11;
-            }
-        } else if (!editor.state().selectedConnectionIds().isEmpty()) {
-            drawFit(graphics, "Connection " + editor.state().selectedConnectionIds().iterator().next(),
-                    width - inspectorWidth() + 4, 238, inspectorWidth() - 8, 0xFFD5DDE8);
-        }
-        String dirty = editor.state().dirty() ? "unsaved" : "saved";
-        drawFit(graphics, status + " | " + dirty + " | revision " + serverRevision, 4, 52, width - 8, 0xFFD5DDE8);
-        int y = height - 88;
-        graphics.drawString(font, "Diagnostics", 4, y - 12, 0xFFD5DDE8);
-        if (diagnostics.isEmpty()) {
-            graphics.drawString(font, "No diagnostics", 4, y, 0xFF80C998);
-        } else {
-            int count = Math.min(4, diagnostics.size());
-            for (int index = 0; index < count; index++) {
-                BlueprintDiagnostic diagnostic = diagnostics.get(index);
-                drawFit(graphics, diagnostic.code() + ": " + diagnostic.message(), 4, y + index * 12,
-                        width - 8, index == 0 ? 0xFFFFB0A0 : 0xFFD5DDE8);
+            if (context.equals(node.id().value()) || context.startsWith(node.id().value() + ":")) {
+                perform(editor.selectNode(node.id().value()));
+                selectionChanged();
+                status = "DIAGNOSTIC_NODE";
+                return;
             }
         }
-    }
-
-    private NodeHit nodeAt(double x, double y) {
-        List<BlueprintNode> nodes = editor.graph().nodes();
-        for (int index = nodes.size() - 1; index >= 0; index--) {
-            BlueprintNode node = nodes.get(index);
-            BlueprintPosition position = node.id().value().equals(dragNodeId) && dragPosition != null ? dragPosition : node.position();
-            int nodeX = screenX(position.x());
-            int nodeY = screenY(position.y());
-            if (x >= nodeX && x <= nodeX + NODE_WIDTH && y >= nodeY && y <= nodeY + nodeHeight(node)) {
-                return new NodeHit(node);
-            }
-        }
-        return null;
-    }
-
-    private PinHit pinAt(double x, double y) {
-        List<BlueprintNode> nodes = editor.graph().nodes();
-        for (int index = nodes.size() - 1; index >= 0; index--) {
-            BlueprintNode node = nodes.get(index);
-            BlueprintPosition position = node.id().value().equals(dragNodeId) && dragPosition != null ? dragPosition : node.position();
-            int nodeX = screenX(position.x());
-            int nodeY = screenY(position.y());
-            int inputIndex = 0;
-            int outputIndex = 0;
-            for (BlueprintPin pin : node.pins()) {
-                int pinX = pin.direction() == BlueprintPinDirection.INPUT ? nodeX : nodeX + NODE_WIDTH - 6;
-                int pinY = nodeY + 24 + (pin.direction() == BlueprintPinDirection.INPUT ? inputIndex++ : outputIndex++) * PIN_ROW;
-                if (x >= pinX - 3 && x <= pinX + 9 && y >= pinY - 3 && y <= pinY + 9) {
-                    return new PinHit(node, pin, pinX + 3, pinY + 3);
-                }
-            }
-        }
-        return null;
-    }
-
-    private PinHit pinHit(String nodeId, String pinId) {
-        for (BlueprintNode node : editor.graph().nodes()) {
-            if (!node.id().value().equals(nodeId)) {
-                continue;
-            }
-            BlueprintPosition position = node.id().value().equals(dragNodeId) && dragPosition != null ? dragPosition : node.position();
-            int nodeX = screenX(position.x());
-            int nodeY = screenY(position.y());
-            int inputIndex = 0;
-            int outputIndex = 0;
-            for (BlueprintPin pin : node.pins()) {
-                int pinX = pin.direction() == BlueprintPinDirection.INPUT ? nodeX : nodeX + NODE_WIDTH - 6;
-                int pinY = nodeY + 24 + (pin.direction() == BlueprintPinDirection.INPUT ? inputIndex++ : outputIndex++) * PIN_ROW;
-                if (pin.id().value().equals(pinId)) {
-                    return new PinHit(node, pin, pinX + 3, pinY + 3);
-                }
-            }
-        }
-        return null;
-    }
-
-    private BlueprintConnection connectionAt(double x, double y) {
-        for (BlueprintConnection connection : editor.graph().connections()) {
-            PinHit source = pinHit(connection.sourceNodeId().value(), connection.sourcePinId().value());
-            PinHit destination = pinHit(connection.destinationNodeId().value(), connection.destinationPinId().value());
-            if (source == null || destination == null) {
-                continue;
-            }
-            int middle = (source.screenX() + destination.screenX()) / 2;
-            if (distanceToSegment(x, y, source.screenX(), source.screenY(), middle, source.screenY()) < 5
-                    || distanceToSegment(x, y, middle, source.screenY(), middle, destination.screenY()) < 5
-                    || distanceToSegment(x, y, middle, destination.screenY(), destination.screenX(), destination.screenY()) < 5) {
-                return connection;
-            }
-        }
-        return null;
-    }
-
-    private static double distanceToSegment(double x, double y, double x1, double y1, double x2, double y2) {
-        double dx = x2 - x1;
-        double dy = y2 - y1;
-        if (dx == 0 && dy == 0) {
-            return Math.hypot(x - x1, y - y1);
-        }
-        double t = Math.max(0, Math.min(1, ((x - x1) * dx + (y - y1) * dy) / (dx * dx + dy * dy)));
-        return Math.hypot(x - (x1 + t * dx), y - (y1 + t * dy));
-    }
-
-    private int nodeHeight(BlueprintNode node) {
-        int inputs = 0;
-        int outputs = 0;
-        for (BlueprintPin pin : node.pins()) {
-            if (pin.direction() == BlueprintPinDirection.INPUT) {
-                inputs++;
-            } else {
-                outputs++;
-            }
-        }
-        return Math.max(48, 30 + Math.max(inputs, outputs) * PIN_ROW);
-    }
-
-    private int screenX(double worldX) {
-        return (int) Math.round(canvasLeft() + (worldX - editor.state().viewport().x()) * editor.state().viewport().zoom());
-    }
-
-    private int screenY(double worldY) {
-        return (int) Math.round(canvasTop() + (worldY - editor.state().viewport().y()) * editor.state().viewport().zoom());
-    }
-
-    private boolean inCanvas(double x, double y) {
-        return x >= canvasLeft() && x <= canvasRight() && y >= canvasTop() && y <= canvasBottom();
-    }
-
-    private int canvasLeft() {
-        return paletteWidth() + 8;
-    }
-
-    private int canvasRight() {
-        return width - inspectorWidth() - 8;
-    }
-
-    private int canvasTop() {
-        return 72;
-    }
-
-    private int canvasBottom() {
-        return Math.max(canvasTop() + 1, height - 96);
-    }
-
-    private int paletteWidth() {
-        return Math.max(104, Math.min(160, width / 4));
-    }
-
-    private int inspectorWidth() {
-        return Math.max(120, Math.min(180, width / 4));
-    }
-
-    private String categoryLabel() {
-        return "Category: " + CATEGORIES.get(categoryIndex);
+        status = "NO_NODE_FOR_DIAGNOSTIC";
     }
 
     private Button addToolbarButton(int x, int y, int width, String label, Button.OnPress press) {
-        return addRenderableWidget(Button.builder(Component.literal(label), press).bounds(x, y, width, 20).build());
+        return addRenderableWidget(Button.builder(Component.literal(label), press).bounds(x, y, width, 18).build());
     }
 
-    private void drawFit(GuiGraphics graphics, String text, int x, int y, int maximumWidth, int color) {
-        if (maximumWidth <= 0) {
+    private void renderContextMenu(GuiGraphics graphics, int mouseX, int mouseY) {
+        if (!contextMenuOpen || contextItems.isEmpty()) {
             return;
         }
-        String value = text == null ? "" : text;
-        if (font.width(value) > maximumWidth) {
-            while (!value.isEmpty() && font.width(value + "...") > maximumWidth) {
-                value = value.substring(0, value.length() - 1);
+        int x = (int) Math.max(0, Math.min(width - CONTEXT_WIDTH, contextMenuX));
+        int y = (int) Math.max(0, Math.min(height - contextItems.size() * CONTEXT_ROW_HEIGHT - 8, contextMenuY));
+        int height = contextItems.size() * CONTEXT_ROW_HEIGHT + 8;
+        graphics.fill(x, y, x + CONTEXT_WIDTH, y + height, 0xFF202833);
+        graphics.renderOutline(x, y, CONTEXT_WIDTH, height, 0xFF7E8D9E);
+        for (int index = 0; index < contextItems.size(); index++) {
+            int rowY = y + 4 + index * CONTEXT_ROW_HEIGHT;
+            if (mouseX >= x && mouseX < x + CONTEXT_WIDTH && mouseY >= rowY && mouseY < rowY + CONTEXT_ROW_HEIGHT) {
+                graphics.fill(x + 2, rowY, x + CONTEXT_WIDTH - 2, rowY + CONTEXT_ROW_HEIGHT, 0xFF354556);
             }
-            value = value + "...";
+            graphics.drawString(font, contextItems.get(index).label(), x + 7, rowY + 5, 0xFFE4EBF2);
         }
-        graphics.drawString(font, value, x, y, color);
     }
 
-    private record NodeHit(BlueprintNode node) {
+    private boolean contextMenuContains(double x, double y) {
+        int menuX = (int) Math.max(0, Math.min(width - CONTEXT_WIDTH, contextMenuX));
+        int menuY = (int) Math.max(0, Math.min(height - contextItems.size() * CONTEXT_ROW_HEIGHT - 8, contextMenuY));
+        return x >= menuX && x < menuX + CONTEXT_WIDTH && y >= menuY
+                && y < menuY + contextItems.size() * CONTEXT_ROW_HEIGHT + 8;
     }
 
-    private record PinHit(BlueprintNode node, BlueprintPin pin, int screenX, int screenY) {
+    private ContextItem contextItemAt(double x, double y) {
+        int menuX = (int) Math.max(0, Math.min(width - CONTEXT_WIDTH, contextMenuX));
+        int menuY = (int) Math.max(0, Math.min(height - contextItems.size() * CONTEXT_ROW_HEIGHT - 8, contextMenuY));
+        int index = (int) ((y - menuY - 4) / CONTEXT_ROW_HEIGHT);
+        return index >= 0 && index < contextItems.size() && x >= menuX && x < menuX + CONTEXT_WIDTH ? contextItems.get(index)
+                : null;
+    }
+
+    private record LibraryRow(BlueprintNodeCategory category, BlueprintNodeTypeDefinition definition) {
+    }
+
+    private record ContextItem(String label, Runnable action) {
     }
 }

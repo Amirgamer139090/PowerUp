@@ -19,12 +19,13 @@ Vanilla Blueprint screen
     -> stopped computer program installation
 ```
 
-`dev.powerup.blueprint.editor` is JDK-only and contains no Minecraft or NeoForge imports. `dev.powerup.integration.neoforge` owns payloads, sessions, computer integration, and server requests. `dev.powerup.integration.neoforge.client` owns the client payload handler and screen. No editor code adds a VM, PBC opcode, guest-language construct, or execution engine.
+`dev.powerup.blueprint.editor` is JDK-only and contains no Minecraft or NeoForge imports. `dev.powerup.integration.neoforge` owns payloads, sessions, computer integration, and server requests. `dev.powerup.integration.neoforge.client` owns the payload handler, screen controller, canvas view/renderer/input controller, and panel renderer. Rendering and input code only read editor snapshots or request editor operations; it does not mutate authoritative server state. No editor code adds a VM, PBC opcode, guest-language construct, or execution engine.
 
 The main core types are:
 
 - `BlueprintEditor` — immutable graph snapshots, editing operations, selection, viewport, pending connections, validation, and bounded undo/redo history.
 - `BlueprintEditorState`, `BlueprintViewport`, `BlueprintPinRef` — immutable client/editor state values with deterministic selection ordering.
+- `BlueprintEditorLayout`, `BlueprintCanvasTransform`, and `BlueprintEditorSyncPolicy` — responsive screen geometry, cursor-anchored transforms, and explicit stale/dirty snapshot decisions.
 - `BlueprintEditorOperationResult` and `BlueprintEditorDiagnosticCodes` — structured operation results and stable diagnostic codes.
 - `BlueprintGraphCodec` — deterministic, bounded `BPG1` encoding and strict/editing decode paths.
 - `BlueprintGraphRepository` — generation-checked storage records under `data/blueprint/<graphId>`.
@@ -34,13 +35,13 @@ The main core types are:
 
 Sneak-right-click a loaded `powerup:computer` to open its editor. Normal right-click retains the M16 start/stop behavior. The screen contains:
 
-1. **Toolbar:** program name, Save, Compile, Undo, Redo, Reload, and Reset, plus status, dirty state, and server revision.
-2. **Palette:** search, category selection, paging, and the M18 built-in node definitions.
-3. **Canvas:** grid, node cards, pin labels/directions, connection wires, selection, dragging, panning, and zoom.
-4. **Inspector:** selected node type, configuration or constant value, pin information, Apply, Delete node, and Disconnect.
-5. **Diagnostics:** local validation and server-returned structured diagnostics.
+1. **Toolbar:** program name, Save, Compile, Undo, Redo, Reload, Fit, Grid, and Reset, plus status, dirty state, and server revision.
+2. **Node library:** search, expandable/collapsible categories for every registered category (including `DEVICE`), paging, descriptions, and click-to-add nodes.
+3. **Canvas:** transformed grid, viewport culling, node cards, pin labels/directions, connection wires, multi-selection, atomic group dragging, panning, cursor-anchored zoom, Fit/Reset view, connection previews, and a context menu.
+4. **Inspector:** selected node type, description, configuration or constant value, pin information, Apply, Delete, and Disconnect. Multi-selection remains available without replacing it with a single-node inspector.
+5. **Diagnostics:** local validation and server-returned structured diagnostics, with click navigation to a referenced node when its context identifies one.
 
-Editing produces new immutable `BlueprintGraph` values. Node movement changes position metadata only. New node, pin, and connection IDs are deterministic within the editor session; duplicate IDs are rejected. Deleting a node removes its attached connections. Pin direction, data type, execution-flow kind, and cardinality are checked before a connection is published. Undo/redo restores exact graph snapshots and is bounded to 64 entries by default. Selection and viewport changes do not create graph-history entries.
+Editing produces new immutable `BlueprintGraph` values. Node movement changes position metadata only. A group drag is committed as one `moveNodes` operation and therefore one undo/redo entry. New node, pin, and connection IDs are deterministic within the editor session; duplicate IDs are rejected. Deleting a node removes its attached connections. Pin direction, data type, execution-flow kind, and cardinality are checked before a connection is published. Connections support both click-click and drag wiring with valid/invalid preview colors. Undo/redo restores exact graph snapshots and is bounded to 64 entries by default. Selection and viewport changes do not create graph-history entries. Read-only sessions retain selection, search, pan, zoom, Fit, and Reload, but all graph-mutation inputs are guarded.
 
 A draft may be saved with `BLUEPRINT_REQUIRED_INPUT_MISSING` diagnostics. All structural, registry, type, direction, ownership, and cardinality errors are still rejected. **Compile** is strict: incomplete or unsupported graphs do not produce or install a program.
 
@@ -69,7 +70,7 @@ The default network graph payload limit is **16,000 bytes**. Sync diagnostics ar
 
 Graph records use the existing `StorageBackend` `data` namespace at `data/blueprint/<graphId>`. `ComputerStorageBackend` supplies generation checks, quotas, per-record CRCs, and bounded `PCDS` serialization into computer block-entity NBT. A successful graph save marks the block entity dirty. Loading validates the graph again; corrupt, unsupported, oversized, unknown-type, or malformed records produce structured diagnostics instead of being executed.
 
-Storage generations, not local undo revisions, are the optimistic-concurrency tokens. A stale save returns `BLUEPRINT_EDITOR_STALE_REVISION`; Reload obtains the current server snapshot. Reset also requires the current generation.
+Storage generations, not local undo revisions, are the optimistic-concurrency tokens. A stale save returns `BLUEPRINT_EDITOR_STALE_REVISION`; Reload obtains the current server snapshot. Reset also requires the current generation. On the client, older successful sync payloads are ignored. If a newer server graph differs from a dirty local draft, the draft and its revision are preserved and `SERVER_GRAPH_DIFFERS` is shown; only an explicit Reload replaces that draft. An identical server graph marks the local draft saved without discarding its contents.
 
 ## 5. Compilation and execution behavior
 
@@ -93,8 +94,10 @@ Focused tests include:
 - `BlueprintEditorTest` — editing, connections, configuration, immutable selections, undo/redo, dirty state, invalid operations, deterministic codec round trips, corruption, and unknown types.
 - `BlueprintEditorServiceTest` — file-backed persistence, generations, stale updates, corrupt records, draft save/compile separation, and real PBC verification.
 - `BlueprintEditorProtocolTest` — real `FriendlyByteBuf` request/sync round trips, payload bounds, and stable computer-derived identifiers.
+- `BlueprintCanvasTransformTest` and `BlueprintCanvasInputTest` — screen/world transforms, cursor zoom, read-only selection, click-click wiring, and atomic multi-node drag/undo through the real editor model.
+- `BlueprintEditorSyncPolicyTest` — stale snapshot rejection, clean replacement, identical-graph saves, and dirty-draft conflict preservation.
 
-The full repository suite and Gradle gates are run separately. These tests do not launch Minecraft. Actual screen rendering, packet delivery between a client and server, chunk reload behavior, and in-game computer interaction remain unverified until a real NeoForge client/server test is performed.
+The full repository suite and Gradle gates are run separately. These tests do not launch Minecraft or exercise a real mouse/render pipeline. Headless input tests verify controller decisions, not actual screen rendering. Actual screen rendering, packet delivery between a client and server, chunk reload behavior, and in-game computer interaction remain unverified until a real NeoForge client/server test is performed.
 
 ## 8. Deferred work and limitations
 

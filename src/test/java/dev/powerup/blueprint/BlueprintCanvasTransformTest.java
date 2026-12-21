@@ -49,5 +49,9 @@ class BlueprintCanvasTransformTest {
         assertFalse(small.inspectorVisible());
         assertTrue(small.canvasRight() > small.canvasLeft());
         assertTrue(small.inDiagnostics(10, small.diagnosticsTop() + 1));
+        BlueprintEditorLayout shortWindow = BlueprintEditorLayout.create(800, 240);
+        assertFalse(shortWindow.inspectorVisible());
+        assertTrue(shortWindow.canvasBottom() > shortWindow.canvasTop());
+        assertTrue(shortWindow.diagnosticsTop() >= shortWindow.canvasBottom());
     }
 }

@@ -13,10 +13,10 @@ public record BlueprintEditorLayout(int width, int height, int toolbarHeight, in
         if (width <= 0 || height <= 0) {
             throw new IllegalArgumentException("Invalid editor dimensions");
         }
-        int toolbarHeight = 76;
-        int diagnosticsHeight = 82;
+        int toolbarHeight = height < 360 ? 68 : 76;
+        int diagnosticsHeight = height < 360 ? 64 : 82;
         int libraryWidth = width < 640 ? 132 : width < 900 ? 176 : 210;
-        int inspectorWidth = width < 560 ? 0 : width < 900 ? 190 : 230;
+        int inspectorWidth = width < 560 || height < 360 ? 0 : width < 900 ? 190 : 230;
         return new BlueprintEditorLayout(width, height, toolbarHeight, diagnosticsHeight, libraryWidth, inspectorWidth);
     }
 
