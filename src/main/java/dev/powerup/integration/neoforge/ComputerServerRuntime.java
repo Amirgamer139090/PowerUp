@@ -67,6 +67,7 @@ public final class ComputerServerRuntime {
         if (computer.getLevel() == null) {
             return;
         }
+        BlueprintEditorSessions.removeComputer(computer.getLevel().getServer(), computer.deviceId().value());
         ServerComputers computers = SERVERS.get(computer.getLevel().getServer());
         if (computers != null) {
             computers.computers.removeIf(existing -> existing == computer);
@@ -101,6 +102,7 @@ public final class ComputerServerRuntime {
     }
 
     private static void shutdown(MinecraftServer server) {
+        BlueprintEditorSessions.shutdown(server);
         ServerComputers computers = SERVERS.remove(server);
         if (computers == null) {
             return;

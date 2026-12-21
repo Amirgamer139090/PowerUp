@@ -133,10 +133,10 @@ Unknown node types and unsupported versions produce diagnostics rather than exce
 
 ## 9. Security boundaries and deferred work
 
-The registry and validator are JDK-only and do not permit arbitrary Java execution, reflection-based discovery, host object references, UI/rendering, network access, or runtime execution. No serialization is introduced.
+The registry and validator are JDK-only and do not permit arbitrary Java execution, reflection-based discovery, host object references, UI/rendering, network access, or runtime execution. The registry itself introduces no serialization; M20's separate editor package defines the bounded `BPG1` graph format.
 
 - **M19:** Graph-to-AST compilation and executable semantic checks are implemented; see [the compiler contract](blueprint-compiler.md). Graph persistence remains deferred.
-- **M20:** visual editor/UI and Minecraft-specific frontend integration remain deferred.
+- **M20:** the visual editor consumes this registry for palette definitions and registry-aware validation. Minecraft-specific screen/payload code remains in the NeoForge integration layer; the registry does not execute nodes or add a runtime.
 
 The existing AST, compiler, PBC verifier, VM, scheduler, and device capability layers remain the execution path; this registry does not become a second runtime.
 

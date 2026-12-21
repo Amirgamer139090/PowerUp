@@ -1,6 +1,6 @@
 # Power Up! persistent storage and checkpoints
 
-> **Status:** implemented as a JDK-only persistence subsystem for verified PBC v1.0 modules, bounded persistent values, VM/scheduler/device checkpoint records, and host-side device storage bindings. The file backend is a synchronous host/test backend rooted at a caller-controlled directory. NeoForge world storage, asynchronous tick-budgeted I/O, real device side-effect recovery, and disk swapping remain deferred.
+> **Status:** implemented as a JDK-only persistence subsystem for verified PBC v1.0 modules, bounded persistent values, VM/scheduler/device checkpoint records, host-side device storage bindings, and the M20 `BPG1` Blueprint graph format. The file backend is a synchronous host/test backend rooted at a caller-controlled directory. NeoForge computer storage uses bounded in-memory/NBT persistence; asynchronous tick-budgeted I/O, real device side-effect recovery, and disk swapping remain deferred.
 
 ## 1. Disk-first principles
 
@@ -23,6 +23,7 @@
 | Scheduler checkpoints | `SchedulerCheckpoint` implements the versioned `VMSCHCK1` envelope with task ID, READY/WAITING state, deadline, instruction count, scheduler logical time, and the VM payload. |
 | Device checkpoints | `DeviceCheckpointCodec` and `DeviceCheckpointManager` implement versioned `DVCKPT1` records with stable IDs, capability IDs, usage counters, and opaque scheduler checkpoint bytes. |
 | Checkpoint storage | `CheckpointStore` stores opaque VM, scheduler, and device checkpoint records in the `checkpoint` namespace with size limits and restore delegation. |
+| Blueprint graphs | `BlueprintGraphCodec` implements the separate deterministic, bounded `BPG1` graph format with CRC checks and strict/editing validation paths; `BlueprintGraphRepository` stores records at `data/blueprint/<graphId>` with generation checks. |
 
 No Java native serialization, reflection-based object-graph traversal, arbitrary class loading, or Java class-name restoration instructions are used.
 
@@ -32,7 +33,15 @@ No Java native serialization, reflection-based object-graph traversal, arbitrary
 
 Unsupported values and inconsistent graphs are rejected with structured storage diagnostics. Encoding is deterministic for the same graph and limits.
 
-## 4. Checkpoint safe points and compatibility
+## 4. Blueprint graph records
+
+`BPG1` is independent of PBC v1.0 and does not alter its header, instructions, verifier, or codec. It deterministically encodes graph identity/version, metadata, sorted nodes/pins/connections, positions, and bounded UTF-8 values with header, payload, and footer CRC-32 checks. The default record/network budget is 16,000 bytes; node, connection, pin, metadata, string, and position limits are enforced before publication.
+
+The repository uses the existing storage generations for optimistic concurrency. Strict decoding is used for compilation. The explicit editing decoder permits only `BLUEPRINT_REQUIRED_INPUT_MISSING` diagnostics so incomplete drafts can be saved and reloaded; unknown types, malformed references, invalid directions/types, duplicate IDs, and other structural or cardinality errors remain rejected. Compile requests always use strict validation and the M19/existing compiler/PBC verifier.
+
+Computer block entities persist these records through `ComputerStorageBackend` and bounded `PCDS` NBT serialization. A graph save marks the block entity dirty. Corrupt or unsupported records produce structured open/reload diagnostics and are never executed. No host filesystem or asynchronous disk operation is introduced on the Minecraft tick path.
+
+## 5. Checkpoint safe points and compatibility
 
 A VM checkpoint is available only for a scheduler-controlled, non-terminal session at a stable suspension boundary. Quantum-exhausted and voluntarily yielded sessions are eligible when no cancellation or exception transition is in progress. `RUNNING`, terminal, cancelled, cancellation-in-progress, and mid-transition states are rejected.
 
@@ -44,7 +53,7 @@ Scheduler records additionally preserve task identity, READY or WAITING state, l
 
 Device checkpoint records preserve stable program/device IDs, effective capability identifiers, API version, scheduler time, and device usage counters; they never contain live adapters or Java references. Device storage calls use program-owned `data/<programId>/...` keys and the same persistent-data and atomic-write validation. Restore re-resolves devices and rechecks current permissions, availability, ownership, API compatibility, and quotas. Pending device operations are rejected.
 
-## 5. Atomic writes and recovery
+## 6. Atomic writes and recovery
 
 `FileStorageBackend` uses this protocol for replacement:
 
@@ -57,10 +66,10 @@ Device checkpoint records preserve stable program/device IDs, effective capabili
 
 A valid newer generation can be recovered from a temporary or backup record; invalid or stale artifacts are discarded deterministically. A failed replacement restores the previous valid record when possible. The backend does not run recovery in a background thread and does not claim durability beyond the host filesystem behavior tested by the unit tests.
 
-## 6. Quotas, bounds, and deferred work
+## 7. Quotas, bounds, and deferred work
 
 `StorageProfile` bounds record/checkpoint/metadata/read/write sizes, quota bytes, list pages, and record counts. `VmCheckpointProfile` independently bounds checkpoint bytes, graph objects, and graph work. `DeviceQuota` separately bounds per-task device operations, work, payloads, messages, and storage transferred bytes. Identifier validation rejects traversal, reserved namespaces, invalid segments, and oversized names.
 
-The NeoForge computer integration implements `ComputerStorageBackend` (`dev.powerup.integration.neoforge`), an in-memory `StorageBackend` with generations, per-record and whole-store CRCs, quotas, pagination, and bounded versioned serialization (`PCDS`, version 1). Computer block entities persist programs, device data, and checkpoints through this backend in block-entity NBT with size budgets; malformed or corrupted data is rejected instead of trusted. No host filesystem is used on the Minecraft tick path.
+The NeoForge computer integration implements `ComputerStorageBackend` (`dev.powerup.integration.neoforge`), an in-memory `StorageBackend` with generations, per-record and whole-store CRCs, quotas, pagination, and bounded versioned serialization (`PCDS`, version 1). Computer block entities persist programs, device data, checkpoints, and `BPG1` Blueprint graphs through this backend in block-entity NBT with size budgets; malformed or corrupted data is rejected instead of trusted. No host filesystem is used on the Minecraft tick path.
 
 The following remain deferred: background storage threads or executors, asynchronous host callbacks, real device/robot/network adapters, persistent device-operation records, automatic disk swapping, and cross-program capability grants. Host-side device contracts and the deterministic test adapter are implemented. The synchronous file backend is suitable for deterministic tests and host-driven use, not a claim of non-blocking Minecraft integration.

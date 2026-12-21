@@ -640,7 +640,7 @@ A verified file is not automatically authorized to run on every device. Bytecode
 
 ## 14. Persistence, integrity, and recovery
 
-PBC files use the explicit binary format above, never Java native object serialization. The implemented `PbcCodec` writes canonical bytes and strictly decodes and verifies them. `ProgramRepository` stores those bytes through the bounded storage backend using temporary records, validation, generation replacement, and explicit recovery. The current file backend is synchronous and host-driven; bounded asynchronous I/O for a future Minecraft tick integration remains deferred.
+PBC files use the explicit binary format above, never Java native object serialization. The implemented `PbcCodec` writes canonical bytes and strictly decodes and verifies them. `ProgramRepository` stores those bytes through the bounded storage backend using temporary records, validation, generation replacement, and explicit recovery. The current file backend is synchronous and host-driven; asynchronous I/O remains deferred. NeoForge computer persistence uses the separate bounded in-memory/NBT `ComputerStorageBackend` described in the storage specification.
 
 A loader selects a valid generation and reconciles incomplete temporary or backup records during explicit `recover()`. Corrupt, truncated, unsupported, or unverifiable bytecode is rejected with a controlled load diagnostic; it is never partially executed or silently repaired. A cache is not updated with an invalid generation. The [storage specification](storage-specification.md) governs atomic writes, quotas, recovery, and cache invalidation.
 

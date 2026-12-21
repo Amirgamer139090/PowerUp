@@ -1,6 +1,6 @@
 # Power Up! cooperative scheduler specification
 
-> **Status:** the JDK-only cooperative scheduler, incremental VM sessions, versioned checkpoint/restore for ready and waiting tasks, and host-side device execution contexts are implemented for verified PBC modules. The scheduler is host-driven and deterministic; it uses no Java threads, executors, wall clock, Minecraft tick integration, or real device adapters. Source-level `yield`, event waits, priorities, asynchronous device operations, guest device bindings, and NeoForge persistence adapters remain deferred.
+> **Status:** the JDK-only cooperative scheduler, incremental VM sessions, versioned checkpoint/restore for ready and waiting tasks, host-side device execution contexts, and bounded NeoForge computer tick integration are implemented for verified PBC modules. The scheduler is host-driven and deterministic; the runtime uses no Java threads, executors, wall clock, or real device adapters. The M20 Blueprint editor compiles on the server and installs stopped programs without adding tick-time disk I/O. Source-level `yield`, event waits, priorities, asynchronous device operations, guest device bindings, and asynchronous persistence adapters remain deferred.
 
 ## 1. Execution model
 
@@ -102,6 +102,8 @@ Only stable, non-terminal VM suspension points are checkpointable. `RUNNING`, te
 `DeviceExecutionContext` binds one scheduler task to one assigned device and one capability profile. Device calls use scheduler logical time and per-task quotas; `powerup.time.wait` delegates to the existing logical wait mechanism. `DeviceCheckpointManager` wraps scheduler checkpoint bytes with stable device/program IDs, effective capability IDs, API version, and usage counters. Restoration re-resolves the device and revalidates permissions and quotas before publishing the task. Pending device operations and unavailable/revoked devices are rejected. Real device-operation recovery and asynchronous storage remain deferred.
 
 The NeoForge computer integration drives the scheduler from `ServerTickEvent.Post` on the server thread only. `ComputerServerRuntime` selects at most four computers per server tick using deterministic round-robin order by sorted device ID (`ComputerTickSchedule`), and each selected computer performs exactly one bounded `Scheduler.advanceCycle()` under its own `SchedulerProfile` quantum and per-tick instruction budget. One selected cycle corresponds to one host server tick for that computer; logical time remains scheduler-owned. Failures are isolated per computer, chunk unload deactivates without destroying state, removal and server shutdown stop tasks and unregister devices, and no unbounded VM execution method, background thread, executor, or disk I/O is used in the tick path. See [the NeoForge integration guide](../integration/neoforge.md).
+
+M20 Blueprint Save/Compile requests are separate host interactions, not scheduler cycles. Compile runs the bounded graph/AST/PBC pipeline on the server, then `ComputerRuntime.installProgram` suspends any previous task and leaves the computer stopped. Saving or compiling does not advance the scheduler or auto-start a task; normal start remains an explicit computer interaction.
 
 ## 8. Deferred target contracts
 

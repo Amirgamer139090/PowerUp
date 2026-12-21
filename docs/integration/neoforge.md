@@ -1,13 +1,13 @@
 # NeoForge integration
 
-> **Status (M16):** implemented and verified by JUnit tests at the contract level. The computer block, block entity, registration, energy handler, storage backend, and tick scheduler compile against Minecraft Java Edition 1.21.11 / NeoForge 21.11.48. No Minecraft server launch or in-game/GameTest verification has been performed in this environment; see [Known limitations](#known-limitations-and-deferred-work).
+> **Status (M16/M20):** implemented and verified by JUnit tests at the contract level. The computer block, block entity, registration, energy handler, storage backend, tick scheduler, and Blueprint editor payloads/screen compile against Minecraft Java Edition 1.21.11 / NeoForge 21.11.48. No Minecraft server launch or in-game/GameTest verification has been performed in this environment; see [Known limitations](#known-limitations-and-deferred-work).
 
 ## 1. Layer boundaries
 
 Three layers are kept separate:
 
 - **Layer A — platform-independent runtime.** `dev.powerup.language`, `dev.powerup.compiler`, `dev.powerup.runtime.*` (including the new `dev.powerup.runtime.computer` package) use only JDK APIs. They do not import Minecraft or NeoForge classes. `ComputerHardwareProfile`, `ComputerHardwareProfileCodec`, `ComputerProgramReference`, `ComputerRuntimeState`, `ComputerRuntimeResult`, and `ComputerRuntime` implement hardware profiles and computer session management without any platform dependency.
-- **Layer B — NeoForge integration.** `dev.powerup.integration.neoforge` owns block/item/block-entity registration, block-entity persistence, the server tick hook, device registration, the energy capability, and the computer host device adapter. All Minecraft/NeoForge imports are confined to this package.
+- **Layer B — NeoForge integration.** `dev.powerup.integration.neoforge` owns block/item/block-entity registration, block-entity persistence, the server tick hook, device registration, the energy capability, the computer host device adapter, and Blueprint editor sessions/payloads. `dev.powerup.integration.neoforge.client` owns only the client screen and client payload handler. All Minecraft/NeoForge imports are confined to these integration packages.
 - **Layer C — in-game devices.** The `powerup:computer` block and its block entity are the first physical device. Guest programs never receive Java or Minecraft objects; every interaction passes through the M15 device API, capability checks, quotas, and `DeviceExecutionContext`.
 
 ## 2. Registration and the computer block
@@ -50,6 +50,8 @@ A program is installed as a validated `ComputerProgramReference` (program ID + e
 
 World load restores the program reference and stored module but does **not** automatically resume tasks. Starting requires an installed program, an available device, and power. Checkpoint save/restore is explicit through `saveCheckpoint()` / `restoreCheckpoint()` and reuses the M14/M15 checkpoint contracts; a server restart never blindly resumes a partially executed task.
 
+The M20 Blueprint Compile action uses the same installation path after the server runs the M19 graph compiler, existing AST compiler, and `PbcVerifier`. It installs a stopped program; saving a draft or compiling never auto-starts execution.
+
 ## 6. Server tick and scheduler integration
 
 - Execution happens only in `ServerTickEvent.Post` on the server thread. There are no client-side executions, background threads, or executors.
@@ -69,7 +71,7 @@ World load restores the program reference and stored module but does **not** aut
 
 ## 8. Persistence and recovery
 
-Block-entity NBT persists: stable device ID, hardware profile (base64 + CRC codec), device lifecycle state, energy, installed program reference, and device-owned storage. It never serializes adapters, schedulers, VM sessions, or other live host objects.
+Block-entity NBT persists: stable device ID, hardware profile (base64 + CRC codec), device lifecycle state, energy, installed program reference, device-owned storage, and the Blueprint editor owner UUID. Blueprint graphs use separate bounded `BPG1` records in the existing computer storage backend under `data/blueprint/<graphId>`. It never serializes adapters, schedulers, VM sessions, editor sessions, or other live host objects.
 
 `ComputerStorageBackend` implements the existing `StorageBackend` contract in memory with generations, per-record and whole-store CRCs, quotas, pagination, and bounded serialization (`PCDS`, version 1). It is serialized into NBT with a size budget; malformed, outdated, or corrupted data is rejected safely and marks the computer unavailable rather than trusting permissions or state. Program and checkpoint records reuse the M14 `ProgramRepository` / `CheckpointStore` formats; the storage format is not duplicated.
 
@@ -82,9 +84,10 @@ Recovery rules:
 ## 9. Interaction and client/server responsibilities
 
 - Right-click a computer on the server to start it, or to stop it while running.
-- Sneak-right-click reports state: device ID, runtime state, energy/capacity, hardware limits, installed program, and diagnostic.
-- Denied operations (no program, no power, unavailable, removed) produce player feedback with the denial code.
-- There is no custom packet, menu, or screen in M16. The client only shows the normal block interaction result; all authoritative state changes happen on the server. No client-provided capability grants or runtime references are accepted.
+- Sneak-right-click reports state (device ID, runtime state, energy/capacity, hardware limits, installed program, and diagnostic) and opens the M20 Blueprint editor.
+- The first player to open the editor becomes its persistent owner. The owner can edit, save, reset, and explicitly compile; other players receive read-only snapshots. Denied operations produce player feedback with the denial code.
+- The editor uses bounded custom request/sync payloads, not a container menu. Every request is checked against the active server session, computer identity, position, distance, owner, and storage generation. The server independently validates and compiles graphs; no client-provided PBC, capability grants, or runtime references are accepted.
+- See [the Blueprint editor guide](../blueprint-editor.md) for the screen, wire, persistence, and security contracts.
 
 ## 10. Security guarantees
 
@@ -93,6 +96,7 @@ Recovery rules:
 - Energy, storage, and program operations enforce hardware and storage limits with checked arithmetic.
 - Stale adapters/contexts are rejected after removal, unload, or shutdown; duplicate device IDs are rejected.
 - Serialized state is bounded, CRC-checked, and revalidated; live host objects are never persisted or exposed.
+- Blueprint request/sync payloads are size-bounded, server sessions are revision-checked, and graph compilation/persistence is server-authoritative.
 - No guest import syntax, `LOAD_ATTR` binding, real network transport, host filesystem access, reflection, or arbitrary Java execution was added.
 
 ## 11. Testing
@@ -103,8 +107,9 @@ JUnit tests (no Minecraft launch required):
 - `ComputerStorageBackendTest` — storage round trips, generations, quotas, corruption, and listing.
 - `ComputerEnergyHandlerTest` — energy transactions, capacity limits, and zero-energy behavior.
 - `ComputerTickScheduleTest` — per-tick bound and round-robin fairness.
+- `BlueprintEditorTest`, `BlueprintEditorServiceTest`, and `BlueprintEditorProtocolTest` — editor snapshots, drafts, `BPG1` persistence, generations, corruption, server-side compilation/PBC verification, payload round trips, and bounds.
 
-The test source set inherits the main output and NeoForge configurations so integration contracts can be tested without launching the game.
+The test source set inherits the main output and NeoForge configurations so integration contracts can be tested without launching the game. No actual client/server UI or GameTest run has been performed.
 
 ## 12. Known limitations and deferred work
 
@@ -114,7 +119,8 @@ Deferred or unverified:
 
 - No actual Minecraft server launch or GameTest was run; in-game behavior is unverified.
 - Guest import syntax and VM `LOAD_ATTR` device binding are not implemented, so guest programs cannot yet call device operations.
-- One program and one task per computer; no terminal/UI, no visual OS.
+- One program and one task per computer; no terminal or visual OS. The M20 Blueprint screen is implemented but has not been verified in a running game.
+- Blueprint graphs use a 16,000-byte network/persistence payload limit and a persistent single-owner/read-only model; there is no owner-transfer UI or general ACL.
 - Storage is in-memory plus NBT; there is no asynchronous or background disk persistence.
 - No real network transport, robots, machines, sensors, or energy networks.
 - Hardware profiles are guest execution budgets, not physical hardware simulation.

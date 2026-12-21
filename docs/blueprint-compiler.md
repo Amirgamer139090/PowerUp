@@ -111,7 +111,7 @@ Stable M19 diagnostic codes are centralized in `BlueprintCompilerDiagnosticCodes
 
 The implementation is JDK-only. It has no Minecraft/NeoForge imports, reflection-based dispatch, arbitrary Java execution, host filesystem or network access, and no runtime execution. It does not change PBC v1.0, VM behavior, guest imports, or device capabilities.
 
-M20 remains responsible for visual editor/UI integration, editor persistence, and any Minecraft-specific frontend work. Blueprint graph serialization is still deferred; if required, it must be a separate versioned and bounded format and must not modify PBC v1.0. Graph execution is not part of the compiler API or its tests.
+M20 implements the visual editor and its separate bounded `BPG1` persistence format; Minecraft-specific screen and payload code remains in the NeoForge integration layer. The editor calls this compiler API and the existing AST compiler/PBC verifier on the server. Graph execution is not part of the compiler API or its tests, and `BPG1` does not modify PBC v1.0. See [the editor contract](blueprint-editor.md).
 
 A future editor can consume the API without knowing AST details:
 

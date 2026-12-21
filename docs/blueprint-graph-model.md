@@ -1,6 +1,6 @@
 # Blueprint graph model
 
-> **Status (M17–M19):** the immutable graph model and structural validator (M17), node registry (M18), and graph-to-AST compiler (M19) are implemented in the JDK-only `dev.powerup.blueprint` package. Blueprint is a visual source representation for the existing Power Up! language, not a second language or runtime. No editor UI, graph serialization format, PBC change, VM change, or Minecraft/NeoForge dependency is included.
+> **Status (M17–M20):** the immutable graph model and structural validator (M17), node registry (M18), graph-to-AST compiler (M19), and bounded editor/persistence layer (M20) are implemented. The core model remains in the JDK-only `dev.powerup.blueprint` package. Blueprint is a visual source representation for the existing Power Up! language, not a second language or runtime. The core model has no PBC change, VM change, or Minecraft/NeoForge dependency; the M20 editor and `BPG1` format are documented separately.
 
 ## 1. Purpose and pipeline
 
@@ -86,7 +86,7 @@ For planning, the remaining Blueprint work is deferred as follows:
 
 - **M18:** Node Registry and Pin Type System (implemented in M18; see [the node registry contract](blueprint-node-registry.md)).
 - **M19:** Graph-to-AST compilation, executable semantic validation, and execution-flow semantics are implemented; see [the compiler contract](blueprint-compiler.md). Graph persistence remains deferred.
-- **M20:** visual editor/UI integration and any Minecraft-specific frontend work remain deferred; no widgets, rendering, packets, or interaction code are implemented.
+- **M20:** the separate `dev.powerup.blueprint.editor` package implements immutable editing and bounded `BPG1` persistence; the NeoForge client/integration packages implement the screen and payloads. The core graph model still contains no widgets, rendering, packets, or interaction code. See [the editor contract](blueprint-editor.md).
 
 These milestones will reuse the existing AST, compiler, PBC verifier, VM, scheduler, and device capability layers rather than introducing another runtime.
 

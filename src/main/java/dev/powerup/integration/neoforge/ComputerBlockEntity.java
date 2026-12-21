@@ -1,5 +1,8 @@
 package dev.powerup.integration.neoforge;
 
+import dev.powerup.blueprint.BlueprintNodeRegistry;
+import dev.powerup.blueprint.editor.BlueprintEditorService;
+import dev.powerup.blueprint.editor.BlueprintGraphRepository;
 import dev.powerup.runtime.device.DeviceId;
 import dev.powerup.runtime.device.DeviceMetadata;
 import dev.powerup.runtime.device.DeviceState;
@@ -31,6 +34,7 @@ import java.util.TreeSet;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -47,6 +51,7 @@ public final class ComputerBlockEntity extends BlockEntity {
     private static final String ENTRYPOINT_KEY = "PowerUpEntrypoint";
     private static final String ENERGY_KEY = "PowerUpEnergy";
     private static final String STORAGE_KEY = "PowerUpStorage";
+    private static final String EDITOR_OWNER_KEY = "PowerUpEditorOwner";
     private static final int MAX_ENCODED_STORAGE_CHARS = 32_000_000;
 
     private DeviceId deviceId;
@@ -57,6 +62,8 @@ public final class ComputerBlockEntity extends BlockEntity {
     private ComputerEnergyHandler energy;
     private ComputerDeviceAdapter adapter;
     private ComputerRuntime runtime;
+    private BlueprintEditorService blueprintEditor;
+    private UUID editorOwner;
     private boolean loaded;
     private boolean persistenceValid = true;
     private String persistenceDiagnostic = "";
@@ -95,6 +102,7 @@ public final class ComputerBlockEntity extends BlockEntity {
     public void onChunkUnloaded() {
         loaded = false;
         if (getLevel() != null && !getLevel().isClientSide()) {
+            BlueprintEditorSessions.removeComputer(getLevel().getServer(), deviceId.value());
             ComputerServerRuntime.unregister(this);
             runtime.deactivate();
             invalidateCapabilities();
@@ -104,6 +112,9 @@ public final class ComputerBlockEntity extends BlockEntity {
     @Override
     public void setRemoved() {
         loaded = false;
+        if (getLevel() != null && !getLevel().isClientSide()) {
+            BlueprintEditorSessions.removeComputer(getLevel().getServer(), deviceId.value());
+        }
         ComputerServerRuntime.unregister(this);
         runtime.remove();
         super.setRemoved();
@@ -118,11 +129,13 @@ public final class ComputerBlockEntity extends BlockEntity {
         final ComputerHardwareProfile loadedHardware;
         final ComputerStorageBackend loadedStorage;
         final ComputerEnergyHandler loadedEnergy;
+        final UUID loadedEditorOwner;
         try {
             loadedId = input.getString(ID_KEY).map(DeviceId::of).orElse(deviceId);
             loadedHardware = readHardware(input);
             loadedStorage = readStorage(input, loadedHardware);
             loadedEnergy = readEnergy(input, loadedHardware);
+            loadedEditorOwner = input.getString(EDITOR_OWNER_KEY).map(UUID::fromString).orElse(null);
         } catch (RuntimeException error) {
             persistenceValid = false;
             persistenceDiagnostic = "PERSISTENCE_INVALID";
@@ -130,6 +143,7 @@ public final class ComputerBlockEntity extends BlockEntity {
         }
         this.deviceId = loadedId;
         this.hardware = loadedHardware;
+        this.editorOwner = loadedEditorOwner;
         initialize(loadedHardware, loadedStorage, loadedEnergy);
         loaded = false;
         try {
@@ -170,6 +184,9 @@ public final class ComputerBlockEntity extends BlockEntity {
             throw new StorageException("LIMIT_EXCEEDED", "Computer storage exceeds its NBT budget");
         }
         output.putString(STORAGE_KEY, encoded);
+        if (editorOwner != null) {
+            output.putString(EDITOR_OWNER_KEY, editorOwner.toString());
+        }
     }
 
     public InteractionResult interact(Player player) {
@@ -186,6 +203,9 @@ public final class ComputerBlockEntity extends BlockEntity {
         }
         if (player.isSecondaryUseActive()) {
             sendStatus(player);
+            if (player instanceof ServerPlayer serverPlayer) {
+                BlueprintEditorNetwork.open(serverPlayer, this);
+            }
             return InteractionResult.SUCCESS_SERVER;
         }
         if (runtime.state() == ComputerRuntimeState.RUNNING) {
@@ -207,6 +227,9 @@ public final class ComputerBlockEntity extends BlockEntity {
 
     public void serverShutdown() {
         loaded = false;
+        if (getLevel() != null && !getLevel().isClientSide()) {
+            BlueprintEditorSessions.removeComputer(getLevel().getServer(), deviceId.value());
+        }
         if (runtime.state() == ComputerRuntimeState.RUNNING) {
             runtime.stop();
         }
@@ -326,6 +349,26 @@ public final class ComputerBlockEntity extends BlockEntity {
         return storage;
     }
 
+    public BlueprintEditorService blueprintEditorService() {
+        if (blueprintEditor == null) {
+            BlueprintNodeRegistry registry = BlueprintNodeRegistry.withBuiltins();
+            blueprintEditor = new BlueprintEditorService(new BlueprintGraphRepository(storage, registry), registry);
+        }
+        return blueprintEditor;
+    }
+
+    public boolean claimEditorOwner(Player player) {
+        if (editorOwner == null) {
+            editorOwner = player.getUUID();
+            setChanged();
+        }
+        return editorOwner.equals(player.getUUID());
+    }
+
+    public boolean canEditEditor(Player player) {
+        return editorOwner != null && editorOwner.equals(player.getUUID());
+    }
+
     public long energyStored() {
         return energy.getAmountAsLong();
     }
@@ -377,6 +420,7 @@ public final class ComputerBlockEntity extends BlockEntity {
         }
         this.hardware = profile;
         this.storage = backend;
+        this.blueprintEditor = null;
         this.programs = new ProgramRepository(storage, PbcVerificationProfile.defaults());
         this.checkpoints = new CheckpointStore(storage, profile.toStorageProfile());
         this.energy = existingEnergy == null ? newEnergyHandler(profile, 0) : existingEnergy;
