@@ -202,6 +202,32 @@ class BlueprintCompilerValidationTest {
     }
 
     @Test
+    void invalidPinDefaultsAreDiagnosed() {
+        BlueprintNodeRegistry registry = new BlueprintNodeRegistry();
+        for (BlueprintNodeTypeDefinition definition : BlueprintBuiltinNodes.definitions()) {
+            if (!definition.typeId().value().equals("powerup:math/add")) {
+                registry.register(definition);
+            }
+        }
+        registry.register(new BlueprintNodeTypeDefinition(BlueprintTypeIdentifier.of("powerup:math/add"),
+                BlueprintVersion.V1_0, "Addition", "Invalid default fixture", BlueprintNodeCategory.MATH,
+                BlueprintNodeBehavior.PURE, List.of(
+                new BlueprintPinDefinition(BlueprintIdentifier.of("a"), "a", BlueprintPinDirection.INPUT, "int",
+                        BlueprintPinDefinitionCardinality.SINGLE, false, "not-an-integer", BlueprintPinKind.DATA),
+                new BlueprintPinDefinition(BlueprintIdentifier.of("b"), "b", BlueprintPinDirection.INPUT, "int",
+                        BlueprintPinDefinitionCardinality.SINGLE, true, null, BlueprintPinKind.DATA)), List.of(
+                new BlueprintPinDefinition(BlueprintIdentifier.of("result"), "result", BlueprintPinDirection.OUTPUT,
+                        "int", BlueprintPinDefinitionCardinality.MULTIPLE, false, null, BlueprintPinKind.DATA)),
+                BlueprintMetadata.empty(), BlueprintMetadata.empty()));
+        BlueprintNode constant = BlueprintCompilerFixtures.constant("constant", BlueprintCompilerFixtures.INTEGER, "1");
+        BlueprintNode addition = BlueprintCompilerFixtures.instance("addition",
+                BlueprintCompilerFixtures.definition(registry, "powerup:math/add"));
+        BlueprintGraph graph = withEntryEndAndData(List.of(constant, addition), List.of(
+                BlueprintCompilerFixtures.connection("data", "constant", "value", "addition", "b")));
+        assertFailure(graph, registry, BlueprintCompilerDiagnosticCodes.INVALID_CONSTANT_VALUE);
+    }
+
+    @Test
     void diagnosticLimitAlsoBoundsRegistryValidation() {
         BlueprintNodeRegistry registry = BlueprintCompilerFixtures.registry();
         BlueprintNode first = new BlueprintNode(BlueprintIdentifier.of("unknown-a"), "powerup:unknown/a",
