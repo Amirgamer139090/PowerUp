@@ -1,6 +1,6 @@
 # Blueprint graph model
 
-> **Status (M17):** implemented as a JDK-only, immutable in-memory domain model and structural validator in `dev.powerup.blueprint`. Blueprint is a visual source representation for the existing Power Up! language, not a second language or runtime. No editor UI, graph-to-AST compiler, serialization format, PBC change, VM change, or Minecraft/NeoForge dependency is included.
+> **Status (M17–M19):** the immutable graph model and structural validator (M17), node registry (M18), and graph-to-AST compiler (M19) are implemented in the JDK-only `dev.powerup.blueprint` package. Blueprint is a visual source representation for the existing Power Up! language, not a second language or runtime. No editor UI, graph serialization format, PBC change, VM change, or Minecraft/NeoForge dependency is included.
 
 ## 1. Purpose and pipeline
 
@@ -12,7 +12,7 @@ The intended future pipeline is:
 BlueprintGraph
     -> BlueprintGraphValidator (implemented in M17)
     -> BlueprintRegistryGraphValidator and Node Registry (implemented in M18)
-    -> Graph-to-AST compiler (deferred)
+    -> Graph-to-AST compiler (implemented in M19)
     -> existing immutable AST
     -> existing AST-to-PBC compiler
     -> PBC v1.0
@@ -85,11 +85,11 @@ M17 intentionally does not add serialization. The model is an editable in-memory
 For planning, the remaining Blueprint work is deferred as follows:
 
 - **M18:** Node Registry and Pin Type System (implemented in M18; see [the node registry contract](blueprint-node-registry.md)).
-- **M19:** Graph-to-AST compilation, executable semantic validation, execution-flow semantics, and any required graph persistence; no AST or PBC output is produced in M17 or M18.
-- **M20:** visual editor/UI integration and any Minecraft-specific frontend work; no widgets, rendering, packets, or interaction code are implemented in M17 or M18.
+- **M19:** Graph-to-AST compilation, executable semantic validation, and execution-flow semantics are implemented; see [the compiler contract](blueprint-compiler.md). Graph persistence remains deferred.
+- **M20:** visual editor/UI integration and any Minecraft-specific frontend work remain deferred; no widgets, rendering, packets, or interaction code are implemented.
 
 These milestones will reuse the existing AST, compiler, PBC verifier, VM, scheduler, and device capability layers rather than introducing another runtime.
 
 ## 7. Tests
 
-`BlueprintGraphModelTest` covers valid construction, defensive copies, immutable collections, deterministic ordering, and stable identifier/version/position values. `BlueprintGraphValidatorTest` covers valid graphs and cycles, missing references, ownership mismatches, direction/type incompatibilities, cardinality, duplicate identifiers and edges, invalid values, resource limits and boundaries, duplicate graph IDs, and deterministic immutable diagnostics. M18 adds `BlueprintNodeRegistryTest` and `BlueprintRegistryGraphValidatorTest` for definitions, registration, compatibility, and registry-aware validation. All tests are JDK-only JUnit tests and do not launch Minecraft.
+`BlueprintGraphModelTest` covers valid construction, defensive copies, immutable collections, deterministic ordering, and stable identifier/version/position values. `BlueprintGraphValidatorTest` covers valid graphs and cycles, missing references, ownership mismatches, direction/type incompatibilities, cardinality, duplicate identifiers and edges, invalid values, resource limits and boundaries, duplicate graph IDs, and deterministic immutable diagnostics. M18 adds `BlueprintNodeRegistryTest` and `BlueprintRegistryGraphValidatorTest` for definitions, registration, compatibility, and registry-aware validation. M19 adds `BlueprintCompilerTest` and `BlueprintCompilerValidationTest` for graph-to-AST lowering, diagnostics, limits, source mappings, determinism, and end-to-end PBC verification. All tests are JDK-only JUnit tests and do not launch Minecraft.

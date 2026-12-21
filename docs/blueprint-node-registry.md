@@ -1,13 +1,13 @@
 # Blueprint node registry and pin types
 
-> **Status (M18):** implemented as JDK-only immutable node/pin definitions, a deterministic concurrent node registry, explicit pin compatibility rules, a built-in declarative catalog, and registry-aware graph validation in `dev.powerup.blueprint`. No Graph-to-AST compiler, execution engine, UI, serialization format, PBC change, VM change, or Minecraft/NeoForge dependency is included.
+> **Status (M18–M19):** immutable node/pin definitions, a deterministic concurrent node registry, explicit pin compatibility rules, a built-in declarative catalog, registry-aware graph validation, and the M19 graph-to-AST compiler are implemented in the JDK-only `dev.powerup.blueprint` package. No execution engine, UI, serialization format, PBC change, VM change, or Minecraft/NeoForge dependency is included.
 
 ## 1. Architecture and pipeline
 
 The intended pipeline is:
 
 ```text
-Node Type Definitions -> Node Registry -> Graph Validation -> (M19) Graph-to-AST Compiler
+Node Type Definitions -> Node Registry -> Graph Validation -> Graph-to-AST Compiler (M19)
 ```
 
 M17's `BlueprintGraphValidator` remains the default structural validator. M18 adds `BlueprintRegistryGraphValidator`, a separate registry-aware layer that delegates structural checks and then validates node definitions, versions, instance pins, required inputs, cardinality, and connection compatibility. Blueprint remains a visual frontend for the existing language; the registry describes node types and never executes them.
@@ -105,7 +105,7 @@ Definitions remain registered for the registry's lifetime. A future versioned re
 | `powerup:control/branch` | Boolean-controlled flow branch |
 | `powerup:control/sequence` | Sequential flow definition |
 
-These are definitions only. Arithmetic, comparison, branch, and sequence behavior is not executed in M18.
+These definitions are declarative; the registry never executes them. M19 lowers the supported built-ins into the existing AST as documented in [the compiler contract](blueprint-compiler.md). Built-in data outputs use `MULTIPLE` cardinality for fan-out, and Branch/Sequence/End flow inputs use `MULTIPLE` so structural validation can represent joins and cycles for the compiler's stricter semantic diagnostics. Custom definitions retain their declared cardinality rules.
 
 ## 8. Registry-aware graph validation
 
@@ -135,11 +135,11 @@ Unknown node types and unsupported versions produce diagnostics rather than exce
 
 The registry and validator are JDK-only and do not permit arbitrary Java execution, reflection-based discovery, host object references, UI/rendering, network access, or runtime execution. No serialization is introduced.
 
-- **M19:** Graph-to-AST compilation, executable semantic checks, and any persistence required by the future editor.
-- **M20:** visual editor/UI and Minecraft-specific frontend integration.
+- **M19:** Graph-to-AST compilation and executable semantic checks are implemented; see [the compiler contract](blueprint-compiler.md). Graph persistence remains deferred.
+- **M20:** visual editor/UI and Minecraft-specific frontend integration remain deferred.
 
 The existing AST, compiler, PBC verifier, VM, scheduler, and device capability layers remain the execution path; this registry does not become a second runtime.
 
 ## 10. Tests
 
-`BlueprintNodeRegistryTest` covers definition immutability, namespaced identifiers, pin kinds, exact/conversion compatibility, lossy rejection, registry registration/lookup, duplicate policy, deterministic immutable snapshots, concurrent access, and the built-in catalog. `BlueprintRegistryGraphValidatorTest` covers valid built-in data/flow graphs, unknown types, version mismatches, instance-pin mismatches, required inputs, definition cardinality, explicit conversions, flow/data separation, M17 strictness, and deterministic immutable results. All tests are JDK-only JUnit tests.
+`BlueprintNodeRegistryTest` covers definition immutability, namespaced identifiers, pin kinds, exact/conversion compatibility, lossy rejection, registry registration/lookup, duplicate policy, deterministic immutable snapshots, concurrent access, and the built-in catalog. `BlueprintRegistryGraphValidatorTest` covers valid built-in data/flow graphs, unknown types, version mismatches, instance-pin mismatches, required inputs, definition cardinality, explicit conversions, flow/data separation, M17 strictness, and deterministic immutable results. M19 compiler tests cover registry-aware compilation and its diagnostics. All tests are JDK-only JUnit tests.
