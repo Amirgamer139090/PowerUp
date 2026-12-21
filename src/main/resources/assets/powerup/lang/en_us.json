@@ -1,4 +1,10 @@
 {
   "block.powerup.computer": "Power Up! Computer",
-  "item.powerup.computer": "Power Up! Computer"
+  "item.powerup.computer": "Power Up! Computer",
+  "block.powerup.coal_generator": "Coal Generator",
+  "item.powerup.coal_generator": "Coal Generator",
+  "block.powerup.energy_cable": "Energy Cable",
+  "item.powerup.energy_cable": "Energy Cable",
+  "block.powerup.battery": "Battery",
+  "item.powerup.battery": "Battery"
 }

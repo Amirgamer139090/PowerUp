@@ -1,6 +1,6 @@
 # NeoForge integration
 
-> **Status (M16/M20):** implemented and verified by JUnit tests at the contract level. The computer block, block entity, registration, energy handler, storage backend, tick scheduler, and Blueprint editor payloads/screen compile against Minecraft Java Edition 1.21.11 / NeoForge 21.11.48. No Minecraft server launch or in-game/GameTest verification has been performed in this environment; see [Known limitations](#known-limitations-and-deferred-work).
+> **Status (M16/M20/M22):** implemented and verified by JUnit tests at the contract level. The computer block, coal generator, energy cable, battery, block entities, registration, energy handlers, storage backend, tick scheduler, and Blueprint editor payloads/screen compile against Minecraft Java Edition 1.21.11 / NeoForge 21.11.48. No Minecraft server launch or in-game/GameTest verification has been performed in this environment; see [Known limitations](#known-limitations-and-deferred-work).
 
 ## 1. Layer boundaries
 
@@ -68,6 +68,16 @@ The M20 Blueprint Compile action uses the same installation path after the serve
 - The energy capability is only exposed while the device is loaded and the hardware profile grants the `energy` capability.
 - One energy unit is consumed per computer scheduler cycle. When energy reaches zero, the computer stops with diagnostic `INSUFFICIENT_ENERGY`; it does not continue executing without power. Energy is only extracted when a running computer is actually selected to tick, so save/load and chunk transitions do not duplicate consumption.
 - `ComputerBlockEntity.insertEnergy` / `extractEnergy` enforce the hardware transfer limit and use checked arithmetic.
+
+### M22 energy blocks
+
+The following blocks were added in M22 and use the same NeoForge energy capability:
+
+- **Coal Generator** (`powerup:coal_generator`): burns vanilla fuel items to produce energy at 8 energy/tick into a 1,000-energy internal buffer. Exposes energy output via `Capabilities.Energy.BLOCK`. Right-click with fuel to insert; right-click empty-handed for status.
+- **Energy Cable** (`powerup:energy_cable`): 100-energy buffer with 10 energy/tick transfer. On each server tick, extracts from adjacent energy providers and inserts into adjacent consumers, relaying energy through cable chains.
+- **Battery** (`powerup:battery`): 10,000-energy capacity with 100 energy/tick input/output. Right-click for status. Exposes energy input and output via `Capabilities.Energy.BLOCK`.
+
+All three blocks persist their energy state through block-entity NBT and use the NeoForge `Transaction` API for atomic transfers. See [the energy system documentation](../energy-system.md) for full details.
 
 ## 8. Persistence and recovery
 
