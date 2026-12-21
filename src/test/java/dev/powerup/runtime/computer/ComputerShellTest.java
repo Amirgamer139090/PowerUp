@@ -40,6 +40,18 @@ class ComputerShellTest {
     }
 
     @Test
+    void shellCoversTouchListingAndDirectoryRemoval() {
+        ComputerShell shell = shell();
+        assertTrue(shell.execute("help", "/").success());
+        assertTrue(shell.execute("touch /data/empty.txt", "/").success());
+        assertTrue(shell.execute("ls /data", "/").output().contains("empty.txt"));
+        assertTrue(shell.execute("mkdir /data/empty-dir", "/").success());
+        assertTrue(shell.execute("rmdir /data/empty-dir", "/").success());
+        assertTrue(shell.execute("rm /data/empty.txt", "/").success());
+        assertEquals("/", shell.execute("cd /", "/data").workingDirectory());
+    }
+
+    @Test
     void shellRejectsChainingMalformedInputAndTraversal() {
         ComputerShell shell = shell();
         for (String command : new String[] {"write /data/a x; rm /data/a", "write /data/a x && id",
