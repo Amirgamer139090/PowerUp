@@ -1,0 +1,338 @@
+package dev.powerup.runtime.computer;
+
+import dev.powerup.runtime.device.Capability;
+import dev.powerup.runtime.device.CapabilityProfile;
+import dev.powerup.runtime.device.DeviceAdapter;
+import dev.powerup.runtime.device.DeviceBindingRegistry;
+import dev.powerup.runtime.device.DeviceCheckpointManager;
+import dev.powerup.runtime.device.DeviceCheckpointResult;
+import dev.powerup.runtime.device.DeviceError;
+import dev.powerup.runtime.device.DeviceExecutionContext;
+import dev.powerup.runtime.device.DeviceId;
+import dev.powerup.runtime.device.DeviceRegistry;
+import dev.powerup.runtime.device.DeviceRestoreResult;
+import dev.powerup.runtime.device.DeviceState;
+import dev.powerup.runtime.pbc.PbcModule;
+import dev.powerup.runtime.scheduler.Scheduler;
+import dev.powerup.runtime.scheduler.SchedulerCycleResult;
+import dev.powerup.runtime.scheduler.TaskSnapshot;
+import dev.powerup.runtime.scheduler.TaskStatus;
+import dev.powerup.runtime.vm.VmCheckpointProfile;
+import dev.powerup.runtime.vm.VmExecutionProfile;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+
+public final class ComputerRuntime {
+    private final DeviceId deviceId;
+    private final ComputerHardwareProfile hardware;
+    private final DeviceRegistry devices;
+    private final DeviceBindingRegistry bindings;
+    private final DeviceCheckpointManager checkpointManager;
+    private final Map<Long, DeviceExecutionContext> contexts = new LinkedHashMap<>();
+    private Scheduler scheduler;
+    private ComputerProgramReference programReference;
+    private PbcModule installedModule;
+    private ComputerRuntimeState state = ComputerRuntimeState.STOPPED;
+    private long taskId = -1;
+    private String diagnostic = "STOPPED";
+    private boolean removed;
+    private SchedulerCycleResult lastCycle;
+
+    public ComputerRuntime(DeviceId deviceId, ComputerHardwareProfile hardware, DeviceAdapter adapter) {
+        this.deviceId = Objects.requireNonNull(deviceId, "deviceId");
+        this.hardware = Objects.requireNonNull(hardware, "hardware");
+        Objects.requireNonNull(adapter, "adapter");
+        if (!adapter.metadata().id().equals(deviceId)) {
+            throw new IllegalArgumentException("Computer adapter identity does not match");
+        }
+        this.devices = new DeviceRegistry();
+        this.bindings = DeviceBindingRegistry.standard();
+        this.checkpointManager = new DeviceCheckpointManager(devices, bindings);
+        this.devices.register(adapter);
+    }
+
+    public boolean activate() {
+        if (removed || state == ComputerRuntimeState.FAULTED
+                || devices.metadata(deviceId).orElseThrow().state() == DeviceState.REMOVED) {
+            return false;
+        }
+        devices.setState(deviceId, DeviceState.AVAILABLE);
+        if (state == ComputerRuntimeState.UNAVAILABLE) {
+            state = ComputerRuntimeState.STOPPED;
+        }
+        diagnostic = "READY";
+        return true;
+    }
+
+    public void deactivate() {
+        if (removed) {
+            return;
+        }
+        suspendExecution();
+        devices.setState(deviceId, DeviceState.UNAVAILABLE);
+        if (state != ComputerRuntimeState.FAULTED) {
+            state = ComputerRuntimeState.UNAVAILABLE;
+        }
+        diagnostic = "CHUNK_UNLOADED";
+    }
+
+    public void remove() {
+        if (removed) {
+            return;
+        }
+        suspendExecution();
+        devices.remove(deviceId);
+        removed = true;
+        state = ComputerRuntimeState.REMOVED;
+        diagnostic = "REMOVED";
+    }
+
+    public void installProgram(ComputerProgramReference reference, PbcModule module) {
+        Objects.requireNonNull(reference, "reference");
+        Objects.requireNonNull(module, "module");
+        if (removed) {
+            throw new IllegalStateException("Computer has been removed");
+        }
+        suspendExecution();
+        this.programReference = reference;
+        this.installedModule = module;
+        if (state != ComputerRuntimeState.UNAVAILABLE) {
+            state = ComputerRuntimeState.STOPPED;
+        }
+        diagnostic = "PROGRAM_INSTALLED";
+    }
+
+    public ComputerRuntimeResult start(boolean hasPower) {
+        if (removed) {
+            return failure(ComputerRuntimeResult.Status.DENIED, "COMPUTER_REMOVED", "Computer has been removed");
+        }
+        if (state == ComputerRuntimeState.UNAVAILABLE) {
+            return failure(ComputerRuntimeResult.Status.DENIED, "COMPUTER_UNAVAILABLE", "Computer is not loaded");
+        }
+        if (state == ComputerRuntimeState.RUNNING) {
+            return ComputerRuntimeResult.success(ComputerRuntimeResult.Status.RUNNING, taskId);
+        }
+        if (programReference == null || installedModule == null) {
+            return failure(ComputerRuntimeResult.Status.DENIED, "NO_PROGRAM", "No program is installed");
+        }
+        if (!hasPower) {
+            return failure(ComputerRuntimeResult.Status.DENIED, "INSUFFICIENT_ENERGY", "Computer has no energy");
+        }
+        if (state == ComputerRuntimeState.FAULTED) {
+            suspendExecution();
+            state = ComputerRuntimeState.STOPPED;
+        }
+        try {
+            Scheduler created = new Scheduler(hardware.toSchedulerProfile());
+            TaskSnapshot task = created.register(installedModule, hardware.toVmExecutionProfile(),
+                    programReference.entrypoint(), List.of());
+            scheduler = created;
+            taskId = task.taskId();
+            contexts.clear();
+            lastCycle = null;
+            if (task.status() != TaskStatus.READY) {
+                state = ComputerRuntimeState.FAULTED;
+                diagnostic = firstDiagnostic(task);
+                return failure(ComputerRuntimeResult.Status.FAULTED, diagnostic, "Program could not be started");
+            }
+            state = ComputerRuntimeState.RUNNING;
+            diagnostic = "RUNNING";
+            return ComputerRuntimeResult.success(ComputerRuntimeResult.Status.STARTED, taskId);
+        } catch (RuntimeException error) {
+            state = ComputerRuntimeState.FAULTED;
+            diagnostic = "SCHEDULER_FAILURE";
+            return failure(ComputerRuntimeResult.Status.FAULTED, diagnostic, "Scheduler could not start the program");
+        }
+    }
+
+    public ComputerRuntimeResult stop() {
+        if (removed) {
+            return failure(ComputerRuntimeResult.Status.DENIED, "COMPUTER_REMOVED", "Computer has been removed");
+        }
+        long stoppedTask = taskId;
+        if (scheduler != null && taskId > 0) {
+            try {
+                scheduler.cancel(taskId);
+            } catch (RuntimeException ignored) {
+            }
+        }
+        suspendExecution();
+        state = ComputerRuntimeState.STOPPED;
+        diagnostic = "STOPPED";
+        return ComputerRuntimeResult.success(ComputerRuntimeResult.Status.STOPPED, stoppedTask);
+    }
+
+    public ComputerRuntimeResult tick(boolean hasPower) {
+        if (state != ComputerRuntimeState.RUNNING) {
+            return ComputerRuntimeResult.success(ComputerRuntimeResult.Status.NO_OP, taskId);
+        }
+        if (!hasPower) {
+            long stoppedTask = taskId;
+            stop();
+            diagnostic = "INSUFFICIENT_ENERGY";
+            return ComputerRuntimeResult.failure(ComputerRuntimeResult.Status.STOPPED, "INSUFFICIENT_ENERGY",
+                    "Computer stopped because energy is exhausted", stoppedTask);
+        }
+        if (scheduler == null || devices.metadata(deviceId).orElseThrow().state() != DeviceState.AVAILABLE
+                || devices.adapter(deviceId).isEmpty()) {
+            suspendExecution();
+            state = ComputerRuntimeState.UNAVAILABLE;
+            diagnostic = "DEVICE_UNAVAILABLE";
+            return failure(ComputerRuntimeResult.Status.DENIED, diagnostic, "Computer device is unavailable");
+        }
+        try {
+            lastCycle = scheduler.advanceCycle();
+            TaskSnapshot task = scheduler.task(taskId);
+            if (isTerminal(task.status())) {
+                if (task.status() == TaskStatus.COMPLETED) {
+                    state = ComputerRuntimeState.STOPPED;
+                    diagnostic = "COMPLETED";
+                    return ComputerRuntimeResult.success(ComputerRuntimeResult.Status.STOPPED, taskId);
+                }
+                state = ComputerRuntimeState.FAULTED;
+                diagnostic = firstDiagnostic(task);
+                return failure(ComputerRuntimeResult.Status.FAULTED, diagnostic, "Program task failed");
+            }
+            return ComputerRuntimeResult.success(ComputerRuntimeResult.Status.RUNNING, taskId);
+        } catch (RuntimeException error) {
+            state = ComputerRuntimeState.FAULTED;
+            diagnostic = "SCHEDULER_FAILURE";
+            return failure(ComputerRuntimeResult.Status.FAULTED, diagnostic, "Scheduler cycle failed");
+        }
+    }
+
+    public DeviceExecutionContext deviceContext(long requestedTaskId) {
+        if (scheduler == null || programReference == null || requestedTaskId <= 0) {
+            throw new IllegalStateException("Computer task is not active");
+        }
+        return contexts.computeIfAbsent(requestedTaskId, id -> new DeviceExecutionContext(scheduler, id,
+                programReference.programId(), deviceId, CapabilityProfile.of(hardware.supportedCapabilities().toArray(Capability[]::new)),
+                devices, bindings, hardware.toDeviceQuota()));
+    }
+
+    public DeviceCheckpointResult checkpoint(VmCheckpointProfile profile) {
+        Objects.requireNonNull(profile, "profile");
+        if (scheduler == null || taskId <= 0) {
+            return DeviceCheckpointResult.failure(List.of(new DeviceError("CHECKPOINT_NOT_AVAILABLE",
+                    "Computer has no checkpointable task", false)));
+        }
+        try {
+            return checkpointManager.checkpoint(deviceContext(taskId), profile);
+        } catch (RuntimeException error) {
+            return DeviceCheckpointResult.failure(List.of(new DeviceError("CHECKPOINT_INVALID",
+                    "Computer checkpoint could not be created", false)));
+        }
+    }
+
+    public DeviceRestoreResult restore(byte[] record, PbcModule module, VmExecutionProfile vmProfile,
+                                       VmCheckpointProfile checkpointProfile) {
+        Objects.requireNonNull(record, "record");
+        Objects.requireNonNull(module, "module");
+        Objects.requireNonNull(vmProfile, "vmProfile");
+        Objects.requireNonNull(checkpointProfile, "checkpointProfile");
+        if (removed || state == ComputerRuntimeState.UNAVAILABLE || programReference == null) {
+            return DeviceRestoreResult.failure(List.of(new DeviceError("CHECKPOINT_RESTORE_REJECTED",
+                    "Computer cannot restore a task in its current state", false)));
+        }
+        try {
+            Scheduler candidate = new Scheduler(hardware.toSchedulerProfile());
+            DeviceRestoreResult restored = checkpointManager.restore(record, candidate, module, vmProfile,
+                    checkpointProfile, programReference.programId(),
+                    CapabilityProfile.of(hardware.supportedCapabilities().toArray(Capability[]::new)), hardware.toDeviceQuota());
+            if (restored.isSuccess()) {
+                suspendExecution();
+                scheduler = candidate;
+                DeviceExecutionContext context = restored.contextOrThrow();
+                taskId = context.schedulerTaskId();
+                contexts.clear();
+                contexts.put(taskId, context);
+                state = ComputerRuntimeState.RUNNING;
+                diagnostic = "RESTORED";
+                lastCycle = null;
+            }
+            return restored;
+        } catch (RuntimeException error) {
+            return DeviceRestoreResult.failure(List.of(new DeviceError("CHECKPOINT_RESTORE_FAILED",
+                    "Computer checkpoint could not be restored", false)));
+        }
+    }
+
+    public DeviceId deviceId() {
+        return deviceId;
+    }
+
+    public ComputerHardwareProfile hardware() {
+        return hardware;
+    }
+
+    public ComputerRuntimeState state() {
+        return state;
+    }
+
+    public String diagnostic() {
+        return diagnostic;
+    }
+
+    public long taskId() {
+        return taskId;
+    }
+
+    public Optional<ComputerProgramReference> programReference() {
+        return Optional.ofNullable(programReference);
+    }
+
+    public Optional<PbcModule> installedModule() {
+        return Optional.ofNullable(installedModule);
+    }
+
+    public Optional<Scheduler> scheduler() {
+        return Optional.ofNullable(scheduler);
+    }
+
+    public Optional<SchedulerCycleResult> lastCycle() {
+        return Optional.ofNullable(lastCycle);
+    }
+
+    public DeviceRegistry deviceRegistry() {
+        return devices;
+    }
+
+    public boolean isRemoved() {
+        return removed;
+    }
+
+    private void suspendExecution() {
+        if (scheduler != null) {
+            for (TaskSnapshot task : scheduler.tasks()) {
+                if (!isTerminal(task.status())) {
+                    try {
+                        scheduler.cancel(task.taskId());
+                    } catch (RuntimeException ignored) {
+                    }
+                }
+            }
+        }
+        scheduler = null;
+        taskId = -1;
+        contexts.clear();
+        lastCycle = null;
+        if (state == ComputerRuntimeState.RUNNING) {
+            state = ComputerRuntimeState.STOPPED;
+        }
+    }
+
+    private ComputerRuntimeResult failure(ComputerRuntimeResult.Status status, String code, String message) {
+        return ComputerRuntimeResult.failure(status, code, message, taskId);
+    }
+
+    private static String firstDiagnostic(TaskSnapshot task) {
+        return task.diagnostics().isEmpty() ? "TASK_FAILED" : task.diagnostics().get(0).code();
+    }
+
+    private static boolean isTerminal(TaskStatus status) {
+        return status == TaskStatus.COMPLETED || status == TaskStatus.FAILED || status == TaskStatus.CANCELLED;
+    }
+}

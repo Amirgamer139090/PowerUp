@@ -1,0 +1,463 @@
+package dev.powerup.integration.neoforge;
+
+import dev.powerup.runtime.device.DeviceId;
+import dev.powerup.runtime.device.DeviceMetadata;
+import dev.powerup.runtime.device.DeviceState;
+import dev.powerup.runtime.device.ProgramId;
+import dev.powerup.runtime.device.Capability;
+import dev.powerup.runtime.device.DeviceCheckpointResult;
+import dev.powerup.runtime.device.DeviceError;
+import dev.powerup.runtime.device.DeviceRestoreResult;
+import dev.powerup.runtime.computer.ComputerHardwareProfile;
+import dev.powerup.runtime.computer.ComputerHardwareProfileCodec;
+import dev.powerup.runtime.computer.ComputerProgramReference;
+import dev.powerup.runtime.computer.ComputerRuntime;
+import dev.powerup.runtime.computer.ComputerRuntimeResult;
+import dev.powerup.runtime.computer.ComputerRuntimeState;
+import dev.powerup.runtime.pbc.PbcModule;
+import dev.powerup.runtime.pbc.PbcVerificationProfile;
+import dev.powerup.runtime.storage.CheckpointStore;
+import dev.powerup.runtime.storage.LoadedProgram;
+import dev.powerup.runtime.storage.ProgramRepository;
+import dev.powerup.runtime.storage.StorageException;
+import dev.powerup.runtime.storage.StorageIdentifier;
+import dev.powerup.runtime.vm.VmCheckpointProfile;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.UUID;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.storage.ValueInput;
+import net.minecraft.world.level.storage.ValueOutput;
+import net.neoforged.neoforge.transfer.transaction.Transaction;
+
+public final class ComputerBlockEntity extends BlockEntity {
+    private static final String ID_KEY = "PowerUpDeviceId";
+    private static final String HARDWARE_KEY = "PowerUpHardware";
+    private static final String STATE_KEY = "PowerUpDeviceState";
+    private static final String PROGRAM_KEY = "PowerUpProgram";
+    private static final String ENTRYPOINT_KEY = "PowerUpEntrypoint";
+    private static final String ENERGY_KEY = "PowerUpEnergy";
+    private static final String STORAGE_KEY = "PowerUpStorage";
+    private static final int MAX_ENCODED_STORAGE_CHARS = 32_000_000;
+
+    private DeviceId deviceId;
+    private ComputerHardwareProfile hardware;
+    private ComputerStorageBackend storage;
+    private ProgramRepository programs;
+    private CheckpointStore checkpoints;
+    private ComputerEnergyHandler energy;
+    private ComputerDeviceAdapter adapter;
+    private ComputerRuntime runtime;
+    private boolean loaded;
+    private boolean persistenceValid = true;
+    private String persistenceDiagnostic = "";
+
+    public ComputerBlockEntity(BlockPos pos, BlockState state) {
+        super(ComputerBlocks.computerBlockEntityType(), pos, state);
+        this.deviceId = DeviceId.of("computer-" + UUID.randomUUID());
+        initialize(ComputerHardwareProfile.defaults(), new ComputerStorageBackend(
+                ComputerHardwareProfile.defaults().toStorageProfile()), null);
+    }
+
+    @Override
+    public void onLoad() {
+        if (getLevel() == null || getLevel().isClientSide()) {
+            return;
+        }
+        if (!persistenceValid || deviceState() == DeviceState.REMOVED) {
+            loaded = false;
+            return;
+        }
+        loaded = true;
+        if (!runtime.activate()) {
+            loaded = false;
+            return;
+        }
+        if (!ComputerServerRuntime.register(this)) {
+            loaded = false;
+            runtime.deactivate();
+            persistenceDiagnostic = "DUPLICATE_DEVICE_ID";
+            invalidateCapabilities();
+        }
+        invalidateCapabilities();
+    }
+
+    @Override
+    public void onChunkUnloaded() {
+        loaded = false;
+        if (getLevel() != null && !getLevel().isClientSide()) {
+            ComputerServerRuntime.unregister(this);
+            runtime.deactivate();
+            invalidateCapabilities();
+        }
+    }
+
+    @Override
+    public void setRemoved() {
+        loaded = false;
+        ComputerServerRuntime.unregister(this);
+        runtime.remove();
+        super.setRemoved();
+    }
+
+    @Override
+    protected void loadAdditional(ValueInput input) {
+        super.loadAdditional(input);
+        persistenceValid = true;
+        persistenceDiagnostic = "";
+        final DeviceId loadedId;
+        final ComputerHardwareProfile loadedHardware;
+        final ComputerStorageBackend loadedStorage;
+        final ComputerEnergyHandler loadedEnergy;
+        try {
+            loadedId = input.getString(ID_KEY).map(DeviceId::of).orElse(deviceId);
+            loadedHardware = readHardware(input);
+            loadedStorage = readStorage(input, loadedHardware);
+            loadedEnergy = readEnergy(input, loadedHardware);
+        } catch (RuntimeException error) {
+            persistenceValid = false;
+            persistenceDiagnostic = "PERSISTENCE_INVALID";
+            return;
+        }
+        this.deviceId = loadedId;
+        this.hardware = loadedHardware;
+        initialize(loadedHardware, loadedStorage, loadedEnergy);
+        loaded = false;
+        try {
+            DeviceState savedState = DeviceState.valueOf(input.getStringOr(STATE_KEY, DeviceState.AVAILABLE.name()));
+            if (savedState == DeviceState.REMOVED) {
+                persistenceValid = false;
+                persistenceDiagnostic = "DEVICE_REMOVED";
+                runtime.remove();
+            }
+        } catch (IllegalArgumentException error) {
+            persistenceValid = false;
+            persistenceDiagnostic = "PERSISTENCE_INVALID";
+        }
+        try {
+            readProgram(input);
+        } catch (RuntimeException error) {
+            persistenceDiagnostic = "PROGRAM_LOAD_FAILED";
+        }
+    }
+
+    @Override
+    protected void saveAdditional(ValueOutput output) {
+        super.saveAdditional(output);
+        output.putString(ID_KEY, deviceId.value());
+        String encodedHardware = Base64.getEncoder().encodeToString(ComputerHardwareProfileCodec.encode(hardware));
+        if (encodedHardware.length() > 4_096) {
+            throw new IllegalArgumentException("Computer hardware profile exceeds its NBT budget");
+        }
+        output.putString(HARDWARE_KEY, encodedHardware);
+        output.putString(STATE_KEY, deviceState().name());
+        runtime.programReference().ifPresent(reference -> {
+            output.putString(PROGRAM_KEY, reference.programId().value());
+            output.putString(ENTRYPOINT_KEY, reference.entrypoint());
+        });
+        energy.serialize(output.child(ENERGY_KEY));
+        String encoded = Base64.getEncoder().encodeToString(storage.serialize());
+        if (encoded.length() > MAX_ENCODED_STORAGE_CHARS) {
+            throw new StorageException("LIMIT_EXCEEDED", "Computer storage exceeds its NBT budget");
+        }
+        output.putString(STORAGE_KEY, encoded);
+    }
+
+    public InteractionResult interact(Player player) {
+        if (getLevel() == null || getLevel().isClientSide()) {
+            return InteractionResult.SUCCESS;
+        }
+        if (player == null) {
+            return InteractionResult.FAIL;
+        }
+        if (!isDeviceLoaded()) {
+            player.displayClientMessage(Component.literal("Power Up! Computer is unavailable: "
+                    + persistenceDiagnostic), false);
+            return InteractionResult.FAIL;
+        }
+        if (player.isSecondaryUseActive()) {
+            sendStatus(player);
+            return InteractionResult.SUCCESS_SERVER;
+        }
+        if (runtime.state() == ComputerRuntimeState.RUNNING) {
+            ComputerRuntimeResult result = runtime.stop();
+            player.displayClientMessage(Component.literal("Power Up! Computer stopped: "
+                    + (result.code() == null ? "OK" : result.code())), false);
+            sendStatus(player);
+            return InteractionResult.SUCCESS_SERVER;
+        }
+        ComputerRuntimeResult result = runtime.start(hasPower());
+        if (result.isSuccess()) {
+            player.displayClientMessage(Component.literal("Power Up! Computer started."), false);
+        } else {
+            player.displayClientMessage(Component.literal("Power Up! Computer denied: " + result.code()), false);
+        }
+        sendStatus(player);
+        return InteractionResult.SUCCESS_SERVER;
+    }
+
+    public void serverShutdown() {
+        loaded = false;
+        if (runtime.state() == ComputerRuntimeState.RUNNING) {
+            runtime.stop();
+        }
+        if (getLevel() != null) {
+            invalidateCapabilities();
+        }
+    }
+
+    public void serverFailure() {
+        persistenceDiagnostic = "SERVER_FAILURE";
+        if (runtime.state() == ComputerRuntimeState.RUNNING) {
+            runtime.stop();
+        }
+    }
+
+    public void serverTick() {
+        if (!isDeviceLoaded() || runtime.state() != ComputerRuntimeState.RUNNING) {
+            return;
+        }
+        if (!hasPower()) {
+            runtime.tick(false);
+            return;
+        }
+        try {
+            if (extractEnergy(1) != 1) {
+                runtime.tick(false);
+                return;
+            }
+        } catch (RuntimeException error) {
+            persistenceDiagnostic = "ENERGY_FAILURE";
+            runtime.tick(false);
+            return;
+        }
+        runtime.tick(true);
+        if (!hasPower() && runtime.state() == ComputerRuntimeState.RUNNING) {
+            runtime.tick(false);
+        }
+        setChanged();
+    }
+
+    public void installProgram(ComputerProgramReference reference, PbcModule module) {
+        if (!persistenceValid || runtime.isRemoved()) {
+            throw new IllegalStateException("Computer cannot accept a program");
+        }
+        StorageIdentifier id = StorageIdentifier.of("program", reference.programId().value());
+        if (storage.exists(id)) {
+            programs.replace(id, module, storage.metadata(id).generation());
+        } else {
+            programs.store(id, module);
+        }
+        runtime.installProgram(reference, module);
+        persistenceDiagnostic = "";
+        setChanged();
+    }
+
+    public DeviceCheckpointResult saveCheckpoint() {
+        DeviceCheckpointResult result = runtime.checkpoint(checkpointProfile());
+        if (!result.isSuccess()) {
+            return result;
+        }
+        try {
+            checkpoints.write(StorageIdentifier.of("checkpoint", deviceId.value()), result.bytesOrThrow());
+            setChanged();
+            return result;
+        } catch (StorageException error) {
+            return DeviceCheckpointResult.failure(List.of(new DeviceError("CHECKPOINT_STORAGE_FAILURE",
+                    "Computer checkpoint could not be persisted", false)));
+        }
+    }
+
+    public DeviceRestoreResult restoreCheckpoint() {
+        if (runtime.programReference().isEmpty() || runtime.installedModule().isEmpty()) {
+            return DeviceRestoreResult.failure(List.of(new DeviceError("CHECKPOINT_RESTORE_REJECTED",
+                    "No installed program is available for restore", false)));
+        }
+        try {
+            byte[] record = checkpoints.read(StorageIdentifier.of("checkpoint", deviceId.value()));
+            return runtime.restore(record, runtime.installedModule().orElseThrow(), hardware.toVmExecutionProfile(),
+                    checkpointProfile());
+        } catch (StorageException error) {
+            return DeviceRestoreResult.failure(List.of(new DeviceError("CHECKPOINT_STORAGE_FAILURE",
+                    "Computer checkpoint could not be read", false)));
+        }
+    }
+
+    public DeviceId deviceId() {
+        return deviceId;
+    }
+
+    public ComputerHardwareProfile hardware() {
+        return hardware;
+    }
+
+    public ComputerRuntimeState runtimeState() {
+        return runtime.state();
+    }
+
+    public DeviceState deviceState() {
+        if (runtime.isRemoved()) {
+            return DeviceState.REMOVED;
+        }
+        if (!persistenceValid) {
+            return DeviceState.UNAVAILABLE;
+        }
+        return runtime.deviceRegistry().metadata(deviceId).map(DeviceMetadata::state).orElse(DeviceState.UNAVAILABLE);
+    }
+
+    public String diagnostic() {
+        return persistenceDiagnostic.isEmpty() ? runtime.diagnostic() : persistenceDiagnostic;
+    }
+
+    public Optional<ComputerProgramReference> programReference() {
+        return runtime.programReference();
+    }
+
+    public ComputerStorageBackend storageBackend() {
+        return storage;
+    }
+
+    public long energyStored() {
+        return energy.getAmountAsLong();
+    }
+
+    public long energyCapacity() {
+        return energy.getCapacityAsLong();
+    }
+
+    public long maxEnergyTransfer() {
+        return hardware.maxEnergyTransfer();
+    }
+
+    public long insertEnergy(long amount) {
+        requireEnergyAmount(amount);
+        try (Transaction transaction = Transaction.openRoot()) {
+            int inserted = energy.insert((int) amount, transaction);
+            transaction.commit();
+            setChanged();
+            return inserted;
+        }
+    }
+
+    public long extractEnergy(long amount) {
+        requireEnergyAmount(amount);
+        try (Transaction transaction = Transaction.openRoot()) {
+            int extracted = energy.extract((int) amount, transaction);
+            transaction.commit();
+            setChanged();
+            return extracted;
+        }
+    }
+
+    public ComputerEnergyHandler energyCapability() {
+        return isDeviceLoaded() && hardware.supportedCapabilities().contains(Capability.ENERGY) ? energy : null;
+    }
+
+    private boolean hasPower() {
+        return hardware.supportedCapabilities().contains(Capability.ENERGY) && energy.getAmountAsLong() > 0;
+    }
+
+    public boolean isDeviceLoaded() {
+        return loaded && persistenceValid && !runtime.isRemoved() && getLevel() != null && !getLevel().isClientSide();
+    }
+
+    private void initialize(ComputerHardwareProfile profile, ComputerStorageBackend backend,
+                            ComputerEnergyHandler existingEnergy) {
+        if (runtime != null) {
+            runtime.remove();
+        }
+        this.hardware = profile;
+        this.storage = backend;
+        this.programs = new ProgramRepository(storage, PbcVerificationProfile.defaults());
+        this.checkpoints = new CheckpointStore(storage, profile.toStorageProfile());
+        this.energy = existingEnergy == null ? newEnergyHandler(profile, 0) : existingEnergy;
+        this.adapter = new ComputerDeviceAdapter(this);
+        this.runtime = new ComputerRuntime(deviceId, profile, adapter);
+        this.loaded = false;
+    }
+
+    private ComputerEnergyHandler newEnergyHandler(ComputerHardwareProfile profile, long initialEnergy) {
+        return new ComputerEnergyHandler(profile, initialEnergy, () -> {
+            if (!isRemoved()) {
+                ComputerBlockEntity.this.setChanged();
+            }
+        });
+    }
+
+    private void requireEnergyAmount(long amount) {
+        if (amount < 0 || amount > Integer.MAX_VALUE || amount > hardware.maxEnergyTransfer()) {
+            throw new IllegalArgumentException("Energy amount is outside the transfer limit");
+        }
+    }
+
+    private void sendStatus(Player player) {
+        String program = runtime.programReference().map(reference -> reference.programId().value()).orElse("none");
+        player.displayClientMessage(Component.literal("Power Up! Computer " + deviceId.value()
+                + " | state=" + runtime.state() + " | energy=" + energy.getAmountAsLong() + "/" + energy.getCapacityAsLong()
+                + " | cpu=" + hardware.cpuInstructionBudget() + " | ram=" + hardware.ramCapacityBytes()
+                + " | storage=" + hardware.storageCapacityBytes() + " | program=" + program
+                + " | diagnostic=" + diagnostic()), false);
+    }
+
+    private ComputerHardwareProfile readHardware(ValueInput input) {
+        Optional<String> encoded = input.getString(HARDWARE_KEY);
+        if (encoded.isEmpty()) {
+            return ComputerHardwareProfile.defaults();
+        }
+        if (encoded.orElseThrow().length() > 4_096) {
+            throw new IllegalArgumentException("Computer hardware profile is too large");
+        }
+        return ComputerHardwareProfileCodec.decode(Base64.getDecoder().decode(encoded.orElseThrow()));
+    }
+
+    private ComputerStorageBackend readStorage(ValueInput input, ComputerHardwareProfile profile) {
+        Optional<String> encoded = input.getString(STORAGE_KEY);
+        if (encoded.isEmpty()) {
+            return new ComputerStorageBackend(profile.toStorageProfile());
+        }
+        if (encoded.orElseThrow().length() > MAX_ENCODED_STORAGE_CHARS) {
+            throw new IllegalArgumentException("Computer storage is too large");
+        }
+        return ComputerStorageBackend.deserialize(Base64.getDecoder().decode(encoded.orElseThrow()),
+                profile.toStorageProfile());
+    }
+
+    private ComputerEnergyHandler readEnergy(ValueInput input, ComputerHardwareProfile profile) {
+        ValueInput data = input.childOrEmpty(ENERGY_KEY);
+        int stored = data.getInt("energy").orElse(0);
+        if (stored < 0 || stored > profile.energyCapacity()) {
+            throw new IllegalArgumentException("Invalid persisted energy");
+        }
+        return newEnergyHandler(profile, stored);
+    }
+
+    private void readProgram(ValueInput input) {
+        Optional<String> program = input.getString(PROGRAM_KEY);
+        Optional<String> entrypoint = input.getString(ENTRYPOINT_KEY);
+        if (program.isEmpty() && entrypoint.isEmpty()) {
+            return;
+        }
+        if (program.isEmpty() || entrypoint.isEmpty()) {
+            throw new IllegalArgumentException("Incomplete program reference");
+        }
+        ComputerProgramReference reference = new ComputerProgramReference(ProgramId.of(program.orElseThrow()),
+                entrypoint.orElseThrow());
+        LoadedProgram loadedProgram = programs.load(StorageIdentifier.of("program", reference.programId().value()));
+        runtime.installProgram(reference, loadedProgram.module());
+    }
+
+    private VmCheckpointProfile checkpointProfile() {
+        VmCheckpointProfile base = VmCheckpointProfile.defaults();
+        return new VmCheckpointProfile(Math.min(base.maxBytes(), hardware.storageCapacityBytes()), base.maxObjects(),
+                base.maxGraphWork());
+    }
+}

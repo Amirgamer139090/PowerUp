@@ -11,7 +11,16 @@ A modular technology and automation mod for Minecraft Java Edition, featuring a 
 - Minimal NeoForge entrypoint and mod metadata
 - Independent lexer with source locations, indentation handling, and lexical diagnostics
 - Immutable AST and hand-written recursive-descent parser
-- JUnit lexer and parser tests and architecture documentation
+- Contextual AST validator for return, break, and continue context
+- Compile-time name resolution with immutable scope, binding, and capture metadata
+- JDK-only supported-subset AST-to-PBC compiler, canonical PBC codec, and decoded-bytecode verifier
+- Bounded stack VM with verified synchronous execution and incremental sessions, closures, built-ins, guest exceptions/`finally`, and resource limits
+- Deterministic host-driven cooperative scheduler with round-robin quanta, logical waits, cancellation, isolated task sessions, and checkpoint/restore
+- Runtime value foundation with logical resource accounting and bounded safe-point mark-and-sweep garbage collection
+- Bounded JDK persistent storage, atomic recovery, persistent value graphs, and VM/scheduler/device checkpoint records
+- Host-side unified device API and default-deny capability layer with deterministic test adapters and per-task quotas
+- NeoForge computer integration: placeable `powerup:computer` block with persistent identity, validated hardware profiles, transactional energy, bounded round-robin server-tick scheduling, NBT persistence, explicit checkpoints, and server-authoritative start/stop/status interaction
+- JUnit lexer, parser, location, validator, name-resolver, compiler, codec, storage, device API, exception-runtime, VM, scheduler, checkpoint, runtime-value, managed-heap, verifier, computer-runtime, and NeoForge integration contract tests and architecture documentation
 
 ## Build and test
 
@@ -27,4 +36,12 @@ CI=true ./gradlew build
 CI=true ./gradlew test
 ```
 
-See [the architecture documentation](docs/architecture.md) and [the language grammar](docs/language-grammar.md) for module boundaries, the supported grammar, diagnostics, and known limitations.
+## Documentation
+
+- [Language specification](docs/language-specification.md) — target language-v1 decisions and implementation status
+- [Current language grammar](docs/language-grammar.md) — syntax accepted by the existing parser
+- [Architecture](docs/architecture.md) — module boundaries, front-end design, and diagnostics
+- [Runtime design index](docs/runtime/README.md) — implemented value foundation, supported-subset compiler, PBC codec/verifier, bounded VM, incremental sessions, cooperative scheduler, managed heap, persistent storage, and checkpoint/restore, plus implemented host-side device contracts and deferred real device/guest integrations
+- [NeoForge integration](docs/integration/neoforge.md) — layer boundaries, computer lifecycle, hardware model, tick/scheduler mapping, energy, persistence, security, and known limitations
+
+The runtime documents distinguish implemented foundations from design specifications. Guest import syntax and guest device binding are not implemented, so in-game programs cannot yet call device operations.
