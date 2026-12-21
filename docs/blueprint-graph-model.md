@@ -11,6 +11,7 @@ The intended future pipeline is:
 ```text
 BlueprintGraph
     -> BlueprintGraphValidator (implemented in M17)
+    -> BlueprintRegistryGraphValidator and Node Registry (implemented in M18)
     -> Graph-to-AST compiler (deferred)
     -> existing immutable AST
     -> existing AST-to-PBC compiler
@@ -33,7 +34,7 @@ All model types are immutable records or enums. Collections and metadata maps ar
 - `BlueprintPosition` — finite-or-invalid double coordinates retained as metadata for later validation.
 - `BlueprintMetadata` — sorted, unmodifiable string-to-string metadata entries.
 
-Identifiers use an ASCII syntax of an initial letter or digit followed by letters, digits, `.`, `_`, or `-`. The default identifier limit is 64 bytes; type identifier limits are configurable independently. Pin identifiers are unique within a graph, and connection references always include both node and pin identifiers so ownership can be checked explicitly.
+Entity identifiers use an ASCII syntax of an initial letter or digit followed by letters, digits, `.`, `_`, or `-`. The default entity identifier limit is 64 bytes. Type identifiers additionally support namespaced forms such as `powerup:math/add`; their limits are configurable independently. Pin identifiers are unique within each node identity, and connection references always include both node and pin identifiers so repeated definition pins on different node instances remain unambiguous.
 
 ## 3. Pins, directions, types, and cardinality
 
@@ -67,6 +68,8 @@ Validation covers:
 
 When a graph exceeds a count limit, the validator reports `BLUEPRINT_LIMIT_EXCEEDED` and stops further structural checks for that graph so validation remains bounded. Exact-limit graphs are accepted when all other rules pass. Invalid scalar values are diagnostics; invalid validator configuration itself is a programmatic error.
 
+The public M17 validator remains strict about exact connection types and generic cardinality. The M18 registry-aware layer uses a separate structural path that defers those two checks to definition-aware semantic validation; see [the node registry contract](blueprint-node-registry.md).
+
 Diagnostic codes are centralized in `BlueprintDiagnosticCodes`, including `BLUEPRINT_INVALID_GRAPH_IDENTIFIER`, `BLUEPRINT_DUPLICATE_NODE_IDENTIFIER`, `BLUEPRINT_MISSING_PIN_REFERENCE`, `BLUEPRINT_PIN_OWNERSHIP_MISMATCH`, `BLUEPRINT_INVALID_CONNECTION_DIRECTION`, `BLUEPRINT_INCOMPATIBLE_DATA_TYPES`, `BLUEPRINT_CARDINALITY_VIOLATION`, `BLUEPRINT_DUPLICATE_CONNECTION`, and `BLUEPRINT_LIMIT_EXCEEDED`.
 
 ### Cycle policy
@@ -81,12 +84,12 @@ M17 intentionally does not add serialization. The model is an editable in-memory
 
 For planning, the remaining Blueprint work is deferred as follows:
 
-- **M18:** versioned, bounded graph serialization/editor persistence, if required; no format is implemented in M17.
-- **M19:** Graph-to-AST compilation, node-type registry/semantic validation, and execution-flow semantics; no AST or PBC output is produced in M17.
-- **M20:** visual editor/UI integration and any Minecraft-specific frontend work; no widgets, rendering, packets, or interaction code are implemented in M17.
+- **M18:** Node Registry and Pin Type System (implemented in M18; see [the node registry contract](blueprint-node-registry.md)).
+- **M19:** Graph-to-AST compilation, executable semantic validation, execution-flow semantics, and any required graph persistence; no AST or PBC output is produced in M17 or M18.
+- **M20:** visual editor/UI integration and any Minecraft-specific frontend work; no widgets, rendering, packets, or interaction code are implemented in M17 or M18.
 
 These milestones will reuse the existing AST, compiler, PBC verifier, VM, scheduler, and device capability layers rather than introducing another runtime.
 
 ## 7. Tests
 
-`BlueprintGraphModelTest` covers valid construction, defensive copies, immutable collections, deterministic ordering, and stable identifier/version/position values. `BlueprintGraphValidatorTest` covers valid graphs and cycles, missing references, ownership mismatches, direction/type incompatibilities, cardinality, duplicate identifiers and edges, invalid values, resource limits and boundaries, duplicate graph IDs, and deterministic immutable diagnostics. All tests are JDK-only JUnit tests and do not launch Minecraft.
+`BlueprintGraphModelTest` covers valid construction, defensive copies, immutable collections, deterministic ordering, and stable identifier/version/position values. `BlueprintGraphValidatorTest` covers valid graphs and cycles, missing references, ownership mismatches, direction/type incompatibilities, cardinality, duplicate identifiers and edges, invalid values, resource limits and boundaries, duplicate graph IDs, and deterministic immutable diagnostics. M18 adds `BlueprintNodeRegistryTest` and `BlueprintRegistryGraphValidatorTest` for definitions, registration, compatibility, and registry-aware validation. All tests are JDK-only JUnit tests and do not launch Minecraft.

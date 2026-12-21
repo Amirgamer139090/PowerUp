@@ -19,7 +19,17 @@ public final class BlueprintGraphValidator {
     }
 
     public static BlueprintValidationResult validate(BlueprintGraph graph, BlueprintValidationLimits limits) {
-        return validateGraphs(graph == null ? Collections.<BlueprintGraph>singletonList(null) : List.of(graph), limits);
+        return validateGraphs(graph == null ? Collections.<BlueprintGraph>singletonList(null) : List.of(graph), limits,
+                false);
+    }
+
+    static BlueprintValidationResult validateForRegistry(BlueprintGraph graph) {
+        return validateForRegistry(graph, BlueprintValidationLimits.defaults());
+    }
+
+    static BlueprintValidationResult validateForRegistry(BlueprintGraph graph, BlueprintValidationLimits limits) {
+        return validateGraphs(graph == null ? Collections.<BlueprintGraph>singletonList(null) : List.of(graph), limits,
+                true);
     }
 
     public static BlueprintValidationResult validateGraphs(List<BlueprintGraph> graphs) {
@@ -28,6 +38,12 @@ public final class BlueprintGraphValidator {
 
     public static BlueprintValidationResult validateGraphs(List<BlueprintGraph> graphs,
                                                             BlueprintValidationLimits limits) {
+        return validateGraphs(graphs, limits, false);
+    }
+
+    private static BlueprintValidationResult validateGraphs(List<BlueprintGraph> graphs,
+                                                            BlueprintValidationLimits limits,
+                                                            boolean deferRegistrySemantics) {
         Objects.requireNonNull(graphs, "graphs");
         Objects.requireNonNull(limits, "limits");
         List<BlueprintDiagnostic> diagnostics = new ArrayList<>();
@@ -49,7 +65,7 @@ public final class BlueprintGraphValidator {
                 add(diagnostics, BlueprintDiagnosticCodes.DUPLICATE_GRAPH_IDENTIFIER,
                         "Duplicate graph identifier", context("graph", graph.id()));
             }
-            validateGraph(graph, limits, diagnostics);
+            validateGraph(graph, limits, diagnostics, deferRegistrySemantics);
         }
         return new BlueprintValidationResult(diagnostics);
     }
@@ -68,7 +84,7 @@ public final class BlueprintGraphValidator {
     }
 
     private static void validateGraph(BlueprintGraph graph, BlueprintValidationLimits limits,
-                                      List<BlueprintDiagnostic> diagnostics) {
+                                      List<BlueprintDiagnostic> diagnostics, boolean deferRegistrySemantics) {
         boolean nodesWithinLimit = graph.nodes().size() <= limits.maxNodes();
         boolean connectionsWithinLimit = graph.connections().size() <= limits.maxConnections();
         if (!nodesWithinLimit) {
@@ -94,10 +110,10 @@ public final class BlueprintGraphValidator {
         }
 
         Map<String, BlueprintNode> nodesById = new HashMap<>();
+        Map<String, Map<String, BlueprintPin>> pinsByNode = new HashMap<>();
         Map<String, BlueprintPin> pinsById = new HashMap<>();
-        Map<String, String> pinOwners = new HashMap<>();
         Set<String> nodeIds = new HashSet<>();
-        Set<String> pinIds = new HashSet<>();
+        Set<PinKey> pinIds = new HashSet<>();
         for (BlueprintNode node : graph.nodes()) {
             String nodeContext = context("node", node.id());
             boolean validNodeId = validateIdentifier(node.id(), BlueprintDiagnosticCodes.INVALID_NODE_IDENTIFIER,
@@ -111,7 +127,7 @@ public final class BlueprintGraphValidator {
                 }
             }
             if (node.nodeType() == null
-                    || !BlueprintIdentifier.isValid(node.nodeType(), limits.maxTypeIdentifierBytes())) {
+                    || !BlueprintTypeIdentifier.isValid(node.nodeType(), limits.maxTypeIdentifierBytes())) {
                 add(diagnostics, BlueprintDiagnosticCodes.INVALID_NODE_TYPE, "Invalid node type identifier",
                         nodeContext);
             }
@@ -124,13 +140,15 @@ public final class BlueprintGraphValidator {
                 String pinContext = nodeContext + ";" + context("pin", pin.id());
                 boolean validPinId = validateIdentifier(pin.id(), BlueprintDiagnosticCodes.INVALID_PIN_IDENTIFIER,
                         pinContext, limits, diagnostics);
-                if (validPinId) {
-                    if (!pinIds.add(pin.id().value())) {
+                if (validPinId && validNodeId) {
+                    PinKey key = new PinKey(node.id().value(), pin.id().value());
+                    if (!pinIds.add(key)) {
                         add(diagnostics, BlueprintDiagnosticCodes.DUPLICATE_PIN_IDENTIFIER,
                                 "Duplicate pin identifier", pinContext);
                     } else {
-                        pinsById.put(pin.id().value(), pin);
-                        pinOwners.put(pin.id().value(), node.id().value());
+                        pinsByNode.computeIfAbsent(node.id().value(), ignored -> new HashMap<>())
+                                .put(pin.id().value(), pin);
+                        pinsById.putIfAbsent(pin.id().value(), pin);
                     }
                 }
                 if (pin.direction() == null) {
@@ -142,23 +160,25 @@ public final class BlueprintGraphValidator {
                             "Pin cardinality is missing", pinContext);
                 }
                 if (pin.dataType() == null
-                        || !BlueprintIdentifier.isValid(pin.dataType(), limits.maxTypeIdentifierBytes())) {
+                        || !BlueprintTypeIdentifier.isValid(pin.dataType(), limits.maxTypeIdentifierBytes())) {
                     add(diagnostics, BlueprintDiagnosticCodes.INVALID_DATA_TYPE, "Invalid pin data type",
                             pinContext);
                 }
             }
         }
-        validateConnections(graph, nodesById, pinsById, pinOwners, limits, diagnostics);
+        validateConnections(graph, nodesById, pinsByNode, pinsById, limits, diagnostics,
+                deferRegistrySemantics);
     }
 
     private static void validateConnections(BlueprintGraph graph, Map<String, BlueprintNode> nodesById,
-                                            Map<String, BlueprintPin> pinsById, Map<String, String> pinOwners,
-                                            BlueprintValidationLimits limits,
-                                            List<BlueprintDiagnostic> diagnostics) {
+                                            Map<String, Map<String, BlueprintPin>> pinsByNode,
+                                            Map<String, BlueprintPin> pinsById, BlueprintValidationLimits limits,
+                                            List<BlueprintDiagnostic> diagnostics,
+                                            boolean deferRegistrySemantics) {
         Set<String> connectionIds = new HashSet<>();
         Set<EdgeKey> edges = new HashSet<>();
-        Map<String, Long> incoming = new HashMap<>();
-        Map<String, Long> outgoing = new HashMap<>();
+        Map<PinKey, Long> incoming = new HashMap<>();
+        Map<PinKey, Long> outgoing = new HashMap<>();
         for (BlueprintConnection connection : graph.connections()) {
             String connectionContext = context("connection", connection.id());
             boolean validConnectionId = validateIdentifier(connection.id(),
@@ -179,9 +199,10 @@ public final class BlueprintGraphValidator {
             BlueprintNode sourceNode = sourceNodeValid ? nodesById.get(connection.sourceNodeId().value()) : null;
             BlueprintNode destinationNode = destinationNodeValid
                     ? nodesById.get(connection.destinationNodeId().value()) : null;
-            BlueprintPin sourcePin = sourcePinValid ? pinsById.get(connection.sourcePinId().value()) : null;
-            BlueprintPin destinationPin = destinationPinValid
-                    ? pinsById.get(connection.destinationPinId().value()) : null;
+            BlueprintPin sourcePin = sourcePinValid ? resolvePin(pinsByNode, pinsById, connection.sourceNodeId(),
+                    connection.sourcePinId()) : null;
+            BlueprintPin destinationPin = destinationPinValid ? resolvePin(pinsByNode, pinsById,
+                    connection.destinationNodeId(), connection.destinationPinId()) : null;
             if (sourceNodeValid && sourceNode == null) {
                 add(diagnostics, BlueprintDiagnosticCodes.MISSING_NODE_REFERENCE, "Source node does not exist",
                         connectionContext + ";" + endpoint("source", connection.sourceNodeId(),
@@ -204,10 +225,10 @@ public final class BlueprintGraphValidator {
                                 connection.destinationPinId()));
             }
 
-            boolean sourceOwnership = sourcePin != null && sourceNode != null && Objects.equals(
-                    pinOwners.get(connection.sourcePinId().value()), connection.sourceNodeId().value());
-            boolean destinationOwnership = destinationPin != null && destinationNode != null && Objects.equals(
-                    pinOwners.get(connection.destinationPinId().value()), connection.destinationNodeId().value());
+            boolean sourceOwnership = sourcePin != null && sourceNode != null && isPinOwnedBy(pinsByNode,
+                    connection.sourceNodeId(), connection.sourcePinId());
+            boolean destinationOwnership = destinationPin != null && destinationNode != null && isPinOwnedBy(pinsByNode,
+                    connection.destinationNodeId(), connection.destinationPinId());
             if (sourcePin != null && sourceNode != null && !sourceOwnership) {
                 add(diagnostics, BlueprintDiagnosticCodes.PIN_OWNERSHIP_MISMATCH,
                         "Source pin belongs to another node", connectionContext + ";"
@@ -231,8 +252,8 @@ public final class BlueprintGraphValidator {
                         "Connection destination pin must be an input", connectionContext + ";destinationPin="
                                 + value(connection.destinationPinId()));
             }
-            if (sourcePin != null && destinationPin != null && isValidType(sourcePin.dataType(), limits)
-                    && isValidType(destinationPin.dataType(), limits)
+            if (!deferRegistrySemantics && sourcePin != null && destinationPin != null
+                    && isValidType(sourcePin.dataType(), limits) && isValidType(destinationPin.dataType(), limits)
                     && !Objects.equals(sourcePin.dataType(), destinationPin.dataType())) {
                 add(diagnostics, BlueprintDiagnosticCodes.INCOMPATIBLE_DATA_TYPES,
                         "Connection pin data types do not match", connectionContext);
@@ -247,10 +268,12 @@ public final class BlueprintGraphValidator {
                 }
             }
             if (sourceOwnership && sourcePin.direction() == BlueprintPinDirection.OUTPUT) {
-                outgoing.merge(connection.sourcePinId().value(), 1L, Long::sum);
+                outgoing.merge(new PinKey(connection.sourceNodeId().value(), connection.sourcePinId().value()), 1L,
+                        Long::sum);
             }
             if (destinationOwnership && destinationPin.direction() == BlueprintPinDirection.INPUT) {
-                incoming.merge(connection.destinationPinId().value(), 1L, Long::sum);
+                incoming.merge(new PinKey(connection.destinationNodeId().value(), connection.destinationPinId().value()),
+                        1L, Long::sum);
             }
         }
 
@@ -260,9 +283,11 @@ public final class BlueprintGraphValidator {
                         || pin.direction() == null || pin.cardinality() == null) {
                     continue;
                 }
-                long count = pin.direction() == BlueprintPinDirection.INPUT
-                        ? incoming.getOrDefault(pin.id().value(), 0L) : outgoing.getOrDefault(pin.id().value(), 0L);
-                if (count < pin.cardinality().minimum() || count > pin.cardinality().maximum()) {
+                PinKey key = new PinKey(node.id().value(), pin.id().value());
+                long count = pin.direction() == BlueprintPinDirection.INPUT ? incoming.getOrDefault(key, 0L)
+                        : outgoing.getOrDefault(key, 0L);
+                if (!deferRegistrySemantics && (count < pin.cardinality().minimum()
+                        || count > pin.cardinality().maximum())) {
                     add(diagnostics, BlueprintDiagnosticCodes.CARDINALITY_VIOLATION,
                             "Pin connection cardinality is violated", context("pin", pin.id()) + ";direction="
                                     + pin.direction() + ";connections=" + count + ";minimum="
@@ -270,6 +295,33 @@ public final class BlueprintGraphValidator {
                 }
             }
         }
+    }
+
+    private static BlueprintPin resolvePin(Map<String, Map<String, BlueprintPin>> pinsByNode,
+                                            Map<String, BlueprintPin> pinsById, BlueprintIdentifier nodeId,
+                                            BlueprintIdentifier pinId) {
+        if (pinId == null) {
+            return null;
+        }
+        if (nodeId != null) {
+            Map<String, BlueprintPin> nodePins = pinsByNode.get(nodeId.value());
+            if (nodePins != null) {
+                BlueprintPin pin = nodePins.get(pinId.value());
+                if (pin != null) {
+                    return pin;
+                }
+            }
+        }
+        return pinsById.get(pinId.value());
+    }
+
+    private static boolean isPinOwnedBy(Map<String, Map<String, BlueprintPin>> pinsByNode,
+                                        BlueprintIdentifier nodeId, BlueprintIdentifier pinId) {
+        if (nodeId == null || pinId == null) {
+            return false;
+        }
+        Map<String, BlueprintPin> nodePins = pinsByNode.get(nodeId.value());
+        return nodePins != null && nodePins.containsKey(pinId.value());
     }
 
     private static boolean validateIdentifier(BlueprintIdentifier id, String code, String context,
@@ -295,7 +347,7 @@ public final class BlueprintGraphValidator {
     }
 
     private static boolean isValidType(String value, BlueprintValidationLimits limits) {
-        return value != null && BlueprintIdentifier.isValid(value, limits.maxTypeIdentifierBytes());
+        return value != null && BlueprintTypeIdentifier.isValid(value, limits.maxTypeIdentifierBytes());
     }
 
     private static void validatePosition(BlueprintPosition position, String context,
@@ -403,6 +455,9 @@ public final class BlueprintGraphValidator {
 
     private static void add(List<BlueprintDiagnostic> diagnostics, String code, String message, String context) {
         diagnostics.add(new BlueprintDiagnostic(code, message, context));
+    }
+
+    private record PinKey(String nodeId, String pinId) {
     }
 
     private record EdgeKey(String sourceNode, String sourcePin, String destinationNode, String destinationPin) {

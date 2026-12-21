@@ -1,0 +1,145 @@
+# Blueprint node registry and pin types
+
+> **Status (M18):** implemented as JDK-only immutable node/pin definitions, a deterministic concurrent node registry, explicit pin compatibility rules, a built-in declarative catalog, and registry-aware graph validation in `dev.powerup.blueprint`. No Graph-to-AST compiler, execution engine, UI, serialization format, PBC change, VM change, or Minecraft/NeoForge dependency is included.
+
+## 1. Architecture and pipeline
+
+The intended pipeline is:
+
+```text
+Node Type Definitions -> Node Registry -> Graph Validation -> (M19) Graph-to-AST Compiler
+```
+
+M17's `BlueprintGraphValidator` remains the default structural validator. M18 adds `BlueprintRegistryGraphValidator`, a separate registry-aware layer that delegates structural checks and then validates node definitions, versions, instance pins, required inputs, cardinality, and connection compatibility. Blueprint remains a visual frontend for the existing language; the registry describes node types and never executes them.
+
+## 2. Node type definitions
+
+`BlueprintNodeTypeDefinition` is an immutable record containing:
+
+- a stable, namespaced `BlueprintTypeIdentifier`, such as `powerup:math/add`;
+- a `BlueprintVersion`;
+- human-readable display name and description;
+- `BlueprintNodeCategory` and explicit `BlueprintNodeBehavior` classification;
+- immutable input and output `BlueprintPinDefinition` lists;
+- a bounded configuration schema and extensibility metadata.
+
+The configuration schema is a bounded equivalent represented by `BlueprintMetadata`: entries map configuration field names to data type identifiers. Node metadata is also a bounded string map. Definitions sort pins deterministically, reject duplicate pin definition IDs, and do not contain executable code or host object references. Node types are not a closed enum; categories and behavior classifications are small extensible enums, while type identifiers are open strings.
+
+## 3. Pin definitions versus graph-instance pins
+
+`BlueprintPinDefinition` describes a pin in a node type. `BlueprintPin` remains the graph-instance value from M17. A graph instance must match its registered definition for pin identity, direction, data type, and expected cardinality.
+
+Pin definitions contain:
+
+- stable pin identifier within the node definition;
+- display name;
+- `BlueprintPinDirection` (`INPUT` or `OUTPUT`);
+- data type identifier;
+- `BlueprintPinDefinitionCardinality` (`SINGLE` or `MULTIPLE`);
+- required/optional status;
+- an optional bounded textual default value;
+- `BlueprintPinKind` (`DATA` or `EXECUTION_FLOW`).
+
+Pin identifiers are scoped by node identity in graph validation: `(node ID, pin ID)`. This permits two instances of the same node type to reuse definition pin IDs while M17's explicit node+pin connection references remain unambiguous. Duplicate pins within the same node identity are still rejected.
+
+Required and optional status has two parts:
+
+1. A required definition pin must be present in the graph instance; an optional definition pin may be omitted.
+2. A required **input** must have a compatible incoming connection unless it has a default value. Defaults are permitted only for single, non-flow data inputs. A required multiple input needs at least one compatible connection.
+
+The instance cardinality expected by the registry layer is derived deterministically:
+
+| Definition | Expected graph-instance cardinality |
+| --- | --- |
+| Required single input without default | `ONE` |
+| Optional single input, or single input with default | `ZERO_OR_ONE` |
+| Multiple input | `MANY` |
+| Single output | `ZERO_OR_ONE` |
+| Multiple output | `MANY` |
+
+Required output pins are required to be present, but are not required to have outgoing connections. Defaults are definition metadata for a future compiler; they are not runtime values or host objects.
+
+## 4. Data pins and execution-flow pins
+
+`BlueprintPinKind` distinguishes ordinary data from execution flow. Execution-flow pins use the reserved type identifier `powerup:execution`; data pins cannot use that identifier, and flow pins cannot use another data type. Data and flow pins cannot be connected to each other. Execution-flow types cannot participate in data conversion rules.
+
+## 5. Type compatibility
+
+`BlueprintPinTypeSystem` is immutable and exact by default:
+
+- identical data type identifiers are `EXACT`;
+- an explicitly registered non-lossy conversion is `CONVERSION`;
+- unregistered or lossy conversions are `INCOMPATIBLE`;
+- data/flow mismatches are `EXECUTION_FLOW_MISMATCH`.
+
+`withConversion(...)` returns a new type system; it does not mutate the original. Conversion rules are direct only—there are no implicit or transitive conversions, arbitrary Java casts, reflection, or host objects. Lossy conversion rules and conversions involving the execution-flow type are rejected. The initial built-in type system registers no conversions.
+
+## 6. Registry lifecycle and duplicate policy
+
+`BlueprintNodeRegistry` uses a `ConcurrentHashMap` for atomic registration and lookups. It keeps one definition per type identifier:
+
+- registering an existing type identifier is rejected, including an attempt to register a different version under the same identifier;
+- `lookup(typeId)` returns the registered definition;
+- `lookup(typeId, version)` and `isVersionSupported(...)` require an exact version match;
+- `snapshot()` and `snapshotMap()` return immutable, deterministically ordered snapshots;
+- registration and lookup do not execute definition code, load plugins, or use reflection.
+
+Definitions remain registered for the registry's lifetime. A future versioned replacement policy can be added explicitly without changing graph-instance semantics.
+
+## 7. Built-in node catalog
+
+`BlueprintBuiltinNodes` provides 12 declarative definitions, all version 1.0:
+
+| Type identifier | Purpose |
+| --- | --- |
+| `powerup:control/entry` | Entry / Start flow output |
+| `powerup:control/end` | End flow input |
+| `powerup:constant/integer` | Integer constant output |
+| `powerup:constant/boolean` | Boolean constant output |
+| `powerup:constant/string` | String constant output |
+| `powerup:math/add` | Integer addition definition |
+| `powerup:math/subtract` | Integer subtraction definition |
+| `powerup:math/multiply` | Integer multiplication definition |
+| `powerup:math/divide` | Integer division definition |
+| `powerup:logic/compare` | Integer comparison to boolean |
+| `powerup:control/branch` | Boolean-controlled flow branch |
+| `powerup:control/sequence` | Sequential flow definition |
+
+These are definitions only. Arithmetic, comparison, branch, and sequence behavior is not executed in M18.
+
+## 8. Registry-aware graph validation
+
+Use:
+
+```java
+BlueprintValidationResult result = BlueprintRegistryGraphValidator.validate(graph, registry);
+BlueprintValidationResult converted = BlueprintRegistryGraphValidator.validate(graph, registry, typeSystem);
+```
+
+The registry-aware layer delegates M17 structural checks with registry-only deferral of exact connection-type and generic cardinality checks, then performs semantic checks. The public M17 `BlueprintGraphValidator` remains strict and its existing tests/contracts remain intact. Semantic diagnostics include:
+
+- `BLUEPRINT_UNKNOWN_NODE_TYPE`
+- `BLUEPRINT_UNSUPPORTED_NODE_TYPE_VERSION`
+- `BLUEPRINT_MISSING_DEFINITION_PIN`
+- `BLUEPRINT_UNKNOWN_INSTANCE_PIN`
+- `BLUEPRINT_INSTANCE_PIN_DIRECTION_MISMATCH`
+- `BLUEPRINT_INSTANCE_PIN_TYPE_MISMATCH`
+- `BLUEPRINT_INSTANCE_PIN_CARDINALITY_MISMATCH`
+- `BLUEPRINT_REQUIRED_INPUT_MISSING`
+- `BLUEPRINT_INCOMPATIBLE_PIN_KINDS`
+- existing incompatible-type and cardinality codes
+
+Unknown node types and unsupported versions produce diagnostics rather than exceptions. Structural and semantic results are immutable and deterministic.
+
+## 9. Security boundaries and deferred work
+
+The registry and validator are JDK-only and do not permit arbitrary Java execution, reflection-based discovery, host object references, UI/rendering, network access, or runtime execution. No serialization is introduced.
+
+- **M19:** Graph-to-AST compilation, executable semantic checks, and any persistence required by the future editor.
+- **M20:** visual editor/UI and Minecraft-specific frontend integration.
+
+The existing AST, compiler, PBC verifier, VM, scheduler, and device capability layers remain the execution path; this registry does not become a second runtime.
+
+## 10. Tests
+
+`BlueprintNodeRegistryTest` covers definition immutability, namespaced identifiers, pin kinds, exact/conversion compatibility, lossy rejection, registry registration/lookup, duplicate policy, deterministic immutable snapshots, concurrent access, and the built-in catalog. `BlueprintRegistryGraphValidatorTest` covers valid built-in data/flow graphs, unknown types, version mismatches, instance-pin mismatches, required inputs, definition cardinality, explicit conversions, flow/data separation, M17 strictness, and deterministic immutable results. All tests are JDK-only JUnit tests.
