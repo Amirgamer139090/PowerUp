@@ -3,7 +3,11 @@ package dev.powerup.integration.neoforge;
 import dev.powerup.PowerUpMod;
 import dev.powerup.runtime.computer.ComputerLifecycleState;
 import dev.powerup.runtime.computer.ComputerRuntimeResult;
+import dev.powerup.runtime.computer.ComputerShell;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -16,6 +20,8 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 @EventBusSubscriber(modid = PowerUpMod.MOD_ID)
 public final class ComputerTerminalNetwork {
     private static final double MAX_INTERACTION_DISTANCE_SQR = 36.0;
+    private static final int MAX_SESSIONS = 64;
+    private static final Map<SessionKey, String> WORKING_DIRECTORIES = new ConcurrentHashMap<>();
 
     private ComputerTerminalNetwork() {
     }
@@ -26,18 +32,33 @@ public final class ComputerTerminalNetwork {
         registrar.playToServer(ComputerTerminalRequestPayload.TYPE, ComputerTerminalRequestPayload.STREAM_CODEC,
                 ComputerTerminalNetwork::handleRequest);
         registrar.playToClient(ComputerTerminalSyncPayload.TYPE, ComputerTerminalSyncPayload.STREAM_CODEC);
+        registrar.playToServer(ComputerShellRequestPayload.TYPE, ComputerShellRequestPayload.STREAM_CODEC,
+                ComputerTerminalNetwork::handleShellRequest);
+        registrar.playToClient(ComputerShellSyncPayload.TYPE, ComputerShellSyncPayload.STREAM_CODEC);
     }
 
     public static void open(ServerPlayer player, ComputerBlockEntity computer) {
         computer.claimEditorOwner(player);
+        SessionKey key = new SessionKey(player.getUUID(), computer.deviceId().value());
+        synchronized (WORKING_DIRECTORIES) {
+            if (WORKING_DIRECTORIES.size() >= MAX_SESSIONS && !WORKING_DIRECTORIES.containsKey(key)) {
+                SessionKey eldest = WORKING_DIRECTORIES.keySet().iterator().next();
+                WORKING_DIRECTORIES.remove(eldest);
+            }
+        }
+        WORKING_DIRECTORIES.put(key, "/");
         send(player, computer, "OK", true);
     }
 
     private static void handleRequest(ComputerTerminalRequestPayload payload, IPayloadContext context) {
-        if (!(context.player() instanceof ServerPlayer player) || payload.action() == ComputerTerminalRequestPayload.CLOSE) {
+        if (!(context.player() instanceof ServerPlayer player)) {
             return;
         }
-        ComputerBlockEntity computer = computer(player, payload);
+        if (payload.action() == ComputerTerminalRequestPayload.CLOSE) {
+            WORKING_DIRECTORIES.remove(new SessionKey(player.getUUID(), payload.deviceId()));
+            return;
+        }
+        ComputerBlockEntity computer = computer(player, payload.pos(), payload.deviceId());
         if (computer == null) {
             reject(player, payload, "TERMINAL_COMPUTER_UNAVAILABLE", "Computer is unavailable or out of range");
             return;
@@ -83,12 +104,47 @@ public final class ComputerTerminalNetwork {
         }
     }
 
-    private static ComputerBlockEntity computer(ServerPlayer player, ComputerTerminalRequestPayload payload) {
-        if (player.level() == null || !(player.level().getBlockEntity(BlockPos.of(payload.pos()))
+    private static void handleShellRequest(ComputerShellRequestPayload payload, IPayloadContext context) {
+        if (!(context.player() instanceof ServerPlayer player)) {
+            return;
+        }
+        ComputerBlockEntity computer = computer(player, payload.pos(), payload.deviceId());
+        if (computer == null) {
+            sendShell(player, payload.pos(), payload.deviceId(), "/", 0, 0,
+                    List.of("ERROR TERMINAL_COMPUTER_UNAVAILABLE: Computer is unavailable or out of range"),
+                    "TERMINAL_COMPUTER_UNAVAILABLE", false, false);
+            return;
+        }
+        SessionKey key = new SessionKey(player.getUUID(), computer.deviceId().value());
+        String workingDirectory = WORKING_DIRECTORIES.get(key);
+        if (workingDirectory == null) {
+            sendShell(player, computer, "/", 0, 0, List.of("ERROR TERMINAL_SESSION_CLOSED: Open the terminal first"),
+                    "TERMINAL_SESSION_CLOSED", false, false);
+            return;
+        }
+        if (!computer.canEditEditor(player)) {
+            sendShell(player, computer, workingDirectory, 0, 0,
+                    List.of("ERROR TERMINAL_UNAUTHORIZED: Only the editor owner can use the shell"),
+                    "TERMINAL_UNAUTHORIZED", false, false);
+            return;
+        }
+        try {
+            ComputerShell.Result result = computer.executeShell(payload.command(), workingDirectory);
+            WORKING_DIRECTORIES.put(key, result.workingDirectory());
+            sendShell(player, computer, result.workingDirectory(), computer.storageUsed(), computer.storageQuota(),
+                    result.output(), result.code(), result.success(), result.clearScreen());
+        } catch (RuntimeException error) {
+            sendShell(player, computer, workingDirectory, 0, 0,
+                    List.of("ERROR TERMINAL_REQUEST_FAILED: The shell request was rejected"),
+                    "TERMINAL_REQUEST_FAILED", false, false);
+        }
+    }
+
+    private static ComputerBlockEntity computer(ServerPlayer player, long pos, String deviceId) {
+        if (player.level() == null || !(player.level().getBlockEntity(BlockPos.of(pos))
                 instanceof ComputerBlockEntity computer)
-                || !computer.isDeviceLoaded() || !computer.deviceId().value().equals(payload.deviceId())
-                || computer.getBlockPos().asLong() != payload.pos()
-                || !withinInteractionDistance(player, computer.getBlockPos())) {
+                || !computer.isDeviceLoaded() || !computer.deviceId().value().equals(deviceId)
+                || computer.getBlockPos().asLong() != pos || !withinInteractionDistance(player, computer.getBlockPos())) {
             return null;
         }
         return computer;
@@ -122,6 +178,21 @@ public final class ComputerTerminalNetwork {
         PacketDistributor.sendToPlayer(player, payload);
     }
 
+    private static void sendShell(ServerPlayer player, ComputerBlockEntity computer, String workingDirectory,
+                                  long storageUsed, long storageQuota, List<String> output, String code,
+                                  boolean success, boolean clearScreen) {
+        sendShell(player, computer.getBlockPos().asLong(), computer.deviceId().value(), workingDirectory, storageUsed,
+                storageQuota, output, code, success, clearScreen);
+    }
+
+    private static void sendShell(ServerPlayer player, long pos, String deviceId, String workingDirectory,
+                                  long storageUsed, long storageQuota, List<String> output, String code,
+                                  boolean success, boolean clearScreen) {
+        ComputerShellSyncPayload payload = new ComputerShellSyncPayload(pos, deviceId, workingDirectory, storageUsed,
+                storageQuota, output, truncate(code, 128), success, clearScreen);
+        PacketDistributor.sendToPlayer(player, payload);
+    }
+
     private static void reject(ServerPlayer player, ComputerTerminalRequestPayload request, String code, String message) {
         ComputerTerminalSyncPayload payload = new ComputerTerminalSyncPayload(request.pos(), request.deviceId(),
                 ComputerLifecycleState.ERROR.name(), message, 0, 0, 0, 0, 0, "", request.expectedRevision(), false,
@@ -139,5 +210,8 @@ public final class ComputerTerminalNetwork {
             result.append(Character.isISOControl(character) ? ' ' : character);
         }
         return result.toString();
+    }
+
+    private record SessionKey(UUID playerId, String deviceId) {
     }
 }

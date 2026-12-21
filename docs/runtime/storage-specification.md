@@ -1,6 +1,6 @@
 # Power Up! persistent storage and checkpoints
 
-> **Status:** implemented as a JDK-only persistence subsystem for verified PBC v1.0 modules, bounded persistent values, VM/scheduler/device checkpoint records, host-side device storage bindings, and the M20 `BPG1` Blueprint graph format. The file backend is a synchronous host/test backend rooted at a caller-controlled directory. NeoForge computer storage uses bounded in-memory/NBT persistence; asynchronous tick-budgeted I/O, real device side-effect recovery, and disk swapping remain deferred.
+> **Status:** implemented as a JDK-only persistence subsystem for verified PBC v1.0 modules, bounded persistent values, VM/scheduler/device checkpoint records, host-side device storage bindings, the M20 `BPG1` Blueprint graph format, and the M24 computer virtual filesystem. The file backend is a synchronous host/test backend rooted at a caller-controlled directory. NeoForge computer storage uses bounded in-memory/NBT persistence; asynchronous tick-budgeted I/O, real device side-effect recovery, and disk swapping remain deferred. See [the virtual filesystem and shell contract](virtual-filesystem.md).
 
 ## 1. Disk-first principles
 
@@ -24,6 +24,7 @@
 | Device checkpoints | `DeviceCheckpointCodec` and `DeviceCheckpointManager` implement versioned `DVCKPT1` records with stable IDs, capability IDs, usage counters, and opaque scheduler checkpoint bytes. |
 | Checkpoint storage | `CheckpointStore` stores opaque VM, scheduler, and device checkpoint records in the `checkpoint` namespace with size limits and restore delegation. |
 | Blueprint graphs | `BlueprintGraphCodec` implements the separate deterministic, bounded `BPG1` graph format with CRC checks and strict/editing validation paths; `BlueprintGraphRepository` stores records at `data/blueprint/<graphId>` with generation checks. |
+| Computer virtual filesystem | `ComputerFileSystem`, `VirtualPath`, and `VirtualEntry` implement isolated virtual directories/files over existing storage records; `/programs/*.pbc` reuse verified `ProgramRepository` records. |
 
 No Java native serialization, reflection-based object-graph traversal, arbitrary class loading, or Java class-name restoration instructions are used.
 

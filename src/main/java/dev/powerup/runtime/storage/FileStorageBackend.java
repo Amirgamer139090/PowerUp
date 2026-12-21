@@ -160,7 +160,7 @@ public class FileStorageBackend implements StorageBackend {
 
     @Override
     public synchronized boolean exists(StorageIdentifier id) {
-        return Files.exists(target(id));
+        return Files.isRegularFile(target(id));
     }
 
     @Override

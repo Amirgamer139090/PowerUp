@@ -32,6 +32,29 @@ class ComputerTerminalProtocolTest {
     }
 
     @Test
+    void shellCodecsRoundTripAndRejectUnboundedValues() {
+        ComputerShellRequestPayload request = new ComputerShellRequestPayload(42L, "computer-test",
+                "write /data/a 'hello world'");
+        FriendlyByteBuf requestBuffer = new FriendlyByteBuf(Unpooled.buffer());
+        ComputerShellRequestPayload.STREAM_CODEC.encode(requestBuffer, request);
+        assertEquals(request, ComputerShellRequestPayload.STREAM_CODEC.decode(requestBuffer));
+        assertEquals(0, requestBuffer.readableBytes());
+
+        ComputerShellSyncPayload sync = new ComputerShellSyncPayload(42L, "computer-test", "/data", 123, 8_192,
+                List.of("hello", "world"), "OK", true, false);
+        FriendlyByteBuf syncBuffer = new FriendlyByteBuf(Unpooled.buffer());
+        ComputerShellSyncPayload.STREAM_CODEC.encode(syncBuffer, sync);
+        assertEquals(sync, ComputerShellSyncPayload.STREAM_CODEC.decode(syncBuffer));
+        assertEquals(0, syncBuffer.readableBytes());
+        assertThrows(IllegalArgumentException.class,
+                () -> new ComputerShellRequestPayload(0, "computer-test", "x".repeat(1_025)));
+        assertThrows(IllegalArgumentException.class, () -> new ComputerShellSyncPayload(0, "computer-test", "/", 2, 1,
+                List.of(), "OK", true, false));
+        assertThrows(IllegalArgumentException.class, () -> new ComputerShellSyncPayload(0, "computer-test", "/", 0, 1,
+                java.util.Collections.nCopies(33, "output"), "OK", true, false));
+    }
+
+    @Test
     void terminalPayloadsRejectInvalidActionsAndUnboundedLists() {
         assertThrows(IllegalArgumentException.class, () -> new ComputerTerminalRequestPayload(0, "computer-test",
                 (byte) 99, "", 0));

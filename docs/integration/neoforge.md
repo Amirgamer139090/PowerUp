@@ -1,6 +1,6 @@
 # NeoForge integration
 
-> **Status (M16/M20/M22/M23):** implemented and verified by JUnit tests at the contract level. The computer block, coal generator, energy cable, battery, block entities, registration, energy handlers, storage backend, tick scheduler, computer lifecycle/terminal, and Blueprint editor payloads/screens compile against Minecraft Java Edition 1.21.11 / NeoForge 21.11.48. No Minecraft server launch or in-game/GameTest verification has been performed in this environment; see [Known limitations](#known-limitations-and-deferred-work).
+> **Status (M16/M20/M22/M23/M24):** implemented and verified by JUnit tests at the contract level. The computer block, coal generator, energy cable, battery, block entities, registration, energy handlers, storage backend, tick scheduler, computer lifecycle/terminal, virtual filesystem/shell, and Blueprint editor payloads/screens compile against Minecraft Java Edition 1.21.11 / NeoForge 21.11.48. No Minecraft server launch or in-game/GameTest verification has been performed in this environment; see [Known limitations](#known-limitations-and-deferred-work).
 
 ## 1. Layer boundaries
 
@@ -90,7 +90,7 @@ All three blocks persist their energy state through block-entity NBT and use the
 
 Block-entity NBT persists: stable device ID, hardware profile (base64 + CRC codec), device lifecycle state, energy, installed program reference, device-owned storage, and the Blueprint editor owner UUID. Optional M23 keys `PowerUpLifecycleState` and `PowerUpExecutionInterrupted` record recovery metadata only; they never restore a live task. Blueprint graphs use separate bounded `BPG1` records in the existing computer storage backend under `data/blueprint/<graphId>`. It never serializes adapters, schedulers, VM sessions, editor sessions, terminal output buffers, or other live host objects.
 
-`ComputerStorageBackend` implements the existing `StorageBackend` contract in memory with generations, per-record and whole-store CRCs, quotas, pagination, and bounded serialization (`PCDS`, version 1). It is serialized into NBT with a size budget; malformed, outdated, or corrupted data is rejected safely and marks the computer unavailable rather than trusting permissions or state. Program and checkpoint records reuse the M14 `ProgramRepository` / `CheckpointStore` formats; the storage format is not duplicated.
+`ComputerStorageBackend` implements the existing `StorageBackend` contract in memory with generations, per-record and whole-store CRCs, quotas, pagination, and bounded serialization (`PCDS`, version 1). It is serialized into NBT with a size budget; malformed, outdated, or corrupted data is rejected safely and marks the computer unavailable rather than trusting permissions or state. Program and checkpoint records reuse the M14 `ProgramRepository` / `CheckpointStore` formats; the storage format is not duplicated. M24 `ComputerFileSystem` stores ordinary virtual records below `data/vfs/` and maps `/programs/*.pbc` to the same verified program records; see [the virtual filesystem contract](../runtime/virtual-filesystem.md).
 
 Recovery rules:
 
@@ -106,7 +106,8 @@ Recovery rules:
 - Sneak-right-click reports state and opens the M20 Blueprint editor. The terminal's Blueprint control uses the same editor path.
 - The first player to open the terminal or editor becomes its persistent owner. The owner can select a saved program, edit, save, reset, and explicitly compile; other players receive read-only program-selection controls. Nearby players retain the existing Run/Stop/Restart interaction behavior.
 - Terminal requests use bounded `computer_terminal_request` / `computer_terminal_sync` payloads. Every request is checked on the server for computer identity, loaded state, position, distance, action, program revision, and ownership where required. No client-provided PBC, capability grants, VM objects, or execution state is accepted.
-- The terminal refreshes status every ten client ticks. Output contains lifecycle diagnostics and primitive return values; the language's existing builtin set is unchanged, so no new `print` builtin or source editor is introduced in M23.
+- M24 shell commands use separate bounded `computer_shell_request` / `computer_shell_sync` payloads, leaving the M23 terminal wire formats unchanged. Shell requests additionally require an active terminal session and editor ownership; the server holds the working directory and validates every virtual path, quota, and mutation.
+- The terminal refreshes status every ten client ticks. Output contains lifecycle diagnostics and primitive return values; the language's existing builtin set is unchanged, so no new `print` builtin or source editor is introduced in M23. The M24 command input, bounded history, scrollback, working directory, and storage usage are presentation only.
 - The editor uses bounded custom request/sync payloads, not a container menu. Every editor request is checked against the active server session, computer identity, position, distance, owner, and storage generation. The server independently validates and compiles graphs; no client-provided PBC, capability grants, or runtime references are accepted.
 - See [the Blueprint editor guide](../blueprint-editor.md) for the screen, wire, persistence, and security contracts.
 
@@ -126,7 +127,9 @@ JUnit tests (no Minecraft launch required):
 
 - `ComputerRuntimeTest` — hardware profile validation/conversions, codec round trips and corruption, program install/start/stop/tick, stale context rejection, and checkpoint delegation.
 - `ComputerLifecycleTest` — OFF/BOOTING/READY/RUNNING/WAITING/ERROR transitions, boot, power loss, restart, scheduler cleanup, bounded output, recovery, real device waits, and Blueprint-to-VM execution.
-- `ComputerTerminalProtocolTest` — bounded terminal request/sync codec round trips and invalid payload rejection.
+- `ComputerTerminalProtocolTest` — bounded legacy terminal and shell request/sync codec round trips and invalid payload rejection.
+- `ComputerFileSystemTest` — virtual path normalization/traversal rejection, CRUD, copy/rename, quotas, isolation, PBC program records, and PCDS reload.
+- `ComputerShellTest` — quoted paths, supported commands, malformed/chaining rejection, and output bounds.
 - `ComputerStorageBackendTest` — storage round trips, generations, quotas, corruption, and listing.
 - `ComputerEnergyHandlerTest` — energy transactions, capacity limits, and zero-energy behavior.
 - `ComputerTickScheduleTest` — per-tick bound and round-robin fairness.
@@ -136,11 +139,11 @@ The test source set inherits the main output and NeoForge configurations so inte
 
 ## 12. Known limitations and deferred work
 
-Implemented: computer block/item/block entity, persistent identity and state, hardware profiles, transactional energy, bounded round-robin server-tick scheduling, in-memory/NBT storage, explicit checkpoints, the M23 lifecycle/terminal, saved-program selection, shared direct/Blueprint execution, and server-authoritative run/stop/status interaction.
+Implemented: computer block/item/block entity, persistent identity and state, hardware profiles, transactional energy, bounded round-robin server-tick scheduling, in-memory/NBT storage, explicit checkpoints, the M23 lifecycle/terminal, saved-program selection, shared direct/Blueprint execution, server-authoritative run/stop/status interaction, and the M24 isolated virtual filesystem/shell.
 
 Deferred or unverified:
 
-- No actual Minecraft server launch or GameTest was run; in-game terminal rendering, packet delivery, and computer interaction are unverified.
+- No actual Minecraft server launch or GameTest was run; in-game terminal/shell rendering, packet delivery, filesystem interaction, and computer interaction are unverified.
 - Existing guest device calls remain subject to the language/PBC contracts and capability checks; M23 does not add a new device API or weaken those checks.
 - One installed program and one scheduler task per computer; no complete desktop OS or new source-code editor. Terminal output shows lifecycle diagnostics and primitive return values, not a new `print` builtin.
 - Blueprint graphs use a 16,000-byte network/persistence payload limit and a persistent single-owner/read-only model; there is no owner-transfer UI or general ACL.

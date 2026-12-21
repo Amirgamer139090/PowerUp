@@ -55,6 +55,17 @@ public final class ProgramRepository {
         return metadata(id, bytes, module);
     }
 
+    public ProgramMetadata replaceEncoded(StorageIdentifier id, byte[] bytes, long expectedGeneration) {
+        requireProgramId(id);
+        Objects.requireNonNull(bytes, "bytes");
+        PbcDecodingResult decoded = PbcCodec.decode(bytes, verificationProfile);
+        if (!decoded.isSuccess()) {
+            throw failure("CORRUPT_RECORD", decoded.diagnostics(), id);
+        }
+        storage.atomicReplace(id, bytes, expectedGeneration);
+        return metadata(id, bytes, decoded.moduleOrThrow());
+    }
+
     public LoadedProgram load(StorageIdentifier id) {
         requireProgramId(id);
         StorageMetadata stored = storage.metadata(id);

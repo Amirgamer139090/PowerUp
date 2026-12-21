@@ -19,9 +19,11 @@ import dev.powerup.runtime.computer.ComputerProgramReference;
 import dev.powerup.runtime.computer.ComputerRuntime;
 import dev.powerup.runtime.computer.ComputerRuntimeResult;
 import dev.powerup.runtime.computer.ComputerRuntimeState;
+import dev.powerup.runtime.computer.ComputerShell;
 import dev.powerup.runtime.pbc.PbcModule;
 import dev.powerup.runtime.pbc.PbcVerificationProfile;
 import dev.powerup.runtime.storage.CheckpointStore;
+import dev.powerup.runtime.storage.ComputerFileSystem;
 import dev.powerup.runtime.storage.LoadedProgram;
 import dev.powerup.runtime.storage.ProgramRepository;
 import dev.powerup.runtime.storage.StorageException;
@@ -62,6 +64,8 @@ public final class ComputerBlockEntity extends BlockEntity {
     private ComputerHardwareProfile hardware;
     private ComputerStorageBackend storage;
     private ProgramRepository programs;
+    private ComputerFileSystem fileSystem;
+    private ComputerShell shell;
     private CheckpointStore checkpoints;
     private ComputerEnergyHandler energy;
     private ComputerDeviceAdapter adapter;
@@ -384,6 +388,25 @@ public final class ComputerBlockEntity extends BlockEntity {
         return lifecycle.requestRestart(hasPower());
     }
 
+    public ComputerShell.Result executeShell(String command, String workingDirectory) {
+        if (!persistenceValid || runtime.isRemoved()) {
+            throw new IllegalStateException("Computer filesystem is unavailable");
+        }
+        return shell.execute(command, workingDirectory);
+    }
+
+    public long storageUsed() {
+        return storage.quota().usedBytes();
+    }
+
+    public long storageQuota() {
+        return storage.quota().quotaBytes();
+    }
+
+    public ComputerFileSystem fileSystem() {
+        return fileSystem;
+    }
+
     public List<String> programIds() {
         return programs.list("", null, 32).stream().map(metadata -> metadata.id().path()).toList();
     }
@@ -509,6 +532,8 @@ public final class ComputerBlockEntity extends BlockEntity {
         this.storage = backend;
         this.blueprintEditor = null;
         this.programs = new ProgramRepository(storage, PbcVerificationProfile.defaults());
+        this.fileSystem = new ComputerFileSystem(storage, profile.toStorageProfile(), this.programs);
+        this.shell = new ComputerShell(this.fileSystem);
         this.checkpoints = new CheckpointStore(storage, profile.toStorageProfile());
         this.energy = existingEnergy == null ? newEnergyHandler(profile, 0) : existingEnergy;
         this.adapter = new ComputerDeviceAdapter(this);
