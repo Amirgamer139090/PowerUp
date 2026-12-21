@@ -638,6 +638,7 @@ public final class BlueprintEditorScreen extends Screen {
             case CONTROL_FLOW -> 0xFF50334E;
             case SEQUENCE -> 0xFF504526;
             case LOGIC -> 0xFF3B4650;
+            case DEVICE -> 0xFF2E4A5E;
         };
         graphics.fill(x, y, x + NODE_WIDTH, y + height, color);
         graphics.renderOutline(x, y, NODE_WIDTH, height, 0xFF9AAABD);
