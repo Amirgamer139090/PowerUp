@@ -9,4 +9,11 @@ public interface VmDeviceBridge {
     boolean isKnownFunction(String module, String function);
 
     VmDeviceResult invoke(String module, String function, List<Value> arguments);
+
+    default boolean isWaitPending() {
+        return false;
+    }
+
+    default void clearWaitPending() {
+    }
 }

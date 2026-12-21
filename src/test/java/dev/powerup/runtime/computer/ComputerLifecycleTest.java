@@ -4,6 +4,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dev.powerup.blueprint.BlueprintCompilationResult;
+import dev.powerup.blueprint.BlueprintCompiler;
+import dev.powerup.blueprint.BlueprintNodeRegistry;
+import dev.powerup.blueprint.editor.BlueprintEditor;
 import dev.powerup.compiler.Compiler;
 import dev.powerup.compiler.CompilationResult;
 import dev.powerup.language.Lexer;
@@ -80,7 +84,7 @@ class ComputerLifecycleTest {
 
     @Test
     void schedulerWaitingMapsToWaitingState() {
-        ComputerLifecycle lifecycle = lifecycle("def main():\n    powerup.time.wait(2)\n    return 7\n", true);
+        ComputerLifecycle lifecycle = lifecycle("def main():\n    powerup.time.wait(2)\n    return 7\n", true, 1_000);
         lifecycle.requestRun(true);
         lifecycle.tick(true);
         for (int index = 0; index < 20 && lifecycle.state() != ComputerLifecycleState.WAITING; index++) {
@@ -89,6 +93,23 @@ class ComputerLifecycleTest {
         assertEquals(ComputerLifecycleState.WAITING, lifecycle.state(), lifecycle.output().entries().toString());
         assertTrue(lifecycle.runtime().scheduler().isPresent());
         assertTrue(lifecycle.requestStop(true).isSuccess());
+        assertTrue(lifecycle.runtime().scheduler().isEmpty());
+    }
+
+    @Test
+    void waitingTaskResumesAndPublishesItsResult() {
+        ComputerLifecycle lifecycle = lifecycle("def main():\n    powerup.time.wait(2)\n    return 7\n", true, 1_000);
+        lifecycle.requestRun(true);
+        lifecycle.tick(true);
+        for (int index = 0; index < 20 && lifecycle.state() != ComputerLifecycleState.WAITING; index++) {
+            lifecycle.tick(true);
+        }
+        assertEquals(ComputerLifecycleState.WAITING, lifecycle.state());
+        for (int index = 0; index < 20 && lifecycle.isActive(); index++) {
+            lifecycle.tick(true);
+        }
+        assertEquals(ComputerLifecycleState.READY, lifecycle.state(), lifecycle.output().entries().toString());
+        assertTrue(lifecycle.output().entries().contains("return=7"));
         assertTrue(lifecycle.runtime().scheduler().isEmpty());
     }
 
@@ -109,6 +130,17 @@ class ComputerLifecycleTest {
     }
 
     @Test
+    void idlePowerTransitionsAreDeterministic() {
+        ComputerLifecycle lifecycle = lifecycle("def main():\n    return 1\n", false);
+        assertEquals(ComputerLifecycleState.OFF, lifecycle.state());
+        assertTrue(lifecycle.tick(true).isSuccess());
+        assertEquals(ComputerLifecycleState.READY, lifecycle.state());
+        assertTrue(lifecycle.tick(false).isSuccess());
+        assertEquals(ComputerLifecycleState.OFF, lifecycle.state());
+        assertTrue(lifecycle.runtime().scheduler().isEmpty());
+    }
+
+    @Test
     void idleComputerWithoutPowerStaysOff() {
         ComputerLifecycle lifecycle = lifecycle("def main():\n    return 1\n", false);
         assertEquals(ComputerLifecycleState.OFF, lifecycle.state());
@@ -117,14 +149,48 @@ class ComputerLifecycleTest {
         assertEquals("NOT_RUNNING", lifecycle.requestStop(true).code());
     }
 
+    @Test
+    void blueprintGraphUsesTheSharedCompilerAndVmPipeline() {
+        BlueprintNodeRegistry registry = BlueprintNodeRegistry.withBuiltins();
+        BlueprintCompilationResult blueprint = BlueprintCompiler.compile(
+                BlueprintEditor.createDefault("blueprint-lifecycle", registry).graph(), registry);
+        assertTrue(blueprint.isSuccess(), blueprint.diagnostics().toString());
+        CompilationResult compiled = Compiler.compile(blueprint.programOrThrow());
+        assertTrue(compiled.isSuccess(), compiled.diagnostics().toString());
+        PbcModule module = compiled.moduleOrThrow();
+        assertTrue(PbcVerifier.verify(module).isValid());
+        ComputerLifecycle lifecycle = lifecycle(module, true);
+        assertTrue(lifecycle.requestRun(true).isSuccess());
+        lifecycle.tick(true);
+        for (int index = 0; index < 20 && lifecycle.isActive(); index++) {
+            lifecycle.tick(true);
+        }
+        assertEquals(ComputerLifecycleState.READY, lifecycle.state(), lifecycle.output().entries().toString());
+        assertTrue(lifecycle.output().entries().contains("COMPLETED"));
+        assertTrue(lifecycle.runtime().scheduler().isEmpty());
+    }
+
     private static ComputerLifecycle lifecycle(String source, boolean powered) {
-        ComputerHardwareProfile hardware = new ComputerHardwareProfile(10_000, 1_048_576, 1_048_576, 2, 10, 100,
+        return lifecycle(source, powered, 10);
+    }
+
+    private static ComputerLifecycle lifecycle(String source, boolean powered, int quantum) {
+        return lifecycle(module(source), powered, quantum);
+    }
+
+    private static ComputerLifecycle lifecycle(PbcModule module, boolean powered) {
+        return lifecycle(module, powered, 10);
+    }
+
+    private static ComputerLifecycle lifecycle(PbcModule module, boolean powered, int quantum) {
+        ComputerHardwareProfile hardware = new ComputerHardwareProfile(10_000, 1_048_576, 1_048_576, 2, quantum,
+                Math.max(100, quantum),
                 1_000, 100, Set.of(Capability.SYSTEM, Capability.TIME, Capability.ENERGY, Capability.STORAGE));
         DeviceMetadata metadata = new DeviceMetadata(DEVICE, "test.device", "Test computer",
                 hardware.supportedCapabilities(), dev.powerup.runtime.device.DeviceState.AVAILABLE,
                 hardware.toDeviceResourceProfile(), ApiVersion.V1_0);
         ComputerRuntime runtime = new ComputerRuntime(DEVICE, hardware, new TestDeviceAdapter(metadata));
-        runtime.installProgram(ComputerProgramReference.main(ProgramId.of("program-lifecycle")), module(source));
+        runtime.installProgram(ComputerProgramReference.forModule(ProgramId.of("program-lifecycle"), module), module);
         ComputerLifecycle lifecycle = new ComputerLifecycle(runtime);
         assertTrue(lifecycle.activate(powered));
         return lifecycle;

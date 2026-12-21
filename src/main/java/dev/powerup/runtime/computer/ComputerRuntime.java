@@ -128,8 +128,11 @@ public final class ComputerRuntime {
         }
         try {
             Scheduler created = new Scheduler(hardware.toSchedulerProfile());
+            String entrypoint = ComputerProgramReference.MODULE_ENTRYPOINT.equals(programReference.entrypoint())
+                    ? null : programReference.entrypoint();
+            java.util.List<dev.powerup.runtime.Value> arguments = entrypoint == null ? null : List.of();
             TaskSnapshot task = created.register(installedModule, hardware.toVmExecutionProfile(),
-                    programReference.entrypoint(), List.of(),
+                    entrypoint, arguments,
                     taskId -> {
                         DeviceExecutionContext context = contexts.computeIfAbsent(taskId, id ->
                                 new DeviceExecutionContext(created, id, programReference.programId(), deviceId,

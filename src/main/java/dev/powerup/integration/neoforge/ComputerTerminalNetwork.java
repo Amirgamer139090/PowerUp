@@ -1,0 +1,143 @@
+package dev.powerup.integration.neoforge;
+
+import dev.powerup.PowerUpMod;
+import dev.powerup.runtime.computer.ComputerLifecycleState;
+import dev.powerup.runtime.computer.ComputerRuntimeResult;
+import java.util.List;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerPlayer;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.network.PacketDistributor;
+import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
+import net.neoforged.neoforge.network.handling.IPayloadContext;
+import net.neoforged.neoforge.network.registration.PayloadRegistrar;
+
+@EventBusSubscriber(modid = PowerUpMod.MOD_ID)
+public final class ComputerTerminalNetwork {
+    private static final double MAX_INTERACTION_DISTANCE_SQR = 36.0;
+
+    private ComputerTerminalNetwork() {
+    }
+
+    @SubscribeEvent
+    public static void registerPayloads(RegisterPayloadHandlersEvent event) {
+        PayloadRegistrar registrar = event.registrar("1");
+        registrar.playToServer(ComputerTerminalRequestPayload.TYPE, ComputerTerminalRequestPayload.STREAM_CODEC,
+                ComputerTerminalNetwork::handleRequest);
+        registrar.playToClient(ComputerTerminalSyncPayload.TYPE, ComputerTerminalSyncPayload.STREAM_CODEC);
+    }
+
+    public static void open(ServerPlayer player, ComputerBlockEntity computer) {
+        computer.claimEditorOwner(player);
+        send(player, computer, "OK", true);
+    }
+
+    private static void handleRequest(ComputerTerminalRequestPayload payload, IPayloadContext context) {
+        if (!(context.player() instanceof ServerPlayer player) || payload.action() == ComputerTerminalRequestPayload.CLOSE) {
+            return;
+        }
+        ComputerBlockEntity computer = computer(player, payload);
+        if (computer == null) {
+            reject(player, payload, "TERMINAL_COMPUTER_UNAVAILABLE", "Computer is unavailable or out of range");
+            return;
+        }
+        try {
+            if (payload.action() == ComputerTerminalRequestPayload.REFRESH) {
+                send(player, computer, "OK", true);
+                return;
+            }
+            if (payload.action() == ComputerTerminalRequestPayload.BLUEPRINT) {
+                BlueprintEditorNetwork.open(player, computer);
+                return;
+            }
+            if (payload.action() == ComputerTerminalRequestPayload.SELECT && !computer.canEditEditor(player)) {
+                reject(player, payload, "TERMINAL_UNAUTHORIZED", "Only the computer editor owner can select a program");
+                return;
+            }
+            if ((payload.action() == ComputerTerminalRequestPayload.SELECT
+                    || payload.action() == ComputerTerminalRequestPayload.RUN
+                    || payload.action() == ComputerTerminalRequestPayload.RESTART)
+                    && payload.expectedRevision() != computer.programRevision()) {
+                reject(player, payload, "TERMINAL_STALE_REVISION", "Refresh the terminal before using this program revision");
+                return;
+            }
+            final ComputerRuntimeResult result;
+            switch (payload.action()) {
+                case ComputerTerminalRequestPayload.SELECT -> {
+                    computer.selectProgram(payload.programId(), payload.expectedRevision());
+                    send(player, computer, "OK", true);
+                    return;
+                }
+                case ComputerTerminalRequestPayload.RUN -> result = computer.requestRun();
+                case ComputerTerminalRequestPayload.STOP -> result = computer.requestStop();
+                case ComputerTerminalRequestPayload.RESTART -> result = computer.requestRestart();
+                default -> {
+                    reject(player, payload, "TERMINAL_ACTION_INVALID", "Unsupported terminal action");
+                    return;
+                }
+            }
+            send(player, computer, result.code() == null ? "OK" : result.code(), result.isSuccess());
+        } catch (RuntimeException error) {
+            reject(player, payload, "TERMINAL_REQUEST_FAILED", "The terminal request was rejected");
+        }
+    }
+
+    private static ComputerBlockEntity computer(ServerPlayer player, ComputerTerminalRequestPayload payload) {
+        if (player.level() == null || !(player.level().getBlockEntity(BlockPos.of(payload.pos()))
+                instanceof ComputerBlockEntity computer)
+                || !computer.isDeviceLoaded() || !computer.deviceId().value().equals(payload.deviceId())
+                || computer.getBlockPos().asLong() != payload.pos()
+                || !withinInteractionDistance(player, computer.getBlockPos())) {
+            return null;
+        }
+        return computer;
+    }
+
+    private static boolean withinInteractionDistance(ServerPlayer player, BlockPos pos) {
+        return player.distanceToSqr(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5)
+                <= MAX_INTERACTION_DISTANCE_SQR;
+    }
+
+    private static void send(ServerPlayer player, ComputerBlockEntity computer, String code, boolean success) {
+        String diagnostic = computer.diagnostic();
+        List<String> programs = List.of();
+        long revision = -1;
+        boolean readable = true;
+        try {
+            programs = computer.programIds();
+            revision = computer.programRevision();
+        } catch (RuntimeException error) {
+            readable = false;
+            diagnostic = "PROGRAM_STORAGE_FAILURE";
+            success = false;
+        }
+        String selected = computer.programReference().map(reference -> reference.programId().value()).orElse("");
+        ComputerTerminalSyncPayload payload = new ComputerTerminalSyncPayload(computer.getBlockPos().asLong(),
+                computer.deviceId().value(), computer.lifecycleState().name(), truncate(diagnostic, 256),
+                computer.energyStored(), computer.energyCapacity(), computer.hardware().cpuInstructionBudget(),
+                computer.hardware().ramCapacityBytes(), computer.hardware().storageCapacityBytes(), selected, revision,
+                readable && computer.canEditEditor(player), programs, computer.lifecycle().output().recent(32),
+                truncate(code, 128), success);
+        PacketDistributor.sendToPlayer(player, payload);
+    }
+
+    private static void reject(ServerPlayer player, ComputerTerminalRequestPayload request, String code, String message) {
+        ComputerTerminalSyncPayload payload = new ComputerTerminalSyncPayload(request.pos(), request.deviceId(),
+                ComputerLifecycleState.ERROR.name(), message, 0, 0, 0, 0, 0, "", request.expectedRevision(), false,
+                List.of(), List.of(message), code, false);
+        PacketDistributor.sendToPlayer(player, payload);
+    }
+
+    private static String truncate(String value, int maximum) {
+        if (value == null) {
+            return "";
+        }
+        StringBuilder result = new StringBuilder(Math.min(value.length(), maximum));
+        for (int index = 0; index < value.length() && result.length() < maximum; index++) {
+            char character = value.charAt(index);
+            result.append(Character.isISOControl(character) ? ' ' : character);
+        }
+        return result.toString();
+    }
+}

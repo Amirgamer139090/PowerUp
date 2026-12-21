@@ -1,0 +1,42 @@
+package dev.powerup.integration.neoforge.client;
+
+import dev.powerup.PowerUpMod;
+import dev.powerup.integration.neoforge.ComputerTerminalSyncPayload;
+import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.Component;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.network.event.RegisterClientPayloadHandlersEvent;
+import net.neoforged.neoforge.network.handling.IPayloadContext;
+
+@EventBusSubscriber(modid = PowerUpMod.MOD_ID, value = Dist.CLIENT)
+public final class ComputerTerminalClient {
+    private ComputerTerminalClient() {
+    }
+
+    @SubscribeEvent
+    public static void registerClientPayloads(RegisterClientPayloadHandlersEvent event) {
+        event.register(ComputerTerminalSyncPayload.TYPE, ComputerTerminalClient::handleSync);
+    }
+
+    private static void handleSync(ComputerTerminalSyncPayload payload, IPayloadContext context) {
+        Minecraft minecraft = Minecraft.getInstance();
+        minecraft.execute(() -> handleSyncOnClient(minecraft, payload));
+    }
+
+    private static void handleSyncOnClient(Minecraft minecraft, ComputerTerminalSyncPayload payload) {
+        if (minecraft.screen instanceof ComputerTerminalScreen screen && screen.matches(payload)) {
+            screen.applySync(payload);
+            return;
+        }
+        if (minecraft.screen == null) {
+            minecraft.setScreen(new ComputerTerminalScreen(payload));
+            return;
+        }
+        if (minecraft.player != null) {
+            String detail = payload.diagnostic().isBlank() ? payload.code() : payload.diagnostic();
+            minecraft.player.displayClientMessage(Component.literal("Power Up! Computer: " + detail), false);
+        }
+    }
+}

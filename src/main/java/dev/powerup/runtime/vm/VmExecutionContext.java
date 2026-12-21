@@ -1170,6 +1170,10 @@ final class VmExecutionContext {
             }
             VmDeviceResult result = deviceBridge.invoke(functionValue.module(), functionValue.function(),
                     List.of(arguments));
+            if (deviceBridge.isWaitPending()) {
+                deviceBridge.clearWaitPending();
+                yieldRequested = true;
+            }
             if (result.success()) {
                 caller.stack().push(result.value());
             } else if (result.catchable()) {

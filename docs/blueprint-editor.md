@@ -74,7 +74,7 @@ Storage generations, not local undo revisions, are the optimistic-concurrency to
 
 ## 5. Compilation and execution behavior
 
-Save stores a validated graph or draft but does not install or start a program. Compile asks the server to run the M19 compiler, existing AST compiler, and `PbcVerifier`, then stores the graph and installs the verified module as a stopped computer program. Installation uses the existing `ComputerRuntime.installProgram` path, which suspends any previous execution and leaves the computer stopped. Saving or compiling never auto-starts a program.
+Save stores a validated graph or draft but does not install or start a program. Compile asks the server to run the M19 compiler, existing AST compiler, and `PbcVerifier`, then stores the graph and installs the verified module as a stopped computer program. Installation uses the existing `ComputerRuntime.installProgram` path, which suspends any previous execution and leaves the computer stopped. Module-level Blueprint programs use the explicit `<module>` host entrypoint; named `main` programs retain their existing entrypoint. Saving or compiling never auto-starts a program. The M23 terminal can select and run the resulting saved module through the same VM path.
 
 The client may display local validation diagnostics, but it cannot supply authoritative PBC, capability grants, device references, or execution state. The server independently compiles and verifies every Compile request.
 

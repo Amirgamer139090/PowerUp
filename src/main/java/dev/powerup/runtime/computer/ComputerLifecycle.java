@@ -343,7 +343,10 @@ public final class ComputerLifecycle {
     }
 
     private void appendDiagnostic(VmDiagnostic diagnostic) {
-        output.append("ERROR " + safeCode(diagnostic.code()) + ": " + diagnostic.message()
+        String code = safeCode(diagnostic.code());
+        String message = code.equals("INTERNAL_ERROR") || code.equals("SCHEDULER_FAILURE")
+                ? "Internal runtime failure" : diagnostic.message();
+        output.append("ERROR " + code + ": " + message
                 + " (function=" + diagnostic.functionId() + ", offset=" + diagnostic.offset() + ")");
     }
 

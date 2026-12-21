@@ -19,7 +19,7 @@ A modular technology and automation mod for Minecraft Java Edition, featuring a 
 - Runtime value foundation with logical resource accounting and bounded safe-point mark-and-sweep garbage collection
 - Bounded JDK persistent storage, atomic recovery, persistent value graphs, and VM/scheduler/device checkpoint records
 - Host-side unified device API and default-deny capability layer with deterministic test adapters and per-task quotas
-- NeoForge computer integration: placeable `powerup:computer` block with persistent identity, validated hardware profiles, transactional energy, bounded round-robin server-tick scheduling, NBT persistence, explicit checkpoints, and server-authoritative start/stop/status interaction
+- NeoForge computer integration: placeable `powerup:computer` block with persistent identity, validated hardware profiles, transactional energy, bounded round-robin server-tick scheduling, NBT persistence, explicit checkpoints, explicit OFF/BOOTING/READY/RUNNING/WAITING/ERROR lifecycle, and a server-authoritative in-game terminal for saved programs
 - Visual Blueprint editor: immutable editing and undo/redo, searchable node palette and canvas, bounded `BPG1` persistence, persistent computer ownership, read-only sessions, validated network requests, and server-side compile/PBC verification
 - JUnit lexer, parser, location, validator, name-resolver, compiler, codec, storage, device API, exception-runtime, VM, scheduler, checkpoint, runtime-value, managed-heap, verifier, computer-runtime, Blueprint editor/protocol, and NeoForge integration contract tests and architecture documentation
 
@@ -46,4 +46,4 @@ CI=true ./gradlew test
 - [NeoForge integration](docs/integration/neoforge.md) — layer boundaries, computer lifecycle, hardware model, tick/scheduler mapping, energy, persistence, security, and known limitations
 - [Blueprint editor](docs/blueprint-editor.md) — visual editing, ownership, network trust, `BPG1` persistence, draft/compile behavior, and verification limits
 
-The runtime documents distinguish implemented foundations from design specifications. Guest import syntax and guest device binding are not implemented, so in-game programs cannot yet call device operations. The Blueprint editor is implemented at the contract and compilation level; no in-game UI verification has been performed.
+The runtime documents distinguish implemented foundations from design specifications. Guest device calls use the existing capability-checked `powerup` APIs. The Blueprint editor and computer terminal are implemented at the contract and compilation level; no in-game UI verification has been performed.

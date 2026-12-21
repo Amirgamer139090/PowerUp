@@ -139,7 +139,7 @@ public final class BlueprintEditorNetwork {
         PbcModule module = result.moduleOrEmpty().orElseThrow();
         long revision = result.snapshot().revision();
         ProgramId programId = BlueprintEditorIds.programId(computer.deviceId(), revision);
-        computer.installProgram(ComputerProgramReference.main(programId), module);
+        computer.installProgram(ComputerProgramReference.forModule(programId, module), module);
     }
 
     private static boolean withinInteractionDistance(ServerPlayer player, BlockPos pos) {

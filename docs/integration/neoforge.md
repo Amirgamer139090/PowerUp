@@ -1,12 +1,12 @@
 # NeoForge integration
 
-> **Status (M16/M20/M22):** implemented and verified by JUnit tests at the contract level. The computer block, coal generator, energy cable, battery, block entities, registration, energy handlers, storage backend, tick scheduler, and Blueprint editor payloads/screen compile against Minecraft Java Edition 1.21.11 / NeoForge 21.11.48. No Minecraft server launch or in-game/GameTest verification has been performed in this environment; see [Known limitations](#known-limitations-and-deferred-work).
+> **Status (M16/M20/M22/M23):** implemented and verified by JUnit tests at the contract level. The computer block, coal generator, energy cable, battery, block entities, registration, energy handlers, storage backend, tick scheduler, computer lifecycle/terminal, and Blueprint editor payloads/screens compile against Minecraft Java Edition 1.21.11 / NeoForge 21.11.48. No Minecraft server launch or in-game/GameTest verification has been performed in this environment; see [Known limitations](#known-limitations-and-deferred-work).
 
 ## 1. Layer boundaries
 
 Three layers are kept separate:
 
-- **Layer A — platform-independent runtime.** `dev.powerup.language`, `dev.powerup.compiler`, `dev.powerup.runtime.*` (including the new `dev.powerup.runtime.computer` package) use only JDK APIs. They do not import Minecraft or NeoForge classes. `ComputerHardwareProfile`, `ComputerHardwareProfileCodec`, `ComputerProgramReference`, `ComputerRuntimeState`, `ComputerRuntimeResult`, and `ComputerRuntime` implement hardware profiles and computer session management without any platform dependency.
+- **Layer A — platform-independent runtime.** `dev.powerup.language`, `dev.powerup.compiler`, `dev.powerup.runtime.*` (including the `dev.powerup.runtime.computer` package) use only JDK APIs. They do not import Minecraft or NeoForge classes. `ComputerHardwareProfile`, `ComputerHardwareProfileCodec`, `ComputerProgramReference`, `ComputerRuntimeState`, `ComputerRuntimeResult`, `ComputerRuntime`, `ComputerLifecycle`, `ComputerLifecycleState`, and `ComputerOutputBuffer` implement hardware profiles, computer session management, the public lifecycle, and bounded terminal output without any platform dependency.
 - **Layer B — NeoForge integration.** `dev.powerup.integration.neoforge` owns block/item/block-entity registration, block-entity persistence, the server tick hook, device registration, the energy capability, the computer host device adapter, and Blueprint editor sessions/payloads. `dev.powerup.integration.neoforge.client` owns only the client screen and client payload handler. All Minecraft/NeoForge imports are confined to these integration packages.
 - **Layer C — in-game devices.** The `powerup:computer` block and its block entity are the first physical device. Guest programs never receive Java or Minecraft objects; every interaction passes through the M15 device API, capability checks, quotas, and `DeviceExecutionContext`.
 
@@ -25,8 +25,12 @@ Assets and data included: blockstate, block/item models, English names, and a bl
 ## 3. Device identity and lifecycle
 
 - A computer receives a stable ID `computer-<UUID>` when the block entity is created. The ID is persisted in block-entity NBT (`PowerUpDeviceId`); coordinates are never used as identity.
-- `onLoad` (server side) activates the runtime and registers the block entity in `ComputerServerRuntime`. Duplicate registration with the same device ID is rejected and the device is marked unavailable with diagnostic `DUPLICATE_DEVICE_ID`.
-- `onChunkUnloaded` unregisters the computer and deactivates its runtime (`CHUNK_UNLOADED`). The block entity and its persisted state are retained; unloading is not destruction.
+- The public, server-authoritative lifecycle states are `OFF`, `BOOTING`, `READY`, `RUNNING`, `WAITING`, and `ERROR`. `ComputerLifecycle` is a JDK-only facade over the existing `ComputerRuntime`; the older low-level `ComputerRuntimeState` values remain for compatibility with existing runtime callers.
+- `OFF` means unpowered or explicitly stopped. `READY` means loaded and powered but not executing. Run/Restart enters `BOOTING` for exactly one server tick; the next tick starts the installed program through the existing scheduler. Boot consumes no additional energy beyond normal execution cycles.
+- `RUNNING` means a scheduler task is active. A task in a logical device wait maps to `WAITING` while its scheduler remains alive. Power loss cancels and releases the task and enters power-suspended `WAITING`; restoring power returns to `READY` and requires an explicit Run/Restart, never an unsafe frame resume. `ERROR` contains guest-safe diagnostics and also releases failed task resources.
+- Invalid transitions are rejected without changing the graph or scheduler. Stopping releases scheduler/runtime resources. Runtime and host failures become `ERROR` rather than crashing Minecraft.
+- `onLoad` activates the runtime and registers the block entity in `ComputerServerRuntime`. Duplicate registration with the same device ID is rejected and the device is marked unavailable with diagnostic `DUPLICATE_DEVICE_ID`.
+- `onChunkUnloaded` records interrupted execution, unregisters the computer, and deactivates its runtime (`CHUNK_UNLOADED`). The block entity and its persisted state are retained; unloading is not destruction.
 - `setRemoved` unregisters the computer and permanently removes its device (`REMOVED`). Stale adapters and execution contexts can no longer operate.
 - Server stopping/stopped events unregister all computers of that server and stop running tasks. The per-server registry is then dropped, so unloaded worlds are not retained indefinitely.
 - Capability caches are invalidated with the block entity's NeoForge `invalidateCapabilities()` on load, unload, removal, and shutdown so stale energy capabilities cannot be used.
@@ -48,9 +52,11 @@ Invalid or excessive values are rejected with `IllegalArgumentException`. `Compu
 
 A program is installed as a validated `ComputerProgramReference` (program ID + entrypoint) plus a verified `PbcModule`. The module is stored through the existing `ProgramRepository` in the computer's storage backend. `ComputerRuntime` owns program installation, start/stop, per-tick execution, the per-task `DeviceExecutionContext`, the device registry, and checkpoint delegation.
 
+Named functions use their declared entrypoint (normally `main`). Module-level PBC, including Blueprint output, uses the explicit `<module>` host entrypoint and the VM's existing function-0 execution path. `ComputerProgramReference.forModule` selects the correct form from the verified module; PBC v1.0 and the language specification are unchanged.
+
 World load restores the program reference and stored module but does **not** automatically resume tasks. Starting requires an installed program, an available device, and power. Checkpoint save/restore is explicit through `saveCheckpoint()` / `restoreCheckpoint()` and reuses the M14/M15 checkpoint contracts; a server restart never blindly resumes a partially executed task.
 
-The M20 Blueprint Compile action uses the same installation path after the server runs the M19 graph compiler, existing AST compiler, and `PbcVerifier`. It installs a stopped program; saving a draft or compiling never auto-starts execution.
+The M20 Blueprint Compile action uses the same installation path after the server runs the M19 graph compiler, existing AST compiler, and `PbcVerifier`. It installs a stopped program; saving a draft or compiling never auto-starts execution. The M23 terminal lists compiled programs from the same repository, validates the selected program revision and editor ownership on the server, and runs the selected module through `ComputerRuntime` and the existing VM. Blueprint and directly compiled programs therefore share one execution path.
 
 ## 6. Server tick and scheduler integration
 
@@ -58,6 +64,7 @@ The M20 Blueprint Compile action uses the same installation path after the serve
 - `ComputerTickSchedule` selects at most **four** computer scheduler cycles per server tick, round-robin by sorted device ID, so no single computer monopolizes the tick.
 - Each selected computer performs exactly one `Scheduler.advanceCycle()` bounded by its own `SchedulerProfile` quantum and per-tick instruction budget. The integration never calls an unbounded VM execution method.
 - Logical time advances through the existing scheduler contract; one scheduler cycle corresponds to one host tick for that computer. Minecraft wall-clock time is not used by the runtime.
+- Device waits request the VM's existing yield at the next instruction boundary. The scheduler leaves the task in `WAITING` instead of requeueing it during the same cycle, including when a quantum is large enough to finish the remaining program.
 - Failures are isolated per computer: a runtime exception during a computer's tick stops that computer and records `SERVER_FAILURE` without affecting others.
 - No disk I/O occurs in the tick path. Storage is an in-memory backend persisted through block-entity NBT at normal chunk save time; checkpoint writes are explicit host actions, not tick work.
 
@@ -66,8 +73,8 @@ The M20 Blueprint Compile action uses the same installation path after the serve
 - `ComputerEnergyHandler` extends NeoForge's `SimpleEnergyHandler` and is exposed through the transactional `Capabilities.Energy.BLOCK` capability (`Transaction.openRoot`), using checked capacity/transfer arithmetic. Negative energy and capacity overflow are impossible by construction.
 - Energy persists across world saves in block-entity NBT and is validated on load (`0 <= energy <= capacity`); invalid values mark persistence invalid instead of being trusted.
 - The energy capability is only exposed while the device is loaded and the hardware profile grants the `energy` capability.
-- One energy unit is consumed per computer scheduler cycle. When energy reaches zero, the computer stops with diagnostic `INSUFFICIENT_ENERGY`; it does not continue executing without power. Energy is only extracted when a running computer is actually selected to tick, so save/load and chunk transitions do not duplicate consumption.
-- `ComputerBlockEntity.insertEnergy` / `extractEnergy` enforce the hardware transfer limit and use checked arithmetic.
+- One energy unit is consumed per active computer scheduler cycle. Boot and idle power-state transitions consume no energy. When energy reaches zero during execution, the computer suspends with diagnostic `INSUFFICIENT_ENERGY`, releases its scheduler, and does not continue executing without power. Energy is only extracted when a running computer is actually selected to tick, so save/load and chunk transitions do not duplicate consumption.
+- `ComputerBlockEntity.insertEnergy` / `extractEnergy` enforce the hardware transfer limit and use checked arithmetic. A computer with insufficient power cannot start or continue a task; after power returns, the player must explicitly Run or Restart.
 
 ### M22 energy blocks
 
@@ -81,22 +88,26 @@ All three blocks persist their energy state through block-entity NBT and use the
 
 ## 8. Persistence and recovery
 
-Block-entity NBT persists: stable device ID, hardware profile (base64 + CRC codec), device lifecycle state, energy, installed program reference, device-owned storage, and the Blueprint editor owner UUID. Blueprint graphs use separate bounded `BPG1` records in the existing computer storage backend under `data/blueprint/<graphId>`. It never serializes adapters, schedulers, VM sessions, editor sessions, or other live host objects.
+Block-entity NBT persists: stable device ID, hardware profile (base64 + CRC codec), device lifecycle state, energy, installed program reference, device-owned storage, and the Blueprint editor owner UUID. Optional M23 keys `PowerUpLifecycleState` and `PowerUpExecutionInterrupted` record recovery metadata only; they never restore a live task. Blueprint graphs use separate bounded `BPG1` records in the existing computer storage backend under `data/blueprint/<graphId>`. It never serializes adapters, schedulers, VM sessions, editor sessions, terminal output buffers, or other live host objects.
 
 `ComputerStorageBackend` implements the existing `StorageBackend` contract in memory with generations, per-record and whole-store CRCs, quotas, pagination, and bounded serialization (`PCDS`, version 1). It is serialized into NBT with a size budget; malformed, outdated, or corrupted data is rejected safely and marks the computer unavailable rather than trusting permissions or state. Program and checkpoint records reuse the M14 `ProgramRepository` / `CheckpointStore` formats; the storage format is not duplicated.
 
 Recovery rules:
 
-- Tasks are only restored through explicit checkpoint restore after M14/M15 validation of program ownership, device identity, capabilities, API version, compatibility, and quotas.
+- Tasks are only restored through explicit checkpoint restore after M14/M15 validation of program ownership, device identity, capabilities, API version, compatibility, and quotas. A restore without power is suspended and cannot execute.
+- World/chunk reload always restores the installed program and selected reference into `READY` or `OFF`; a previously active task produces `INTERRUPTED_EXECUTION` output and is not resumed automatically.
 - If a task cannot be restored safely it stays stopped and a structured diagnostic is reported.
+- Terminal output is an in-memory bounded buffer (64 entries, 512 characters per entry, 8,192 total characters); it is not persisted and is not allowed to grow without limit. Terminal sync sends at most the latest 32 lines, with bounded strings and program lists.
 - No host filesystem is used by the integration; the JDK `FileStorageBackend` is not placed on the Minecraft tick path.
 
 ## 9. Interaction and client/server responsibilities
 
-- Right-click a computer on the server to start it, or to stop it while running.
-- Sneak-right-click reports state (device ID, runtime state, energy/capacity, hardware limits, installed program, and diagnostic) and opens the M20 Blueprint editor.
-- The first player to open the editor becomes its persistent owner. The owner can edit, save, reset, and explicitly compile; other players receive read-only snapshots. Denied operations produce player feedback with the denial code.
-- The editor uses bounded custom request/sync payloads, not a container menu. Every request is checked against the active server session, computer identity, position, distance, owner, and storage generation. The server independently validates and compiles graphs; no client-provided PBC, capability grants, or runtime references are accepted.
+- Right-click a computer to open the M23 dark terminal. It shows identity, lifecycle state, energy/capacity, CPU/RAM/storage budgets, selected program, saved programs, output, and diagnostics. Run, Stop, Restart, Refresh, program selection, and Blueprint controls only send requests; the screen contains no authoritative execution logic.
+- Sneak-right-click reports state and opens the M20 Blueprint editor. The terminal's Blueprint control uses the same editor path.
+- The first player to open the terminal or editor becomes its persistent owner. The owner can select a saved program, edit, save, reset, and explicitly compile; other players receive read-only program-selection controls. Nearby players retain the existing Run/Stop/Restart interaction behavior.
+- Terminal requests use bounded `computer_terminal_request` / `computer_terminal_sync` payloads. Every request is checked on the server for computer identity, loaded state, position, distance, action, program revision, and ownership where required. No client-provided PBC, capability grants, VM objects, or execution state is accepted.
+- The terminal refreshes status every ten client ticks. Output contains lifecycle diagnostics and primitive return values; the language's existing builtin set is unchanged, so no new `print` builtin or source editor is introduced in M23.
+- The editor uses bounded custom request/sync payloads, not a container menu. Every editor request is checked against the active server session, computer identity, position, distance, owner, and storage generation. The server independently validates and compiles graphs; no client-provided PBC, capability grants, or runtime references are accepted.
 - See [the Blueprint editor guide](../blueprint-editor.md) for the screen, wire, persistence, and security contracts.
 
 ## 10. Security guarantees
@@ -114,6 +125,8 @@ Recovery rules:
 JUnit tests (no Minecraft launch required):
 
 - `ComputerRuntimeTest` — hardware profile validation/conversions, codec round trips and corruption, program install/start/stop/tick, stale context rejection, and checkpoint delegation.
+- `ComputerLifecycleTest` — OFF/BOOTING/READY/RUNNING/WAITING/ERROR transitions, boot, power loss, restart, scheduler cleanup, bounded output, recovery, real device waits, and Blueprint-to-VM execution.
+- `ComputerTerminalProtocolTest` — bounded terminal request/sync codec round trips and invalid payload rejection.
 - `ComputerStorageBackendTest` — storage round trips, generations, quotas, corruption, and listing.
 - `ComputerEnergyHandlerTest` — energy transactions, capacity limits, and zero-energy behavior.
 - `ComputerTickScheduleTest` — per-tick bound and round-robin fairness.
@@ -123,13 +136,13 @@ The test source set inherits the main output and NeoForge configurations so inte
 
 ## 12. Known limitations and deferred work
 
-Implemented: computer block/item/block entity, persistent identity and state, hardware profiles, transactional energy, bounded round-robin server-tick scheduling, in-memory/NBT storage, explicit checkpoints, and server-authoritative start/stop/status interaction.
+Implemented: computer block/item/block entity, persistent identity and state, hardware profiles, transactional energy, bounded round-robin server-tick scheduling, in-memory/NBT storage, explicit checkpoints, the M23 lifecycle/terminal, saved-program selection, shared direct/Blueprint execution, and server-authoritative run/stop/status interaction.
 
 Deferred or unverified:
 
-- No actual Minecraft server launch or GameTest was run; in-game behavior is unverified.
-- Guest import syntax and VM `LOAD_ATTR` device binding are not implemented, so guest programs cannot yet call device operations.
-- One program and one task per computer; no terminal or visual OS. The M20 Blueprint screen is implemented but has not been verified in a running game.
+- No actual Minecraft server launch or GameTest was run; in-game terminal rendering, packet delivery, and computer interaction are unverified.
+- Existing guest device calls remain subject to the language/PBC contracts and capability checks; M23 does not add a new device API or weaken those checks.
+- One installed program and one scheduler task per computer; no complete desktop OS or new source-code editor. Terminal output shows lifecycle diagnostics and primitive return values, not a new `print` builtin.
 - Blueprint graphs use a 16,000-byte network/persistence payload limit and a persistent single-owner/read-only model; there is no owner-transfer UI or general ACL.
 - Storage is in-memory plus NBT; there is no asynchronous or background disk persistence.
 - No real network transport, robots, machines, sensors, or energy networks.

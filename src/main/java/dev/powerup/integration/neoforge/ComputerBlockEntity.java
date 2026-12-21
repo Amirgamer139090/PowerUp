@@ -13,6 +13,8 @@ import dev.powerup.runtime.device.DeviceError;
 import dev.powerup.runtime.device.DeviceRestoreResult;
 import dev.powerup.runtime.computer.ComputerHardwareProfile;
 import dev.powerup.runtime.computer.ComputerHardwareProfileCodec;
+import dev.powerup.runtime.computer.ComputerLifecycle;
+import dev.powerup.runtime.computer.ComputerLifecycleState;
 import dev.powerup.runtime.computer.ComputerProgramReference;
 import dev.powerup.runtime.computer.ComputerRuntime;
 import dev.powerup.runtime.computer.ComputerRuntimeResult;
@@ -52,6 +54,8 @@ public final class ComputerBlockEntity extends BlockEntity {
     private static final String ENERGY_KEY = "PowerUpEnergy";
     private static final String STORAGE_KEY = "PowerUpStorage";
     private static final String EDITOR_OWNER_KEY = "PowerUpEditorOwner";
+    private static final String LIFECYCLE_KEY = "PowerUpLifecycleState";
+    private static final String INTERRUPTED_KEY = "PowerUpExecutionInterrupted";
     private static final int MAX_ENCODED_STORAGE_CHARS = 32_000_000;
 
     private DeviceId deviceId;
@@ -62,11 +66,14 @@ public final class ComputerBlockEntity extends BlockEntity {
     private ComputerEnergyHandler energy;
     private ComputerDeviceAdapter adapter;
     private ComputerRuntime runtime;
+    private ComputerLifecycle lifecycle;
     private BlueprintEditorService blueprintEditor;
     private UUID editorOwner;
     private boolean loaded;
     private boolean persistenceValid = true;
     private String persistenceDiagnostic = "";
+    private String savedLifecycleState = "";
+    private boolean executionInterrupted;
 
     public ComputerBlockEntity(BlockPos pos, BlockState state) {
         super(ComputerBlocks.computerBlockEntityType(), pos, state);
@@ -85,13 +92,17 @@ public final class ComputerBlockEntity extends BlockEntity {
             return;
         }
         loaded = true;
-        if (!runtime.activate()) {
+        String previousState = executionInterrupted ? "RUNNING" : savedLifecycleState;
+        if (!lifecycle.activate(hasPower(), previousState)) {
             loaded = false;
+            invalidateCapabilities();
             return;
         }
+        savedLifecycleState = "";
+        executionInterrupted = false;
         if (!ComputerServerRuntime.register(this)) {
             loaded = false;
-            runtime.deactivate();
+            lifecycle.deactivate();
             persistenceDiagnostic = "DUPLICATE_DEVICE_ID";
             invalidateCapabilities();
         }
@@ -100,11 +111,12 @@ public final class ComputerBlockEntity extends BlockEntity {
 
     @Override
     public void onChunkUnloaded() {
+        executionInterrupted |= lifecycle.isActive();
         loaded = false;
         if (getLevel() != null && !getLevel().isClientSide()) {
             BlueprintEditorSessions.removeComputer(getLevel().getServer(), deviceId.value());
             ComputerServerRuntime.unregister(this);
-            runtime.deactivate();
+            lifecycle.deactivate();
             invalidateCapabilities();
         }
     }
@@ -116,7 +128,7 @@ public final class ComputerBlockEntity extends BlockEntity {
             BlueprintEditorSessions.removeComputer(getLevel().getServer(), deviceId.value());
         }
         ComputerServerRuntime.unregister(this);
-        runtime.remove();
+        lifecycle.remove();
         super.setRemoved();
     }
 
@@ -125,17 +137,23 @@ public final class ComputerBlockEntity extends BlockEntity {
         super.loadAdditional(input);
         persistenceValid = true;
         persistenceDiagnostic = "";
+        savedLifecycleState = "";
+        executionInterrupted = false;
         final DeviceId loadedId;
         final ComputerHardwareProfile loadedHardware;
         final ComputerStorageBackend loadedStorage;
         final ComputerEnergyHandler loadedEnergy;
         final UUID loadedEditorOwner;
+        final String loadedLifecycleState;
+        final boolean loadedInterrupted;
         try {
             loadedId = input.getString(ID_KEY).map(DeviceId::of).orElse(deviceId);
             loadedHardware = readHardware(input);
             loadedStorage = readStorage(input, loadedHardware);
             loadedEnergy = readEnergy(input, loadedHardware);
             loadedEditorOwner = input.getString(EDITOR_OWNER_KEY).map(UUID::fromString).orElse(null);
+            loadedLifecycleState = input.getStringOr(LIFECYCLE_KEY, "");
+            loadedInterrupted = input.getBooleanOr(INTERRUPTED_KEY, false);
         } catch (RuntimeException error) {
             persistenceValid = false;
             persistenceDiagnostic = "PERSISTENCE_INVALID";
@@ -144,6 +162,8 @@ public final class ComputerBlockEntity extends BlockEntity {
         this.deviceId = loadedId;
         this.hardware = loadedHardware;
         this.editorOwner = loadedEditorOwner;
+        this.savedLifecycleState = loadedLifecycleState;
+        this.executionInterrupted = loadedInterrupted;
         initialize(loadedHardware, loadedStorage, loadedEnergy);
         loaded = false;
         try {
@@ -174,6 +194,8 @@ public final class ComputerBlockEntity extends BlockEntity {
         }
         output.putString(HARDWARE_KEY, encodedHardware);
         output.putString(STATE_KEY, deviceState().name());
+        output.putString(LIFECYCLE_KEY, lifecycle.state().name());
+        output.putBoolean(INTERRUPTED_KEY, executionInterrupted);
         runtime.programReference().ifPresent(reference -> {
             output.putString(PROGRAM_KEY, reference.programId().value());
             output.putString(ENTRYPOINT_KEY, reference.entrypoint());
@@ -208,31 +230,19 @@ public final class ComputerBlockEntity extends BlockEntity {
             }
             return InteractionResult.SUCCESS_SERVER;
         }
-        if (runtime.state() == ComputerRuntimeState.RUNNING) {
-            ComputerRuntimeResult result = runtime.stop();
-            player.displayClientMessage(Component.literal("Power Up! Computer stopped: "
-                    + (result.code() == null ? "OK" : result.code())), false);
-            sendStatus(player);
-            return InteractionResult.SUCCESS_SERVER;
+        if (player instanceof ServerPlayer serverPlayer) {
+            ComputerTerminalNetwork.open(serverPlayer, this);
         }
-        ComputerRuntimeResult result = runtime.start(hasPower());
-        if (result.isSuccess()) {
-            player.displayClientMessage(Component.literal("Power Up! Computer started."), false);
-        } else {
-            player.displayClientMessage(Component.literal("Power Up! Computer denied: " + result.code()), false);
-        }
-        sendStatus(player);
         return InteractionResult.SUCCESS_SERVER;
     }
 
     public void serverShutdown() {
+        executionInterrupted |= lifecycle.isActive();
         loaded = false;
         if (getLevel() != null && !getLevel().isClientSide()) {
             BlueprintEditorSessions.removeComputer(getLevel().getServer(), deviceId.value());
         }
-        if (runtime.state() == ComputerRuntimeState.RUNNING) {
-            runtime.stop();
-        }
+        lifecycle.shutdown();
         if (getLevel() != null) {
             invalidateCapabilities();
         }
@@ -240,32 +250,50 @@ public final class ComputerBlockEntity extends BlockEntity {
 
     public void serverFailure() {
         persistenceDiagnostic = "SERVER_FAILURE";
-        if (runtime.state() == ComputerRuntimeState.RUNNING) {
-            runtime.stop();
-        }
+        lifecycle.fail("SERVER_FAILURE");
+        setChanged();
     }
 
     public void serverTick() {
-        if (!isDeviceLoaded() || runtime.state() != ComputerRuntimeState.RUNNING) {
+        if (!isDeviceLoaded()) {
+            return;
+        }
+        ComputerLifecycleState state = lifecycle.state();
+        if (state == ComputerLifecycleState.BOOTING) {
+            lifecycle.tick(hasPower());
+            setChanged();
+            return;
+        }
+        if (state == ComputerLifecycleState.WAITING && !lifecycle.isExecuting()) {
+            lifecycle.tick(hasPower());
+            setChanged();
+            return;
+        }
+        if (!lifecycle.isExecuting()) {
+            lifecycle.tick(hasPower());
+            setChanged();
             return;
         }
         if (!hasPower()) {
-            runtime.tick(false);
+            lifecycle.tick(false);
+            setChanged();
             return;
         }
         try {
             if (extractEnergy(1) != 1) {
-                runtime.tick(false);
+                lifecycle.tick(false);
+                setChanged();
                 return;
             }
         } catch (RuntimeException error) {
             persistenceDiagnostic = "ENERGY_FAILURE";
-            runtime.tick(false);
+            lifecycle.tick(false);
+            setChanged();
             return;
         }
-        runtime.tick(true);
-        if (!hasPower() && runtime.state() == ComputerRuntimeState.RUNNING) {
-            runtime.tick(false);
+        lifecycle.tick(true);
+        if (!hasPower()) {
+            lifecycle.tick(false);
         }
         setChanged();
     }
@@ -281,6 +309,7 @@ public final class ComputerBlockEntity extends BlockEntity {
             programs.store(id, module);
         }
         runtime.installProgram(reference, module);
+        lifecycle.programInstalled(hasPower());
         persistenceDiagnostic = "";
         setChanged();
     }
@@ -307,8 +336,16 @@ public final class ComputerBlockEntity extends BlockEntity {
         }
         try {
             byte[] record = checkpoints.read(StorageIdentifier.of("checkpoint", deviceId.value()));
-            return runtime.restore(record, runtime.installedModule().orElseThrow(), hardware.toVmExecutionProfile(),
-                    checkpointProfile());
+            DeviceRestoreResult result = runtime.restore(record, runtime.installedModule().orElseThrow(),
+                    hardware.toVmExecutionProfile(), checkpointProfile());
+            if (result.isSuccess()) {
+                lifecycle.restored(hasPower());
+                if (!hasPower()) {
+                    return DeviceRestoreResult.failure(List.of(new DeviceError("CHECKPOINT_POWER_REQUIRED",
+                            "Checkpoint restored only in a suspended state because power is unavailable", false)));
+                }
+            }
+            return result;
         } catch (StorageException error) {
             return DeviceRestoreResult.failure(List.of(new DeviceError("CHECKPOINT_STORAGE_FAILURE",
                     "Computer checkpoint could not be read", false)));
@@ -327,6 +364,53 @@ public final class ComputerBlockEntity extends BlockEntity {
         return runtime.state();
     }
 
+    public ComputerLifecycleState lifecycleState() {
+        return lifecycle.state();
+    }
+
+    public ComputerLifecycle lifecycle() {
+        return lifecycle;
+    }
+
+    public ComputerRuntimeResult requestRun() {
+        return lifecycle.requestRun(hasPower());
+    }
+
+    public ComputerRuntimeResult requestStop() {
+        return lifecycle.requestStop(hasPower());
+    }
+
+    public ComputerRuntimeResult requestRestart() {
+        return lifecycle.requestRestart(hasPower());
+    }
+
+    public List<String> programIds() {
+        return programs.list("", null, 32).stream().map(metadata -> metadata.id().path()).toList();
+    }
+
+    public long programRevision() {
+        if (runtime.programReference().isEmpty()) {
+            return -1;
+        }
+        return programs.metadata(StorageIdentifier.of("program", runtime.programReference().orElseThrow().programId().value()))
+                .generation();
+    }
+
+    public void selectProgram(String programId, long expectedRevision) {
+        if (!persistenceValid || runtime.isRemoved()) {
+            throw new IllegalStateException("Computer cannot select a program");
+        }
+        if (expectedRevision != programRevision()) {
+            throw new IllegalArgumentException("STALE_PROGRAM_REVISION");
+        }
+        ProgramId selected = ProgramId.of(programId);
+        LoadedProgram loadedProgram = programs.load(StorageIdentifier.of("program", selected.value()));
+        runtime.installProgram(ComputerProgramReference.forModule(selected, loadedProgram.module()), loadedProgram.module());
+        lifecycle.programInstalled(hasPower());
+        persistenceDiagnostic = "";
+        setChanged();
+    }
+
     public DeviceState deviceState() {
         if (runtime.isRemoved()) {
             return DeviceState.REMOVED;
@@ -338,7 +422,10 @@ public final class ComputerBlockEntity extends BlockEntity {
     }
 
     public String diagnostic() {
-        return persistenceDiagnostic.isEmpty() ? runtime.diagnostic() : persistenceDiagnostic;
+        if (!persistenceDiagnostic.isEmpty()) {
+            return persistenceDiagnostic;
+        }
+        return lifecycle.diagnostic().isEmpty() ? runtime.diagnostic() : lifecycle.diagnostic();
     }
 
     public Optional<ComputerProgramReference> programReference() {
@@ -426,6 +513,7 @@ public final class ComputerBlockEntity extends BlockEntity {
         this.energy = existingEnergy == null ? newEnergyHandler(profile, 0) : existingEnergy;
         this.adapter = new ComputerDeviceAdapter(this);
         this.runtime = new ComputerRuntime(deviceId, profile, adapter);
+        this.lifecycle = new ComputerLifecycle(runtime);
         this.loaded = false;
     }
 
@@ -446,7 +534,7 @@ public final class ComputerBlockEntity extends BlockEntity {
     private void sendStatus(Player player) {
         String program = runtime.programReference().map(reference -> reference.programId().value()).orElse("none");
         player.displayClientMessage(Component.literal("Power Up! Computer " + deviceId.value()
-                + " | state=" + runtime.state() + " | energy=" + energy.getAmountAsLong() + "/" + energy.getCapacityAsLong()
+                + " | state=" + lifecycle.state() + " | energy=" + energy.getAmountAsLong() + "/" + energy.getCapacityAsLong()
                 + " | cpu=" + hardware.cpuInstructionBudget() + " | ram=" + hardware.ramCapacityBytes()
                 + " | storage=" + hardware.storageCapacityBytes() + " | program=" + program
                 + " | diagnostic=" + diagnostic()), false);

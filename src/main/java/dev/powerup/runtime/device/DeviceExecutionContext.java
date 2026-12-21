@@ -29,6 +29,7 @@ public final class DeviceExecutionContext {
     private long storageBytes;
     private int invocationDepth;
     private boolean pendingOperation;
+    private boolean waitPending;
 
     public DeviceExecutionContext(Scheduler scheduler, long taskId, ProgramId programId, DeviceId deviceId,
                                   CapabilityProfile capabilities, DeviceRegistry devices,
@@ -71,6 +72,14 @@ public final class DeviceExecutionContext {
                                            DeviceBindingRegistry bindings, DeviceQuota quota) {
         return new DeviceExecutionContext(scheduler, taskId, programId, deviceId, capabilities, devices, bindings, quota,
                 new ValueRuntime(), false);
+    }
+
+    public boolean isWaitPending() {
+        return waitPending;
+    }
+
+    public void clearWaitPending() {
+        waitPending = false;
     }
 
     public DeviceOperationResult invoke(String module, String function, List<Value> arguments) {
@@ -241,7 +250,12 @@ public final class DeviceExecutionContext {
         }
         try {
             TaskSnapshot waiting = scheduler.waitFor(taskId, duration);
-            return complete(operation, DeviceOperationResult.success(values.integer(waiting.deadline().orElseThrow())));
+            DeviceOperationResult completed = complete(operation,
+                    DeviceOperationResult.success(values.integer(waiting.deadline().orElseThrow())));
+            if (completed.isSuccess()) {
+                waitPending = true;
+            }
+            return completed;
         } catch (IllegalArgumentException error) {
             return failure(DeviceOperationResult.Status.INVALID_ARGUMENT, "DEVICE_WAIT_INVALID",
                     "Wait duration or deadline is invalid", true);

@@ -37,6 +37,16 @@ public final class DeviceVmBridge implements VmDeviceBridge {
     }
 
     @Override
+    public boolean isWaitPending() {
+        return context.isWaitPending();
+    }
+
+    @Override
+    public void clearWaitPending() {
+        context.clearWaitPending();
+    }
+
+    @Override
     public VmDeviceResult invoke(String module, String function, List<Value> arguments) {
         DeviceOperationResult result = context.invoke(module, function, arguments);
         if (result.isSuccess()) {
