@@ -2,23 +2,27 @@ package dev.powerup.integration.neoforge;
 
 import dev.powerup.runtime.energy.EnergyConstants;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientGamePacketListener;
+import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
-import net.neoforged.neoforge.transfer.energy.SimpleEnergyHandler;
 
 public final class BatteryBlockEntity extends BlockEntity {
     private static final String ENERGY_KEY = "Energy";
 
-    private SimpleEnergyHandler energy;
+    private BatteryEnergyHandler energy;
 
     public BatteryBlockEntity(BlockPos pos, BlockState state) {
         super(EnergyBlocks.batteryBlockEntityType(), pos, state);
-        this.energy = createEnergyHandler(0);
+        this.energy = new BatteryEnergyHandler(0, this::energyChanged);
     }
 
     public InteractionResult interact(Player player) {
@@ -37,13 +41,30 @@ public final class BatteryBlockEntity extends BlockEntity {
         return energy.getCapacityAsLong();
     }
 
-    public SimpleEnergyHandler energyCapability() {
+    public BatteryEnergyHandler energyCapability() {
         return energy;
     }
 
     private void sendStatus(Player player) {
         player.displayClientMessage(Component.literal("Battery | energy=" + energyStored() + "/"
                 + energyCapacity()), false);
+    }
+
+    private void energyChanged() {
+        setChanged();
+        if (getLevel() != null && !getLevel().isClientSide()) {
+            getLevel().sendBlockUpdated(getBlockPos(), getBlockState(), getBlockState(), 3);
+        }
+    }
+
+    @Override
+    public Packet<ClientGamePacketListener> getUpdatePacket() {
+        return ClientboundBlockEntityDataPacket.create(this);
+    }
+
+    @Override
+    public CompoundTag getUpdateTag(HolderLookup.Provider registries) {
+        return saveWithoutMetadata(registries);
     }
 
     @Override
@@ -54,25 +75,12 @@ public final class BatteryBlockEntity extends BlockEntity {
         if (stored < 0 || stored > EnergyConstants.BATTERY_CAPACITY) {
             stored = 0;
         }
-        this.energy = createEnergyHandler(stored);
+        this.energy = new BatteryEnergyHandler(stored, this::energyChanged);
     }
 
     @Override
     protected void saveAdditional(ValueOutput output) {
         super.saveAdditional(output);
         energy.serialize(output.child(ENERGY_KEY));
-    }
-
-    private SimpleEnergyHandler createEnergyHandler(int stored) {
-        return new SimpleEnergyHandler(
-                (int) EnergyConstants.BATTERY_CAPACITY,
-                (int) EnergyConstants.BATTERY_MAX_INPUT,
-                (int) EnergyConstants.BATTERY_MAX_OUTPUT,
-                stored) {
-            @Override
-            protected void onEnergyChanged(int previousAmount) {
-                setChanged();
-            }
-        };
     }
 }

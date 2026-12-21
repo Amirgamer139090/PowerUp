@@ -1,6 +1,8 @@
 package dev.powerup.integration.neoforge;
 
 import dev.powerup.runtime.energy.EnergyConstants;
+import java.util.ArrayList;
+import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -10,12 +12,12 @@ import net.minecraft.world.level.storage.ValueOutput;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.transfer.energy.EnergyHandler;
 import net.neoforged.neoforge.transfer.energy.SimpleEnergyHandler;
-import net.neoforged.neoforge.transfer.transaction.Transaction;
 
 public final class EnergyCableBlockEntity extends BlockEntity {
     private static final String ENERGY_KEY = "Energy";
 
     private SimpleEnergyHandler energy;
+    private final List<EnergyCableTransfer.Endpoint> adjacent = new ArrayList<>(6);
 
     public EnergyCableBlockEntity(BlockPos pos, BlockState state) {
         super(EnergyBlocks.cableBlockEntityType(), pos, state);
@@ -26,73 +28,43 @@ public final class EnergyCableBlockEntity extends BlockEntity {
         if (getLevel() == null || getLevel().isClientSide()) {
             return;
         }
-        boolean dirty = false;
-        // First, try to extract energy from adjacent providers
-        for (Direction direction : Direction.values()) {
-            if (energy.getAmountAsLong() >= EnergyConstants.CABLE_BUFFER_CAPACITY) {
-                break;
-            }
-            BlockPos adjacent = getBlockPos().relative(direction);
-            EnergyHandler storage = getLevel().getCapability(
-                    Capabilities.Energy.BLOCK, adjacent, direction.getOpposite());
-            if (storage == null) {
-                continue;
-            }
-            long space = EnergyConstants.CABLE_BUFFER_CAPACITY - energy.getAmountAsLong();
-            int requested = (int) Math.min(EnergyConstants.CABLE_MAX_TRANSFER, space);
-            if (requested <= 0) {
-                continue;
-            }
-            try (Transaction transaction = Transaction.openRoot()) {
-                int extracted = storage.extract(requested, transaction);
-                if (extracted > 0) {
-                    int inserted = energy.insert(extracted, transaction);
-                    if (inserted < extracted) {
-                        storage.insert(extracted - inserted, transaction);
+        adjacent.clear();
+        try {
+            for (Direction direction : Direction.values()) {
+                BlockPos adjacentPos = getBlockPos().relative(direction);
+                try {
+                    EnergyHandler handler = getLevel().getCapability(
+                            Capabilities.Energy.BLOCK, adjacentPos, direction.getOpposite());
+                    if (handler != null) {
+                        adjacent.add(new EnergyCableTransfer.Endpoint(handler,
+                                role(getLevel().getBlockEntity(adjacentPos))));
                     }
-                    transaction.commit();
-                    if (inserted > 0) {
-                        dirty = true;
-                    }
+                } catch (RuntimeException ignored) {
+                    continue;
                 }
-            } catch (RuntimeException ignored) {
-                // Skip blocks that fail during capability access
             }
+            if (EnergyCableTransfer.tick(energy, adjacent)) {
+                setChanged();
+            }
+        } finally {
+            adjacent.clear();
         }
-        // Then, try to insert energy into adjacent consumers
-        for (Direction direction : Direction.values()) {
-            if (energy.getAmountAsLong() <= 0) {
-                break;
-            }
-            BlockPos adjacent = getBlockPos().relative(direction);
-            EnergyHandler storage = getLevel().getCapability(
-                    Capabilities.Energy.BLOCK, adjacent, direction.getOpposite());
-            if (storage == null) {
-                continue;
-            }
-            int available = (int) Math.min(EnergyConstants.CABLE_MAX_TRANSFER, energy.getAmountAsLong());
-            if (available <= 0) {
-                continue;
-            }
-            try (Transaction transaction = Transaction.openRoot()) {
-                int inserted = storage.insert(available, transaction);
-                if (inserted > 0) {
-                    int extracted = energy.extract(inserted, transaction);
-                    if (extracted < inserted) {
-                        energy.insert(inserted - extracted, transaction);
-                    }
-                    transaction.commit();
-                    if (extracted > 0) {
-                        dirty = true;
-                    }
-                }
-            } catch (RuntimeException ignored) {
-                // Skip blocks that fail during capability access
-            }
+    }
+
+    private static EnergyCableTransfer.Role role(BlockEntity blockEntity) {
+        if (blockEntity instanceof CoalGeneratorBlockEntity) {
+            return EnergyCableTransfer.Role.GENERATOR;
         }
-        if (dirty) {
-            setChanged();
+        if (blockEntity instanceof EnergyCableBlockEntity) {
+            return EnergyCableTransfer.Role.CABLE;
         }
+        if (blockEntity instanceof BatteryBlockEntity) {
+            return EnergyCableTransfer.Role.BATTERY;
+        }
+        if (blockEntity instanceof ComputerBlockEntity) {
+            return EnergyCableTransfer.Role.COMPUTER;
+        }
+        return EnergyCableTransfer.Role.OTHER;
     }
 
     public long energyStored() {

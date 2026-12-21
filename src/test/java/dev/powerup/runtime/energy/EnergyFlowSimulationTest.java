@@ -25,7 +25,7 @@ class EnergyFlowSimulationTest {
                 EnergyConstants.CABLE_MAX_TRANSFER,
                 EnergyConstants.CABLE_MAX_TRANSFER,
                 0);
-        // Battery: 10000 capacity, 100/t in/out
+        // Battery: 1000 capacity, 100/t in/out
         EnergyStore battery = new EnergyStore(
                 EnergyConstants.BATTERY_CAPACITY,
                 EnergyConstants.BATTERY_MAX_INPUT,

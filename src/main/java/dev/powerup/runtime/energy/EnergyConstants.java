@@ -19,7 +19,7 @@ public final class EnergyConstants {
     public static final long CABLE_MAX_TRANSFER = 10;
 
     // Battery
-    public static final long BATTERY_CAPACITY = 10_000;
+    public static final long BATTERY_CAPACITY = 1_000;
     public static final long BATTERY_MAX_INPUT = 100;
     public static final long BATTERY_MAX_OUTPUT = 100;
 

@@ -74,8 +74,8 @@ The M20 Blueprint Compile action uses the same installation path after the serve
 The following blocks were added in M22 and use the same NeoForge energy capability:
 
 - **Coal Generator** (`powerup:coal_generator`): burns vanilla fuel items to produce energy at 8 energy/tick into a 1,000-energy internal buffer. Exposes energy output via `Capabilities.Energy.BLOCK`. Right-click with fuel to insert; right-click empty-handed for status.
-- **Energy Cable** (`powerup:energy_cable`): 100-energy buffer with 10 energy/tick transfer. On each server tick, extracts from adjacent energy providers and inserts into adjacent consumers, relaying energy through cable chains.
-- **Battery** (`powerup:battery`): 10,000-energy capacity with 100 energy/tick input/output. Right-click for status. Exposes energy input and output via `Capabilities.Energy.BLOCK`.
+- **Energy Cable** (`powerup:energy_cable`): 100 FE buffer with 10 FE per-operation transfer. On each server tick, performs at most one atomic pull and one atomic push, preventing source/destination backflow and relaying energy through cable chains.
+- **Battery** (`powerup:battery`): 1,000 FE capacity with 100 FE per-operation input/output. Right-click for server-authoritative status. Exposes energy input and output via `Capabilities.Energy.BLOCK` and synchronizes stored energy to clients through block-entity update packets.
 
 All three blocks persist their energy state through block-entity NBT and use the NeoForge `Transaction` API for atomic transfers. See [the energy system documentation](../energy-system.md) for full details.
 

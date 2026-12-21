@@ -13,7 +13,6 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
 import net.neoforged.neoforge.transfer.energy.SimpleEnergyHandler;
-import net.neoforged.neoforge.transfer.transaction.Transaction;
 
 public final class CoalGeneratorBlockEntity extends BlockEntity {
     private static final String ENERGY_KEY = "Energy";
@@ -42,13 +41,7 @@ public final class CoalGeneratorBlockEntity extends BlockEntity {
         long space = EnergyConstants.GENERATOR_CAPACITY - energy.getAmountAsLong();
         if (space > 0) {
             int toAdd = (int) Math.min(EnergyConstants.GENERATOR_PRODUCTION_RATE, space);
-            try (Transaction transaction = Transaction.openRoot()) {
-                int added = energy.insert(toAdd, transaction);
-                transaction.commit();
-                if (added > 0) {
-                    setChanged();
-                }
-            }
+            energy.set(energy.getAmountAsInt() + toAdd);
         }
         if (burnTicksRemaining == 0) {
             currentFuelId = "";
@@ -164,7 +157,7 @@ public final class CoalGeneratorBlockEntity extends BlockEntity {
     private SimpleEnergyHandler createEnergyHandler(int stored) {
         return new SimpleEnergyHandler(
                 (int) EnergyConstants.GENERATOR_CAPACITY,
-                (int) EnergyConstants.GENERATOR_CAPACITY,
+                (int) EnergyConstants.GENERATOR_MAX_INPUT,
                 (int) EnergyConstants.GENERATOR_MAX_OUTPUT,
                 stored) {
             @Override

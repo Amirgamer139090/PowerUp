@@ -20,7 +20,7 @@ All energy state is server-authoritative. Clients never modify energy directly.
 
 - Consumes vanilla fuel items (coal, charcoal, coal block, planks, sticks, lava bucket)
 - Burns fuel over time, producing energy at a fixed rate (8 energy/tick)
-- Internal buffer: 1,000 energy capacity, 8 energy/tick max output
+- Internal buffer: 1,000 FE capacity, 8 FE/tick max output; its exposed capability is output-only
 - Stops producing when the buffer is full or fuel is exhausted
 - Right-click with a fuel item to insert it; right-click empty-handed to view status
 - Exposes energy through `Capabilities.Energy.BLOCK` (output)
@@ -44,15 +44,15 @@ Fuel values:
 - Exposes energy through `Capabilities.Energy.BLOCK` (input and output)
 - Persists buffered energy
 
-Transfer model: each cable independently pulls from adjacent providers and pushes to adjacent consumers. Energy flows through cable chains with per-cable buffering. No global network graph is maintained; connections are discovered by adjacency at tick time.
+Transfer model: each cable independently performs at most one atomic pull and one atomic push per tick, using NeoForge's `EnergyHandlerUtil.move` transaction simulation and rollback. Generators are sources only and computers are destinations only. A battery is not drained while another source is charging the same cable, and the just-used source is skipped during the push. Energy flows through cable chains with per-cable buffering. No global network graph is maintained; connections are discovered by adjacency at tick time.
 
 ### Battery (`powerup:battery`)
 
-- Stores energy up to 10,000 capacity
-- Accepts up to 100 energy/tick input, outputs up to 100 energy/tick
-- Right-click to view stored energy and capacity
+- Stores energy up to 1,000 FE capacity
+- Accepts up to 100 FE per operation input, outputs up to 100 FE per operation
+- Right-click to view the server-authoritative stored energy and capacity
 - Exposes energy through `Capabilities.Energy.BLOCK` (input and output)
-- Persists stored energy
+- Persists stored energy and synchronizes it to clients through block-entity update packets
 
 ### Computer (`powerup:computer`)
 
