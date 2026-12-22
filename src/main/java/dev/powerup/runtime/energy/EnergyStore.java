@@ -53,6 +53,36 @@ public final class EnergyStore {
         return extracted;
     }
 
+    public long generate(long amount) {
+        if (amount <= 0) {
+            return 0;
+        }
+        long generated = Math.min(amount, capacity - stored);
+        stored += generated;
+        return generated;
+    }
+
+    public long consume(long amount) {
+        if (amount <= 0) {
+            return 0;
+        }
+        long consumed = Math.min(amount, stored);
+        stored -= consumed;
+        return consumed;
+    }
+
+    public long transferTo(EnergyStore destination, long amount) {
+        Objects.requireNonNull(destination, "destination");
+        if (destination == this || amount <= 0) {
+            return 0;
+        }
+        long transferred = Math.min(amount, Math.min(maxOutput, stored));
+        transferred = Math.min(transferred, Math.min(destination.maxInput, destination.capacity - destination.stored));
+        stored -= transferred;
+        destination.stored += transferred;
+        return transferred;
+    }
+
     public long getStored() {
         return stored;
     }

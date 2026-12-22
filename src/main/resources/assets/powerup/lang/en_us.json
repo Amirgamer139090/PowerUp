@@ -8,5 +8,13 @@
   "block.powerup.network_cable": "Network Cable",
   "item.powerup.network_cable": "Network Cable",
   "block.powerup.battery": "Battery",
-  "item.powerup.battery": "Battery"
+  "item.powerup.battery": "Battery",
+  "block.powerup.solar_panel": "Solar Panel",
+  "item.powerup.solar_panel": "Solar Panel",
+  "block.powerup.wind_turbine": "Wind Turbine",
+  "item.powerup.wind_turbine": "Wind Turbine",
+  "block.powerup.hydroelectric_generator": "Hydroelectric Generator",
+  "item.powerup.hydroelectric_generator": "Hydroelectric Generator",
+  "block.powerup.transformer": "Transformer",
+  "item.powerup.transformer": "Transformer"
 }

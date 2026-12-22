@@ -1,15 +1,15 @@
 package dev.powerup.integration.neoforge;
 
 import dev.powerup.runtime.energy.EnergyConstants;
-import java.util.ArrayList;
-import java.util.List;
+import dev.powerup.runtime.energy.EnergyDiagnostics;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
-import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.transfer.energy.EnergyHandler;
 import net.neoforged.neoforge.transfer.energy.SimpleEnergyHandler;
 
@@ -17,7 +17,10 @@ public final class EnergyCableBlockEntity extends BlockEntity {
     private static final String ENERGY_KEY = "Energy";
 
     private SimpleEnergyHandler energy;
-    private final List<EnergyCableTransfer.Endpoint> adjacent = new ArrayList<>(6);
+    private final EnergyCableTransfer.TransferState transferState = new EnergyCableTransfer.TransferState();
+    private long lastTransferRate;
+    private String networkState = "IDLE";
+    private boolean overloaded;
 
     public EnergyCableBlockEntity(BlockPos pos, BlockState state) {
         super(EnergyBlocks.cableBlockEntityType(), pos, state);
@@ -28,43 +31,28 @@ public final class EnergyCableBlockEntity extends BlockEntity {
         if (getLevel() == null || getLevel().isClientSide()) {
             return;
         }
-        adjacent.clear();
-        try {
-            for (Direction direction : Direction.values()) {
-                BlockPos adjacentPos = getBlockPos().relative(direction);
-                try {
-                    EnergyHandler handler = getLevel().getCapability(
-                            Capabilities.Energy.BLOCK, adjacentPos, direction.getOpposite());
-                    if (handler != null) {
-                        adjacent.add(new EnergyCableTransfer.Endpoint(handler,
-                                role(getLevel().getBlockEntity(adjacentPos))));
-                    }
-                } catch (RuntimeException ignored) {
-                    continue;
-                }
-            }
-            if (EnergyCableTransfer.tick(energy, adjacent)) {
-                setChanged();
-            }
-        } finally {
-            adjacent.clear();
+        var adjacent = EnergyEndpointSupport.adjacent(getLevel(), getBlockPos());
+        EnergyCableTransfer.Result result = EnergyCableTransfer.tickWithResult(
+                endpoint(energy), adjacent, transferState, getLevel().getGameTime());
+        lastTransferRate = Math.max(result.pulled(), result.pushed());
+        networkState = lastTransferRate > 0 ? "ACTIVE" : energy.getAmountAsLong() > 0 ? "BUFFERED" : "IDLE";
+        overloaded = energy.getAmountAsLong() >= energy.getCapacityAsLong() && adjacent.stream().anyMatch(endpoint ->
+                endpoint.handler().getAmountAsLong() > 0 && endpoint.role() != EnergyCableTransfer.Role.COMPUTER);
+        if (result.changed()) {
+            setChanged();
         }
     }
 
-    private static EnergyCableTransfer.Role role(BlockEntity blockEntity) {
-        if (blockEntity instanceof CoalGeneratorBlockEntity) {
-            return EnergyCableTransfer.Role.GENERATOR;
+    public InteractionResult interact(Player player) {
+        if (getLevel() == null || getLevel().isClientSide()) {
+            return InteractionResult.SUCCESS;
         }
-        if (blockEntity instanceof EnergyCableBlockEntity) {
-            return EnergyCableTransfer.Role.CABLE;
-        }
-        if (blockEntity instanceof BatteryBlockEntity) {
-            return EnergyCableTransfer.Role.BATTERY;
-        }
-        if (blockEntity instanceof ComputerBlockEntity) {
-            return EnergyCableTransfer.Role.COMPUTER;
-        }
-        return EnergyCableTransfer.Role.OTHER;
+        player.displayClientMessage(Component.literal(energyDiagnostics().format("Energy Cable")), false);
+        return InteractionResult.SUCCESS_SERVER;
+    }
+
+    public EnergyDiagnostics energyDiagnostics() {
+        return new EnergyDiagnostics(energyStored(), energyCapacity(), 0, lastTransferRate, 0, networkState, overloaded);
     }
 
     public long energyStored() {
@@ -79,6 +67,10 @@ public final class EnergyCableBlockEntity extends BlockEntity {
         return energy;
     }
 
+    EnergyCableTransfer.Endpoint endpoint(EnergyHandler handler) {
+        return new EnergyCableTransfer.Endpoint(handler, EnergyCableTransfer.Role.CABLE, transferState);
+    }
+
     @Override
     protected void loadAdditional(ValueInput input) {
         super.loadAdditional(input);
@@ -88,6 +80,9 @@ public final class EnergyCableBlockEntity extends BlockEntity {
             stored = 0;
         }
         this.energy = createEnergyHandler(stored);
+        lastTransferRate = 0;
+        networkState = "IDLE";
+        overloaded = false;
     }
 
     @Override

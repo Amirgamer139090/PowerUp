@@ -19,5 +19,13 @@ public final class EnergyCapabilities {
                 (cable, context) -> cable.energyCapability());
         event.registerBlockEntity(Capabilities.Energy.BLOCK, EnergyBlocks.batteryBlockEntityType(),
                 (battery, context) -> battery.energyCapability());
+        event.registerBlockEntity(Capabilities.Energy.BLOCK, AdvancedEnergyBlocks.solarPanelBlockEntityType(),
+                (generator, context) -> generator.energyCapability());
+        event.registerBlockEntity(Capabilities.Energy.BLOCK, AdvancedEnergyBlocks.windTurbineBlockEntityType(),
+                (generator, context) -> generator.energyCapability());
+        event.registerBlockEntity(Capabilities.Energy.BLOCK, AdvancedEnergyBlocks.hydroelectricBlockEntityType(),
+                (generator, context) -> generator.energyCapability());
+        event.registerBlockEntity(Capabilities.Energy.BLOCK, AdvancedEnergyBlocks.transformerBlockEntityType(),
+                (transformer, context) -> transformer.energyCapability());
     }
 }

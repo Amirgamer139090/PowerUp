@@ -1,86 +1,129 @@
 # Power Up! energy system
 
-> **Status (M22):** the platform-independent energy model (`EnergyStore`, `FuelValues`, `EnergyConstants`) and the first playable gameplay blocks (coal generator, energy cable, battery) are implemented. Computers integrate with the energy network through the existing NeoForge energy capability. NeoForge block entities use the NeoForge 21.11 transfer API (`SimpleEnergyHandler`, `EnergyHandler`, `Transaction`).
+> **Status (M22/M28):** the platform-independent energy model and the original coal generator, energy cable, battery, and computer integration are implemented. M28 adds deterministic renewable generators, bounded network planning for transformer-connected sections, transformers, and local diagnostics. All authoritative energy movement still uses the NeoForge energy capability and transactional handlers. No live Minecraft server or client verification has been performed in this environment.
 
-## 1. Energy unit and model
+## 1. Energy unit and platform-independent model
 
-Energy is measured in abstract units (1 unit = 1 RF-equivalent). The platform-independent `EnergyStore` class provides:
+Energy is measured in FE, with **1 FE = 1 abstract Power Up! energy unit = 1 RF-equivalent**. There is no voltage-unit conversion in M28. The JDK-only classes in `dev.powerup.runtime.energy` provide:
 
-- Bounded storage with a fixed capacity
-- Per-operation input limit (`maxInput`)
-- Per-operation output limit (`maxOutput`)
-- Checked arithmetic: no negative energy, no capacity overflow
-- Deterministic insert/extract returning the actually-transferred amount
+- bounded storage and per-operation input/output limits;
+- checked insert, extract, generate, consume, and atomic transfer operations;
+- deterministic renewable output calculations;
+- bounded graph planning, diagnostics, and renewable-state serialization.
 
-All energy state is server-authoritative. Clients never modify energy directly.
+`EnergyStore` never permits negative energy or capacity overflow. NeoForge block entities remain the authoritative holders of energy; the graph planner works on bounded snapshots and does not create a second runtime or an independent source of truth.
 
-## 2. Blocks
+## 2. Blocks and registry IDs
 
-### Coal Generator (`powerup:coal_generator`)
+| Block | Registry ID | Capacity | Transfer/generation limit |
+| --- | --- | ---: | ---: |
+| Coal Generator | `powerup:coal_generator` | 1,000 FE | 8 FE/tick production and output |
+| Energy Cable | `powerup:energy_cable` | 100 FE buffer | 10 FE per operation |
+| Battery | `powerup:battery` | 1,000 FE | 100 FE input/output per operation |
+| Computer | `powerup:computer` | 10,000 FE default | 1,000 FE/tick default transfer |
+| Solar Panel | `powerup:solar_panel` | 500 FE | up to 4 FE/tick generation/output |
+| Wind Turbine | `powerup:wind_turbine` | 750 FE | up to 8 FE/tick generation/output |
+| Hydroelectric Generator | `powerup:hydroelectric_generator` | 1,000 FE | up to 12 FE/tick generation/output |
+| Transformer | `powerup:transformer` | 200 FE buffer | 20 FE per operation |
 
-- Consumes vanilla fuel items (coal, charcoal, coal block, planks, sticks, lava bucket)
-- Burns fuel over time, producing energy at a fixed rate (8 energy/tick)
-- Internal buffer: 1,000 FE capacity, 8 FE/tick max output; its exposed capability is output-only
-- Stops producing when the buffer is full or fuel is exhausted
-- Right-click with a fuel item to insert it; right-click empty-handed to view status
-- Exposes energy through `Capabilities.Energy.BLOCK` (output)
-- Persists stored energy, burn progress, and current fuel
+The original M22 blocks and their capability behavior remain supported. Network cables (`powerup:network_cable`) are a separate wired-computer networking system and do not carry FE.
 
-Fuel values:
+### Original M22 blocks
+
+The **Coal Generator** consumes vanilla fuel items (coal, charcoal, coal block, planks, sticks, and lava bucket), burns them over time, and produces 8 FE/tick while its 1,000 FE buffer has space. Right-click with fuel to insert it; right-click empty-handed for status. It persists stored energy, burn progress, and current fuel.
 
 | Fuel | Total energy | Burn ticks |
-| --- | --- | --- |
+| --- | --- | ---: |
 | coal / charcoal | 8,000 | 800 |
 | coal block | 72,000 | 7,200 |
 | planks | 1,500 | 300 |
 | stick | 500 | 100 |
 | lava bucket | 80,000 | 8,000 |
 
-### Energy Cable (`powerup:energy_cable`)
+The **Energy Cable** relays energy through adjacent cables with a 100 FE buffer and 10 FE per-operation transfer. The **Battery** stores up to 1,000 FE with 100 FE input/output per operation, exposes a right-click status, and synchronizes its buffer to clients. The **Computer** consumes energy through its existing `ComputerEnergyHandler`; its default hardware profile has 10,000 FE capacity and 1,000 FE/tick transfer.
 
-- Small internal buffer: 100 energy capacity, 10 energy/tick transfer
-- On each server tick, extracts energy from adjacent energy providers and inserts into adjacent consumers
-- Relays energy between adjacent cables, forming a chain
-- Exposes energy through `Capabilities.Energy.BLOCK` (input and output)
-- Persists buffered energy
+### Renewable generators
 
-Transfer model: each cable independently performs at most one atomic pull and one atomic push per tick, using NeoForge's `EnergyHandlerUtil.move` transaction simulation and rollback. Generators are sources only and computers are destinations only. A battery is not drained while another source is charging the same cable, and the just-used source is skipped during the push. Energy flows through cable chains with per-cable buffering. No global network graph is maintained; connections are discovered by adjacency at tick time.
+All three generators are server-authoritative and expose output-only energy through `Capabilities.Energy.BLOCK`. They sample only nearby, already-loaded positions; they do not force chunk loading or scan the world.
 
-### Battery (`powerup:battery`)
+- **Solar Panel:** output is zero at night or in full rain. During daylight, sky visibility contributes a factor of `100` when visible and `25` otherwise, and weather contributes `100 - rainfall`. The bounded formula is `4 * daylight * skyFactor * weatherFactor / 1,000,000`, capped at 4 FE/tick. The environment sampler currently uses binary day/night daylight and checks at most three blocks above for sky access.
+- **Wind Turbine:** output is zero when wind is zero. Wind is increased by rain and thunder, and exposure is the number of adjacent air positions capped at three. A deterministic persisted generation tick produces gusts in the range 75–125. Output is `8 * wind * (exposure + 1) * gust / 40,000`, capped at 8 FE/tick.
+- **Hydroelectric Generator:** at least one adjacent loaded water fluid is required. A water source supplies flow 100; flowing water supplies a bounded flow based on its fluid amount. Positive flow produces at least 1 FE/tick and at most 12 FE/tick. No adjacent water or zero flow produces nothing.
 
-- Stores energy up to 1,000 FE capacity
-- Accepts up to 100 FE per operation input, outputs up to 100 FE per operation
-- Right-click to view the server-authoritative stored energy and capacity
-- Exposes energy through `Capabilities.Energy.BLOCK` (input and output)
-- Persists stored energy and synchronizes it to clients through block-entity update packets
+The environment record uses percentages from 0 to 100 and exposure from 0 to 3. These values are inputs to the deterministic JDK calculation, not player- or client-provided permissions.
 
-### Computer (`powerup:computer`)
+### Transformer
 
-- Existing computer block now connects to the energy network
-- Consumes energy through the existing `ComputerEnergyHandler` (NeoForge capability)
-- Stops or pauses when energy is insufficient, following the existing runtime contract
-- Default hardware: 10,000 energy capacity, 1,000 energy/tick transfer
+The transformer is a 200 FE buffer with a 20 FE per-operation limit. It currently exposes voltage tiers **1 and 2** to the bounded planner; ordinary Power Up! energy blocks currently use tier 1. Tier 2 is reserved for future compatible sections. A direct link between incompatible tiers is rejected. The transformer does **not** multiply or convert FE: energy is transferred 1 FE to 1 FE, and total stored energy is conserved.
 
-## 3. Energy flow
+## 3. Distribution and network planning
 
-```text
-Coal Generator → [extract 8/t] → Cable → [extract 10/t] → Cable → [extract 10/t] → Battery → [extract 100/t] → Computer
+M28 deliberately preserves the proven M22 path for ordinary cables:
+
+- each cable independently performs at most one pull and one push per server tick;
+- generators are sources only and computers are destinations only;
+- per-block round-robin cursors share multiple sources and destinations;
+- NeoForge `EnergyHandlerUtil.move` transactions prevent duplication or loss when a transfer cannot complete;
+- weak source/destination references suppress immediate same-game-tick backflow, but expire on the next game tick so a later partition or cable rearrangement cannot strand energy forever.
+
+When a cable or one of its adjacent endpoints is a transformer, the adapter uses the JDK `EnergyNetwork` planner for that bounded local endpoint graph. The planner:
+
+- validates compatible voltage tiers and rejects cycles;
+- processes nodes deterministically in topological order;
+- rotates outgoing links for fair sharing;
+- enforces per-node input/output budgets and per-link limits;
+- is bounded by 64 nodes, 256 links, and 256 transfer operations per tick.
+
+The planned moves are then executed through the existing NeoForge transactional energy handlers. Actual moved amounts, rather than planned amounts, are used for transfer state and diagnostics. There is no central server energy registry, no full-world scan every tick, and no second VM or execution engine.
+
+`EnergyNetworkResult.transferred()` is a **link-operation total**, not a unique-energy total. For example, 5 FE crossing two transformer hops reports 10 transferred operation-FE while only 5 FE changes location. Block-entity diagnostics report the larger of inbound and outbound throughput for the local block, avoiding double-counting a simple pull-and-push.
+
+## 4. Diagnostics
+
+Right-clicking an energy cable, transformer, or renewable generator sends a server-authoritative chat diagnostic containing:
+
+- stored energy and capacity;
+- generation rate where applicable;
+- local transfer rate;
+- consumption rate where applicable;
+- network state (`IDLE`, `ACTIVE`, `BUFFERED`, `GENERATING`, `DISCHARGING`, `BUFFER_FULL`, `ENVIRONMENT_UNAVAILABLE`, or `PERSISTENCE_INVALID`);
+- an `OVERLOADED` marker when a full buffer cannot accept the requested generation/transfer.
+
+Blocks that do not directly consume energy report a consumption rate of zero. The existing battery status and computer terminal energy display remain available. These are local block diagnostics, not a claim of precise whole-grid metering; NeoForge's transactional handler API does not expose a commit hook for every possible external consumer.
+
+## 5. Persistence and synchronization
+
+Existing generator, cable, battery, transformer, and computer energy buffers use the existing block-entity `ValueInput`/`ValueOutput` NBT mechanisms. Renewable generators additionally persist a bounded `RenewableState` record containing stored FE, the deterministic generation tick, and the last actual generation. The record is encoded as a 32-byte `RGS1` record with CRC32 and stored as an NBT int array.
+
+Malformed, corrupt, negative, or out-of-range renewable state is reset safely and marks the generator `PERSISTENCE_INVALID`; its energy capability is suppressed instead of trusting corrupt state. The `PersistenceValid` NBT marker preserves that disabled state across subsequent saves. Renewable block entities request client synchronization at a bounded 20-tick interval. Transient planner state, weak handler references, and transfer cursors are not persisted.
+
+## 6. Security and resource boundaries
+
+- Energy changes occur only on the server through registered NeoForge capabilities.
+- No host filesystem, process, arbitrary network, reflection, or Java host access is introduced.
+- Environmental sampling is local and bounded; unloaded positions are treated as unavailable rather than loaded.
+- Planner allocations and transfer operations are capped as described above.
+- Existing capability and hardware-profile checks remain authoritative.
+
+## 7. Tests and verification
+
+The M28 tests cover solar day/night/sky/rain behavior, wind exposure and deterministic gusts, hydro placement and flow, multiple generators and consumers, conservation, capacity/rate limits, transformer tier bridging and incompatibility, cycle/overload detection, partitions, fair sharing, backflow expiration, renewable-state corruption, NBT representation, and the existing M22 energy tests.
+
+Useful verification commands are:
+
+```bash
+CI=true ./gradlew test --no-daemon --rerun-tasks
+CI=true ./gradlew clean build --no-daemon --rerun-tasks
 ```
 
-Each block independently attempts to extract from adjacent providers and insert into adjacent consumers during its server tick. The NeoForge `Transaction` API ensures atomic transfers: energy extracted from one block is inserted into the next within the same transaction, preventing duplication or loss.
+See `docs/integration/neoforge.md` for integration status and limitations.
 
-## 4. Persistence
+## 8. Concise in-game test procedure
 
-All energy state (generator buffer, cable buffer, battery buffer, computer buffer) is persisted through the existing `ValueInput`/`ValueOutput` NBT mechanism. On world reload, energy levels are restored from disk.
-
-## 5. Known limitations
-
-- Energy transfer is point-to-point via adjacency; there is no global power grid
-- Cables do not have directional flow rules; energy may flow in any direction between adjacent blocks
-- No chunk loading is forced; unloaded blocks simply do not tick
-- Network traversal is bounded to immediate adjacency (6 directions per cable)
-- In-game verification was not performed in this sandbox (Minecraft could not be launched)
-
-## 6. Platform independence
-
-The core energy model (`EnergyStore`, `FuelValues`, `EnergyConstants`) is JDK-only and platform-independent, located in `dev.powerup.runtime.energy`. NeoForge integration is an adapter layer in `dev.powerup.integration.neoforge`.
+1. Place a solar panel in open sky during the day and right-click it; generation should be nonzero. At night or under a roof/full rain it should fall to zero or the documented reduced rate.
+2. Place a wind turbine in an exposed position during rain/thunder and compare it with a sheltered turbine; output should vary with exposure and deterministic gusts.
+3. Place a hydroelectric generator beside a water source, then remove the water or use an invalid placement; right-click diagnostics should show generation stopping.
+4. Connect multiple generators and consumers with ordinary energy cables and observe deterministic sharing and conserved stored energy.
+5. Place a transformer between compatible cable sections and verify transfer through it; direct incompatible-tier links are rejected by the planner contract.
+6. Right-click cables, transformers, and generators to inspect stored energy, rates, network state, and overload markers.
+7. Save and reload the world and confirm renewable buffers, generation ticks, and existing energy buffers are restored. No live verification is claimed from the sandbox test run.
