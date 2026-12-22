@@ -2,6 +2,7 @@ package dev.powerup.integration.neoforge;
 
 import dev.powerup.runtime.robot.RobotDeploymentRegistry;
 import dev.powerup.runtime.robot.RobotHardwareSnapshot;
+import dev.powerup.runtime.robot.RobotProgramAssignment;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.InteractionResult;
@@ -25,6 +26,14 @@ public final class RobotItem extends BlockItem {
         }
         RobotHardwareSnapshot snapshot = RobotItems.readSnapshot(context.getItemInHand()).orElse(null);
         if (snapshot == null) {
+            return InteractionResult.FAIL;
+        }
+        var assignment = RobotItems.readAssignment(context.getItemInHand(), snapshot);
+        if (context.getItemInHand().has(RobotComponents.PROGRAM) && assignment.isEmpty()) {
+            return InteractionResult.FAIL;
+        }
+        var owner = RobotItems.readOwner(context.getItemInHand());
+        if (context.getItemInHand().has(RobotComponents.OWNER) && owner.isEmpty()) {
             return InteractionResult.FAIL;
         }
         MinecraftServer server = context.getLevel().getServer();
@@ -51,6 +60,10 @@ public final class RobotItem extends BlockItem {
         }
         try {
             robot.restore(snapshot);
+            owner.ifPresent(robot::restoreOwner);
+            if (assignment.isPresent() && !robot.restoreProgram(assignment.get()).success()) {
+                throw new IllegalArgumentException("Robot program assignment could not be restored");
+            }
         } catch (RuntimeException error) {
             RobotServerRuntime.rollback(server, snapshot.id());
             context.getItemInHand().setCount(originalCount);

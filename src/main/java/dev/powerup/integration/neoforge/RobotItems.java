@@ -1,12 +1,18 @@
 package dev.powerup.integration.neoforge;
 
+import dev.powerup.runtime.device.Capability;
 import dev.powerup.runtime.robot.RobotChassisDefinition;
 import dev.powerup.runtime.robot.RobotHardware;
 import dev.powerup.runtime.robot.RobotHardwareSnapshot;
 import dev.powerup.runtime.robot.RobotHardwareSnapshotCodec;
 import dev.powerup.runtime.robot.RobotModuleDefinition;
 import dev.powerup.runtime.robot.RobotModuleRegistry;
+import dev.powerup.runtime.robot.RobotProgramAssignment;
+import dev.powerup.runtime.robot.RobotProgramAssignmentCodec;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.UUID;
 import net.minecraft.world.item.ItemStack;
 
 public final class RobotItems {
@@ -14,8 +20,22 @@ public final class RobotItems {
     }
 
     public static ItemStack createStack(RobotHardwareSnapshot snapshot) {
+        return createStack(snapshot, null);
+    }
+
+    public static ItemStack createStack(RobotHardwareSnapshot snapshot, RobotProgramAssignment assignment) {
+        return createStack(snapshot, assignment, null);
+    }
+
+    public static ItemStack createStack(RobotHardwareSnapshot snapshot, RobotProgramAssignment assignment, UUID owner) {
         ItemStack stack = new ItemStack(RobotBlocks.robotItem());
         stack.set(RobotComponents.HARDWARE, RobotHardwareSnapshotCodec.encodeBase64(snapshot));
+        if (assignment != null) {
+            stack.set(RobotComponents.PROGRAM, RobotProgramAssignmentCodec.encodeBase64(assignment));
+        }
+        if (owner != null) {
+            stack.set(RobotComponents.OWNER, owner.toString());
+        }
         return stack;
     }
 
@@ -53,6 +73,40 @@ public final class RobotItems {
             RobotHardwareSnapshot snapshot = RobotHardwareSnapshotCodec.decodeBase64(encoded);
             RobotHardware.restore(snapshot, RobotModuleRegistry.withDefaults());
             return Optional.of(snapshot);
+        } catch (RuntimeException error) {
+            return Optional.empty();
+        }
+    }
+
+    public static Optional<UUID> readOwner(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) {
+            return Optional.empty();
+        }
+        String encoded = stack.get(RobotComponents.OWNER);
+        if (encoded == null) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(UUID.fromString(encoded));
+        } catch (RuntimeException error) {
+            return Optional.empty();
+        }
+    }
+
+    public static Optional<RobotProgramAssignment> readAssignment(ItemStack stack, RobotHardwareSnapshot snapshot) {
+        if (stack == null || stack.isEmpty() || snapshot == null) {
+            return Optional.empty();
+        }
+        String encoded = stack.get(RobotComponents.PROGRAM);
+        if (encoded == null) {
+            return Optional.empty();
+        }
+        try {
+            RobotHardware hardware = RobotHardware.restore(snapshot, RobotModuleRegistry.withDefaults());
+            Set<Capability> capabilities = new TreeSet<>((left, right) -> left.id().compareTo(right.id()));
+            capabilities.addAll(hardware.capabilities());
+            capabilities.add(Capability.TIME);
+            return Optional.of(RobotProgramAssignmentCodec.decodeBase64(encoded, capabilities));
         } catch (RuntimeException error) {
             return Optional.empty();
         }

@@ -28,6 +28,7 @@ import java.util.Optional;
 
 public final class ComputerRuntime {
     private final DeviceId deviceId;
+    private final RuntimeHardwareProfile profile;
     private final ComputerHardwareProfile hardware;
     private VmOutput output;
     private final DeviceRegistry devices;
@@ -41,6 +42,7 @@ public final class ComputerRuntime {
     private long taskId = -1;
     private String diagnostic = "STOPPED";
     private boolean removed;
+    private boolean paused;
     private SchedulerCycleResult lastCycle;
     private TaskSnapshot lastTask;
 
@@ -50,8 +52,19 @@ public final class ComputerRuntime {
 
     public ComputerRuntime(DeviceId deviceId, ComputerHardwareProfile hardware, DeviceAdapter adapter,
                            VmOutput output) {
+        this(deviceId, (RuntimeHardwareProfile) hardware, adapter, output, hardware);
+    }
+
+    public ComputerRuntime(DeviceId deviceId, RuntimeHardwareProfile profile, DeviceAdapter adapter,
+                           VmOutput output) {
+        this(deviceId, profile, adapter, output, null);
+    }
+
+    private ComputerRuntime(DeviceId deviceId, RuntimeHardwareProfile profile, DeviceAdapter adapter,
+                            VmOutput output, ComputerHardwareProfile hardware) {
         this.deviceId = Objects.requireNonNull(deviceId, "deviceId");
-        this.hardware = Objects.requireNonNull(hardware, "hardware");
+        this.profile = Objects.requireNonNull(profile, "profile");
+        this.hardware = hardware;
         this.output = output;
         Objects.requireNonNull(adapter, "adapter");
         if (!adapter.metadata().id().equals(deviceId)) {
@@ -146,17 +159,17 @@ public final class ComputerRuntime {
             state = ComputerRuntimeState.STOPPED;
         }
         try {
-            Scheduler created = new Scheduler(hardware.toSchedulerProfile(), this::writeOutput);
+            Scheduler created = new Scheduler(profile.toSchedulerProfile(), this::writeOutput);
             String entrypoint = ComputerProgramReference.MODULE_ENTRYPOINT.equals(programReference.entrypoint())
                     ? null : programReference.entrypoint();
             java.util.List<dev.powerup.runtime.Value> arguments = entrypoint == null ? null : List.of();
-            TaskSnapshot task = created.register(installedModule, hardware.toVmExecutionProfile(),
+            TaskSnapshot task = created.register(installedModule, profile.toVmExecutionProfile(),
                     entrypoint, arguments,
                     taskId -> {
                         DeviceExecutionContext context = contexts.computeIfAbsent(taskId, id ->
                                 new DeviceExecutionContext(created, id, programReference.programId(), deviceId,
-                                        CapabilityProfile.of(hardware.supportedCapabilities().toArray(Capability[]::new)),
-                                        devices, bindings, hardware.toDeviceQuota()));
+                                        CapabilityProfile.of(profile.supportedCapabilities().toArray(Capability[]::new)),
+                                        devices, bindings, profile.toDeviceQuota()));
                         return new dev.powerup.runtime.device.DeviceVmBridge(context);
                     });
             scheduler = created;
@@ -196,7 +209,42 @@ public final class ComputerRuntime {
         return ComputerRuntimeResult.success(ComputerRuntimeResult.Status.STOPPED, stoppedTask);
     }
 
+    public ComputerRuntimeResult pause() {
+        if (removed) {
+            return failure(ComputerRuntimeResult.Status.DENIED, "COMPUTER_REMOVED", "Computer has been removed");
+        }
+        if (state != ComputerRuntimeState.RUNNING) {
+            return failure(ComputerRuntimeResult.Status.DENIED, "NOT_RUNNING", "Computer program is not running");
+        }
+        if (!paused) {
+            paused = true;
+            diagnostic = "PAUSED";
+        }
+        return ComputerRuntimeResult.success(ComputerRuntimeResult.Status.NO_OP, taskId);
+    }
+
+    public ComputerRuntimeResult resume() {
+        if (removed) {
+            return failure(ComputerRuntimeResult.Status.DENIED, "COMPUTER_REMOVED", "Computer has been removed");
+        }
+        if (state != ComputerRuntimeState.RUNNING) {
+            return failure(ComputerRuntimeResult.Status.DENIED, "NOT_RUNNING", "Computer program is not paused");
+        }
+        if (paused) {
+            paused = false;
+            diagnostic = "RUNNING";
+        }
+        return ComputerRuntimeResult.success(ComputerRuntimeResult.Status.NO_OP, taskId);
+    }
+
+    public boolean isPaused() {
+        return paused;
+    }
+
     public ComputerRuntimeResult tick(boolean hasPower) {
+        if (paused) {
+            return ComputerRuntimeResult.success(ComputerRuntimeResult.Status.NO_OP, taskId);
+        }
         if (state != ComputerRuntimeState.RUNNING) {
             return ComputerRuntimeResult.success(ComputerRuntimeResult.Status.NO_OP, taskId);
         }
@@ -241,8 +289,8 @@ public final class ComputerRuntime {
             throw new IllegalStateException("Computer task is not active");
         }
         return contexts.computeIfAbsent(requestedTaskId, id -> new DeviceExecutionContext(scheduler, id,
-                programReference.programId(), deviceId, CapabilityProfile.of(hardware.supportedCapabilities().toArray(Capability[]::new)),
-                devices, bindings, hardware.toDeviceQuota()));
+                programReference.programId(), deviceId, CapabilityProfile.of(profile.supportedCapabilities().toArray(Capability[]::new)),
+                devices, bindings, profile.toDeviceQuota()));
     }
 
     public DeviceCheckpointResult checkpoint(VmCheckpointProfile profile) {
@@ -270,10 +318,10 @@ public final class ComputerRuntime {
                     "Computer cannot restore a task in its current state", false)));
         }
         try {
-            Scheduler candidate = new Scheduler(hardware.toSchedulerProfile(), this::writeOutput);
+            Scheduler candidate = new Scheduler(profile.toSchedulerProfile(), this::writeOutput);
             DeviceRestoreResult restored = checkpointManager.restore(record, candidate, module, vmProfile,
                     checkpointProfile, programReference.programId(),
-                    CapabilityProfile.of(hardware.supportedCapabilities().toArray(Capability[]::new)), hardware.toDeviceQuota());
+                    CapabilityProfile.of(profile.supportedCapabilities().toArray(Capability[]::new)), profile.toDeviceQuota());
             if (restored.isSuccess()) {
                 suspendExecution();
                 scheduler = candidate;
@@ -284,6 +332,7 @@ public final class ComputerRuntime {
                 lastTask = candidate.task(taskId);
                 state = ComputerRuntimeState.RUNNING;
                 diagnostic = "RESTORED";
+                paused = false;
                 lastCycle = null;
             }
             return restored;
@@ -385,6 +434,7 @@ public final class ComputerRuntime {
         }
         scheduler = null;
         taskId = -1;
+        paused = false;
         contexts.clear();
         lastCycle = null;
         lastTask = null;

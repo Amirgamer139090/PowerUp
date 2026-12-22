@@ -8,7 +8,17 @@ import net.minecraft.resources.Identifier;
 
 public final class RobotComponents {
     public static final Identifier HARDWARE_ID = Identifier.fromNamespaceAndPath(PowerUpMod.MOD_ID, "robot_hardware");
+    public static final Identifier PROGRAM_ID = Identifier.fromNamespaceAndPath(PowerUpMod.MOD_ID, "robot_program");
+    public static final Identifier OWNER_ID = Identifier.fromNamespaceAndPath(PowerUpMod.MOD_ID, "robot_owner");
     public static final DataComponentType<String> HARDWARE = DataComponentType.<String>builder()
+            .persistent(Codec.STRING)
+            .networkSynchronized(ByteBufCodecs.STRING_UTF8)
+            .build();
+    public static final DataComponentType<String> PROGRAM = DataComponentType.<String>builder()
+            .persistent(Codec.STRING)
+            .networkSynchronized(ByteBufCodecs.STRING_UTF8)
+            .build();
+    public static final DataComponentType<String> OWNER = DataComponentType.<String>builder()
             .persistent(Codec.STRING)
             .networkSynchronized(ByteBufCodecs.STRING_UTF8)
             .build();

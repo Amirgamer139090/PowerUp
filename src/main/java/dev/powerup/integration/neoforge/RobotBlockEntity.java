@@ -1,12 +1,25 @@
 package dev.powerup.integration.neoforge;
 
+import dev.powerup.runtime.computer.ComputerOutputBuffer;
 import dev.powerup.runtime.device.Capability;
 import dev.powerup.runtime.robot.RobotHardware;
 import dev.powerup.runtime.robot.RobotHardwareDeviceAdapter;
+import dev.powerup.runtime.robot.RobotBehaviorController;
 import dev.powerup.runtime.robot.RobotHardwareSnapshot;
 import dev.powerup.runtime.robot.RobotHardwareSnapshotCodec;
 import dev.powerup.runtime.robot.RobotModuleRegistry;
+import dev.powerup.runtime.robot.RobotMovementController;
+import dev.powerup.runtime.robot.RobotMovementDirection;
+import dev.powerup.runtime.robot.RobotMovementPose;
+import dev.powerup.runtime.robot.RobotMovementWorld;
+import dev.powerup.runtime.robot.RobotProgramAssignment;
+import dev.powerup.runtime.robot.RobotProgramAssignmentCodec;
+import dev.powerup.runtime.robot.RobotProgramController;
+import dev.powerup.runtime.robot.RobotProgramExecutionState;
+import dev.powerup.runtime.robot.RobotProgramResult;
+import dev.powerup.runtime.robot.RobotProgramStateCodec;
 import java.util.Base64;
+import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
@@ -18,6 +31,7 @@ import net.minecraft.world.Containers;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.ValueInput;
@@ -27,13 +41,23 @@ import net.neoforged.neoforge.transfer.energy.SimpleEnergyHandler;
 public final class RobotBlockEntity extends BlockEntity {
     private static final String STATE_KEY = "PowerUpRobotHardware";
     private static final String VALID_KEY = "PowerUpRobotPersistenceValid";
+    private static final String PROGRAM_KEY = "PowerUpRobotProgram";
+    private static final String PROGRAM_STATE_KEY = "PowerUpRobotProgramState";
+    private static final String OWNER_KEY = "PowerUpRobotOwner";
     private static final int MAX_ENCODED_STATE_CHARS = 5_500;
+    private static final int MAX_ENCODED_PROGRAM_CHARS = 1_400_000;
     private static final int SYNC_INTERVAL_TICKS = 20;
 
     private RobotHardware hardware;
     private SimpleEnergyHandler energyHandler;
     private SimpleEnergyHandlerMachineEnergy robotEnergy;
     private RobotHardwareDeviceAdapter adapter;
+    private RobotProgramController programController;
+    private RobotMovementController movementController;
+    private RobotBehaviorController behaviorController;
+    private final ComputerOutputBuffer output = new ComputerOutputBuffer();
+    private UUID owner;
+    private String programmingDiagnostic = "";
     private boolean loaded;
     private boolean registered;
     private boolean persistenceValid;
@@ -62,6 +86,10 @@ public final class RobotBlockEntity extends BlockEntity {
             invalidateCapabilities();
             return;
         }
+        if (programController == null) {
+            initializeProgramming();
+        }
+        programController.activate();
         loaded = true;
         if (!RobotServerRuntime.register(getLevel().getServer(), hardware.snapshot())) {
             invalidatePersistence("DUPLICATE_ROBOT");
@@ -73,6 +101,15 @@ public final class RobotBlockEntity extends BlockEntity {
 
     @Override
     public void onChunkUnloaded() {
+        if (programController != null) {
+            programController.deactivate();
+        }
+        if (movementController != null) {
+            movementController.deactivate();
+        }
+        if (behaviorController != null) {
+            behaviorController.stop();
+        }
         if (hardware != null && getLevel() != null && !getLevel().isClientSide()) {
             RobotServerRuntime.unloaded(getLevel().getServer(), hardware.id());
         }
@@ -83,6 +120,15 @@ public final class RobotBlockEntity extends BlockEntity {
 
     @Override
     public void setRemoved() {
+        if (programController != null) {
+            programController.remove();
+        }
+        if (movementController != null) {
+            movementController.remove();
+        }
+        if (behaviorController != null) {
+            behaviorController.stop();
+        }
         if (getLevel() != null && !getLevel().isClientSide() && hardware != null && !removingForPickup
                 && !pickupClaimed) {
             dropRobotItem();
@@ -94,6 +140,15 @@ public final class RobotBlockEntity extends BlockEntity {
     }
 
     public void serverShutdown() {
+        if (programController != null) {
+            programController.deactivate();
+        }
+        if (movementController != null) {
+            movementController.deactivate();
+        }
+        if (behaviorController != null) {
+            behaviorController.stop();
+        }
         if (hardware != null && getLevel() != null && !getLevel().isClientSide()) {
             RobotServerRuntime.unloaded(getLevel().getServer(), hardware.id());
         }
@@ -107,7 +162,16 @@ public final class RobotBlockEntity extends BlockEntity {
             return;
         }
         ticks++;
+        if (programController != null) {
+            programController.tick();
+        }
+        if (behaviorController != null) {
+            behaviorController.tick();
+        } else if (movementController != null) {
+            movementController.tick();
+        }
         if (ticks % SYNC_INTERVAL_TICKS == 0) {
+            setChanged();
             syncToClient();
         }
     }
@@ -164,6 +228,15 @@ public final class RobotBlockEntity extends BlockEntity {
         if (snapshot == null) {
             throw new NullPointerException("snapshot");
         }
+        if (programController != null) {
+            programController.remove();
+        }
+        if (movementController != null) {
+            movementController.remove();
+        }
+        if (behaviorController != null) {
+            behaviorController.stop();
+        }
         int capacity = Math.toIntExact(snapshot.energyCapacity());
         int maxInput = Math.toIntExact(snapshot.maxEnergyInput());
         int maxOutput = Math.toIntExact(snapshot.maxEnergyOutput());
@@ -182,6 +255,7 @@ public final class RobotBlockEntity extends BlockEntity {
         this.robotEnergy = energy;
         this.hardware = restored;
         this.adapter = new RobotHardwareDeviceAdapter(restored, this::setChanged);
+        initializeProgramming();
         this.persistenceValid = true;
         this.persistenceDiagnostic = "";
         this.pickupClaimed = false;
@@ -190,13 +264,95 @@ public final class RobotBlockEntity extends BlockEntity {
         setChanged();
     }
 
+    public RobotProgramResult assignProgram(RobotProgramAssignment assignment, UUID requestingOwner) {
+        if (programController == null) {
+            return RobotProgramResult.fail("ROBOT_UNAVAILABLE");
+        }
+        if (requestingOwner == null) {
+            return RobotProgramResult.fail("OWNER_REQUIRED");
+        }
+        if (owner != null && !owner.equals(requestingOwner)) {
+            return RobotProgramResult.fail("ROBOT_OWNERSHIP_REQUIRED");
+        }
+        RobotProgramResult result = programController.assign(assignment);
+        if (result.success()) {
+            if (behaviorController != null) {
+                behaviorController.stop();
+            }
+            owner = requestingOwner;
+            programmingDiagnostic = "";
+            setChanged();
+        }
+        return result;
+    }
+
+    public void restoreOwner(UUID restoredOwner) {
+        if (restoredOwner != null) {
+            owner = restoredOwner;
+            setChanged();
+        }
+    }
+
+    public RobotProgramResult restoreProgram(RobotProgramAssignment assignment) {
+        if (programController == null) {
+            return RobotProgramResult.fail("ROBOT_UNAVAILABLE");
+        }
+        RobotProgramResult result = programController.assign(assignment);
+        if (result.success()) {
+            if (behaviorController != null) {
+                behaviorController.stop();
+            }
+            programController.stop();
+        }
+        return result;
+    }
+
+    public RobotProgramResult startProgram(UUID requestingOwner) {
+        if (behaviorController != null && behaviorController.isRunning()) {
+            return RobotProgramResult.fail("BEHAVIOR_ACTIVE");
+        }
+        return control(() -> programController.start(), requestingOwner);
+    }
+
+    public RobotProgramResult stopProgram(UUID requestingOwner) {
+        return control(() -> programController.stop(), requestingOwner);
+    }
+
+    public RobotProgramResult pauseProgram(UUID requestingOwner) {
+        return control(() -> programController.pause(), requestingOwner);
+    }
+
+    public RobotProgramResult resumeProgram(UUID requestingOwner) {
+        return control(() -> programController.resume(), requestingOwner);
+    }
+
+    public RobotProgramResult programStatus(UUID requestingOwner) {
+        if (!isOwner(requestingOwner)) {
+            return RobotProgramResult.fail(requestingOwner == null ? "OWNER_REQUIRED" : "ROBOT_OWNERSHIP_REQUIRED");
+        }
+        if (programController == null) {
+            return RobotProgramResult.fail("ROBOT_UNAVAILABLE");
+        }
+        String program = programController.assignment().map(assignment -> assignment.programId().value() + "#"
+                + assignment.fingerprint()).orElse("none");
+        return RobotProgramResult.ok(hardware.id() + " | program=" + program + " | state=" + programController.state()
+                + " | diagnostic=" + programController.diagnostic() + " | energy=" + hardware.energy().stored() + "/"
+                + hardware.energy().capacity());
+    }
+
+    public boolean isOwnedBy(UUID requestingOwner) {
+        return isOwner(requestingOwner);
+    }
+
     public void dropRobotItem() {
         if (pickupClaimed || hardware == null || getLevel() == null || getLevel().isClientSide()) {
             return;
         }
         final ItemStack stack;
         try {
-            stack = RobotItems.createStack(hardware.snapshot());
+            RobotProgramAssignment assignment = programController == null ? null
+                    : programController.assignment().orElse(null);
+            stack = RobotItems.createStack(hardware.snapshot(), assignment, owner);
         } catch (RuntimeException error) {
             return;
         }
@@ -215,7 +371,11 @@ public final class RobotBlockEntity extends BlockEntity {
 
     @Override
     public CompoundTag getUpdateTag(HolderLookup.Provider registries) {
-        return saveWithoutMetadata(registries);
+        CompoundTag tag = saveWithoutMetadata(registries);
+        tag.remove(PROGRAM_KEY);
+        tag.remove(PROGRAM_STATE_KEY);
+        tag.remove(OWNER_KEY);
+        return tag;
     }
 
     @Override
@@ -223,6 +383,7 @@ public final class RobotBlockEntity extends BlockEntity {
         super.loadAdditional(input);
         persistenceValid = true;
         persistenceDiagnostic = "";
+        programmingDiagnostic = "";
         if (!input.getBooleanOr(VALID_KEY, true)) {
             invalidatePersistence("PERSISTENCE_INVALID");
             return;
@@ -237,6 +398,7 @@ public final class RobotBlockEntity extends BlockEntity {
                 throw new IllegalArgumentException("Robot hardware state is too large");
             }
             restore(RobotHardwareSnapshotCodec.decodeBase64(encoded));
+            loadProgramming(input);
         } catch (RuntimeException error) {
             invalidatePersistence("PERSISTENCE_INVALID");
         }
@@ -249,6 +411,20 @@ public final class RobotBlockEntity extends BlockEntity {
         output.putBoolean(VALID_KEY, valid);
         output.putString(STATE_KEY, valid ? Base64.getEncoder().encodeToString(
                 RobotHardwareSnapshotCodec.encode(hardware.snapshot())) : "");
+        if (owner != null) {
+            output.putString(OWNER_KEY, owner.toString());
+        }
+        if (valid && programController != null && programController.assignment().isPresent()) {
+            output.putString(PROGRAM_KEY, RobotProgramAssignmentCodec.encodeBase64(
+                    programController.assignment().orElseThrow()));
+            output.putString(PROGRAM_STATE_KEY, RobotProgramStateCodec.encodeBase64(
+                    new RobotProgramExecutionState(programController.state(), programController.diagnostic())));
+        } else {
+            output.putString(PROGRAM_KEY, "");
+            output.putString(PROGRAM_STATE_KEY, RobotProgramStateCodec.encodeBase64(
+                    new RobotProgramExecutionState(dev.powerup.runtime.robot.RobotExecutionState.UNASSIGNED,
+                            "UNASSIGNED")));
+        }
     }
 
     private InteractionResult pickup(Player player) {
@@ -257,7 +433,9 @@ public final class RobotBlockEntity extends BlockEntity {
         }
         final ItemStack stack;
         try {
-            stack = RobotItems.createStack(hardware.snapshot());
+            RobotProgramAssignment assignment = programController == null ? null
+                    : programController.assignment().orElse(null);
+            stack = RobotItems.createStack(hardware.snapshot(), assignment, owner);
         } catch (RuntimeException error) {
             return InteractionResult.FAIL;
         }
@@ -277,11 +455,61 @@ public final class RobotBlockEntity extends BlockEntity {
         return InteractionResult.SUCCESS_SERVER;
     }
 
+    private void initializeProgramming() {
+        movementController = new RobotMovementController(hardware, new LevelMovementWorld(), null, initialPose());
+        adapter.setMovementController(movementController);
+        behaviorController = new RobotBehaviorController(movementController);
+        adapter.setBehaviorController(behaviorController);
+        programController = new RobotProgramController(hardware, adapter, line -> {
+            output.appendLine(line);
+            return true;
+        });
+        programController.activate();
+    }
+
+    private void loadProgramming(ValueInput input) {
+        owner = null;
+        try {
+            owner = input.getString(OWNER_KEY).map(UUID::fromString).orElse(null);
+        } catch (RuntimeException error) {
+            programmingDiagnostic = "OWNER_PERSISTENCE_INVALID";
+        }
+        String encoded = input.getStringOr(PROGRAM_KEY, "");
+        if (encoded.isEmpty()) {
+            return;
+        }
+        try {
+            if (encoded.length() > MAX_ENCODED_PROGRAM_CHARS) {
+                throw new IllegalArgumentException("Robot program assignment is too large");
+            }
+            RobotProgramAssignment assignment = RobotProgramAssignmentCodec.decodeBase64(encoded,
+                    adapter.metadata().supportedCapabilities());
+            RobotProgramExecutionState savedState = RobotProgramStateCodec.decodeBase64(
+                    input.getStringOr(PROGRAM_STATE_KEY, ""));
+            RobotProgramResult result = programController.assign(assignment);
+            if (!result.success()) {
+                throw new IllegalArgumentException("Robot program assignment is incompatible");
+            }
+            if (savedState.state() == dev.powerup.runtime.robot.RobotExecutionState.RUNNING
+                    || savedState.state() == dev.powerup.runtime.robot.RobotExecutionState.PAUSED) {
+                programmingDiagnostic = "INTERRUPTED_EXECUTION";
+            }
+        } catch (RuntimeException error) {
+            programmingDiagnostic = "PROGRAM_PERSISTENCE_INVALID";
+            programController.stop();
+        }
+    }
+
     private void initializeEmpty() {
         energyHandler = new SimpleEnergyHandler(0, 0, 0, 0);
         robotEnergy = new SimpleEnergyHandlerMachineEnergy(energyHandler, 0, 0);
         hardware = null;
         adapter = null;
+        programController = null;
+        movementController = null;
+        behaviorController = null;
+        owner = null;
+        programmingDiagnostic = "";
         persistenceValid = false;
         persistenceDiagnostic = "AWAITING_HARDWARE";
         pickupClaimed = false;
@@ -289,17 +517,55 @@ public final class RobotBlockEntity extends BlockEntity {
     }
 
     private void invalidatePersistence(String diagnostic) {
+        if (programController != null) {
+            programController.remove();
+        }
+        if (movementController != null) {
+            movementController.remove();
+        }
+        if (behaviorController != null) {
+            behaviorController.stop();
+        }
         initializeEmpty();
         persistenceDiagnostic = diagnostic;
         loaded = false;
         invalidateCapabilities();
     }
 
+    private RobotProgramResult control(java.util.function.Supplier<RobotProgramResult> operation, UUID requestingOwner) {
+        if (!isOwner(requestingOwner)) {
+            return RobotProgramResult.fail(requestingOwner == null ? "OWNER_REQUIRED" : "ROBOT_OWNERSHIP_REQUIRED");
+        }
+        if (programController == null) {
+            return RobotProgramResult.fail("ROBOT_UNAVAILABLE");
+        }
+        RobotProgramResult result = operation.get();
+        setChanged();
+        return result;
+    }
+
+    private boolean isOwner(UUID requestingOwner) {
+        return requestingOwner != null && owner != null && owner.equals(requestingOwner);
+    }
+
+    private RobotMovementPose initialPose() {
+        long dimension = getLevel() == null ? 0 : dimensionId(getLevel());
+        return new RobotMovementPose(dimension, getBlockPos().getX(), getBlockPos().getY(), getBlockPos().getZ(),
+                RobotMovementDirection.NORTH);
+    }
+
+    private static long dimensionId(Level level) {
+        return level.dimension().identifier().toString().hashCode() & 0x7fffffffL;
+    }
+
     private void sendStatus(Player player) {
+        String program = programController == null || programController.assignment().isEmpty() ? "none"
+                : programController.assignment().orElseThrow().programId().value();
         player.displayClientMessage(Component.literal(hardware.id() + " | chassis=" + hardware.chassisId()
                 + " | energy=" + hardware.energy().stored() + "/" + hardware.energy().capacity()
                 + " | durability=" + hardware.durability() + "/" + hardware.maxDurability()
-                + " | operational=" + hardware.isOperational()), false);
+                + " | operational=" + hardware.isOperational() + " | program=" + program
+                + (programController == null ? "" : " | state=" + programController.state())), false);
     }
 
     private void syncToClient() {
@@ -313,6 +579,24 @@ public final class RobotBlockEntity extends BlockEntity {
         player.getInventory().add(remaining);
         if (!remaining.isEmpty()) {
             player.drop(remaining, false);
+        }
+    }
+
+    private final class LevelMovementWorld implements RobotMovementWorld {
+        @Override
+        public boolean isLoaded(long dimension, int x, int y, int z) {
+            Level level = getLevel();
+            return level != null && !level.isClientSide() && dimension == dimensionId(level)
+                    && level.isLoaded(new BlockPos(x, y, z));
+        }
+
+        @Override
+        public boolean isSolid(long dimension, int x, int y, int z) {
+            Level level = getLevel();
+            if (!isLoaded(dimension, x, y, z)) {
+                return true;
+            }
+            return level.getBlockState(new BlockPos(x, y, z)).isSolid();
         }
     }
 }

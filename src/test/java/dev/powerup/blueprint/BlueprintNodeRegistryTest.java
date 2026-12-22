@@ -137,11 +137,15 @@ class BlueprintNodeRegistryTest {
                 "powerup:device/energy/state", "powerup:device/energy/extract", "powerup:device/energy/insert",
                 "powerup:device/machine/identity", "powerup:device/machine/inputs", "powerup:device/machine/outputs",
                 "powerup:device/machine/energy", "powerup:device/machine/state", "powerup:device/machine/progress",
-                "powerup:device/machine/start", "powerup:device/machine/stop", "powerup:device/machine/configure");
-        assertEquals(26, definitions.size());
+                "powerup:device/machine/start", "powerup:device/machine/stop", "powerup:device/machine/configure",
+                "powerup:device/robot/status", "powerup:device/robot/hardware", "powerup:device/robot/energy",
+                "powerup:device/robot/lastOperation", "powerup:device/robot/start", "powerup:device/robot/stop",
+                "powerup:device/robot/pause", "powerup:device/robot/resume", "powerup:device/robot/move",
+                "powerup:device/robot/turnLeft", "powerup:device/robot/turnRight");
+        assertEquals(37, definitions.size());
         assertEquals(expected, definitions.stream().map(definition -> definition.typeId().value()).collect(
                 java.util.stream.Collectors.toSet()));
-        assertEquals(26, BlueprintNodeRegistry.withBuiltins().size());
+        assertEquals(37, BlueprintNodeRegistry.withBuiltins().size());
         for (BlueprintNodeTypeDefinition definition : definitions) {
             assertTrue(definition.typeId().isValid());
             assertTrue(definition.typeId().isNamespaced());

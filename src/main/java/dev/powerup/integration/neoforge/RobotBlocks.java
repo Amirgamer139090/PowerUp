@@ -66,6 +66,8 @@ public final class RobotBlocks {
             event.register(Registries.BLOCK_ENTITY_TYPE, ROBOT_ID, () -> robotBlockEntityType);
         } else if (event.getRegistryKey().equals(Registries.DATA_COMPONENT_TYPE)) {
             event.register(Registries.DATA_COMPONENT_TYPE, RobotComponents.HARDWARE_ID, () -> RobotComponents.HARDWARE);
+            event.register(Registries.DATA_COMPONENT_TYPE, RobotComponents.PROGRAM_ID, () -> RobotComponents.PROGRAM);
+            event.register(Registries.DATA_COMPONENT_TYPE, RobotComponents.OWNER_ID, () -> RobotComponents.OWNER);
         }
     }
 

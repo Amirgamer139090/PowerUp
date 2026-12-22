@@ -133,7 +133,7 @@ public final class ComputerTerminalNetwork {
             return;
         }
         try {
-            ComputerShell.Result result = computer.executeShell(payload.command(), workingDirectory);
+            ComputerShell.Result result = computer.executeShell(payload.command(), workingDirectory, player.getUUID());
             WORKING_DIRECTORIES.put(key, result.workingDirectory());
             sendShell(player, computer, result.workingDirectory(), computer.storageUsed(), computer.storageQuota(),
                     result.output(), result.code(), result.success(), result.clearScreen());

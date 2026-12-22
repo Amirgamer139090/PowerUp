@@ -1,5 +1,7 @@
 package dev.powerup.runtime.computer;
 
+import dev.powerup.runtime.robot.RobotComputerService;
+import dev.powerup.runtime.robot.RobotProgramResult;
 import dev.powerup.runtime.computer.os.ComputerOperatingSystem;
 import dev.powerup.runtime.computer.os.OsBuiltinPackageProvider;
 import dev.powerup.runtime.computer.os.OsPackage;
@@ -18,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.function.Supplier;
 
 public final class ComputerShell {
@@ -29,6 +32,7 @@ public final class ComputerShell {
     private final ComputerFileSystem files;
     private final ComputerOperatingSystem operatingSystem;
     private final Supplier<ComputerNetworkService> networkServices;
+    private final Supplier<RobotComputerService> robotServices;
 
     public ComputerShell(ComputerFileSystem files) {
         this(files, null, null);
@@ -40,12 +44,23 @@ public final class ComputerShell {
 
     public ComputerShell(ComputerFileSystem files, ComputerOperatingSystem operatingSystem,
                          Supplier<ComputerNetworkService> networkServices) {
+        this(files, operatingSystem, networkServices, null);
+    }
+
+    public ComputerShell(ComputerFileSystem files, ComputerOperatingSystem operatingSystem,
+                         Supplier<ComputerNetworkService> networkServices,
+                         Supplier<RobotComputerService> robotServices) {
         this.files = Objects.requireNonNull(files, "files");
         this.operatingSystem = operatingSystem;
         this.networkServices = networkServices;
+        this.robotServices = robotServices;
     }
 
     public Result execute(String command, String workingDirectory) {
+        return execute(command, workingDirectory, null);
+    }
+
+    public Result execute(String command, String workingDirectory, UUID owner) {
         final VirtualPath cwd;
         try {
             cwd = VirtualPath.parse(workingDirectory);
@@ -78,6 +93,7 @@ public final class ComputerShell {
                 case "clear" -> clear(cwd, args);
                 case "os" -> os(cwd, args);
                 case "net" -> net(cwd, args);
+                case "robot" -> robot(cwd, args, owner);
                 default -> throw new ShellException("UNKNOWN_COMMAND", "Unsupported shell command");
             };
         } catch (ShellException error) {
@@ -94,7 +110,7 @@ public final class ComputerShell {
     private Result help(VirtualPath cwd, List<String> args) throws ShellException {
         requireCount(args, 0);
         Output output = new Output();
-        output.add("help pwd ls cd mkdir touch cat write append rm rmdir mv cp df stat clear os net");
+        output.add("help pwd ls cd mkdir touch cat write append rm rmdir mv cp df stat clear os net robot");
         output.add("Paths are virtual and server-side. Quote paths containing spaces. Use os help or net help for services.");
         return new Result(true, cwd.value(), output.lines(), false, "OK");
     }
@@ -204,6 +220,62 @@ public final class ComputerShell {
         VirtualEntry entry = files.stat(resolve(cwd, args.getFirst()).value());
         return new Result(true, cwd.value(), List.of((entry.directory() ? "directory" : "file") + " "
                 + entry.path().value() + " size=" + entry.size() + " generation=" + entry.generation()), false, "OK");
+    }
+
+    private Result robot(VirtualPath cwd, List<String> args, UUID owner) throws ShellException {
+        RobotComputerService service = robotServices == null ? null : robotServices.get();
+        if (service == null) {
+            throw new ShellException("ROBOT_UNAVAILABLE", "Robot services are unavailable on this computer");
+        }
+        if (owner == null) {
+            throw new ShellException("OWNER_REQUIRED", "An authenticated terminal owner is required");
+        }
+        if (args.isEmpty()) {
+            return osResult(cwd, List.of("robot list assign start stop pause resume status"));
+        }
+        String action = args.getFirst();
+        List<String> rest = args.subList(1, args.size());
+        try {
+            return switch (action) {
+                case "list" -> {
+                    requireCount(rest, 0);
+                    List<String> robots = service.list(owner);
+                    if (robots.isEmpty()) {
+                        yield osResult(cwd, List.of("robots=0"));
+                    }
+                    yield osResult(cwd, robots);
+                }
+                case "assign" -> {
+                    requireCount(rest, 2);
+                    RobotProgramResult result = service.assign(owner, rest.get(0), rest.get(1));
+                    if (!result.success()) {
+                        throw new ShellException(result.code(), result.diagnostic());
+                    }
+                    yield osResult(cwd, List.of("assigned=" + rest.get(0) + " program=" + rest.get(1)));
+                }
+                case "start", "stop", "pause", "resume", "status" -> {
+                    requireCount(rest, 1);
+                    RobotProgramResult result = switch (action) {
+                        case "start" -> service.start(owner, rest.getFirst());
+                        case "stop" -> service.stop(owner, rest.getFirst());
+                        case "pause" -> service.pause(owner, rest.getFirst());
+                        case "resume" -> service.resume(owner, rest.getFirst());
+                        default -> service.status(owner, rest.getFirst());
+                    };
+                    if (!result.success()) {
+                        throw new ShellException(result.code(), result.diagnostic());
+                    }
+                    yield osResult(cwd, List.of(result.diagnostic()));
+                }
+                case "help" -> {
+                    requireCount(rest, 0);
+                    yield osResult(cwd, List.of("robot list assign start stop pause resume status"));
+                }
+                default -> throw new ShellException("UNKNOWN_ROBOT_COMMAND", "Unsupported robot shell command");
+            };
+        } catch (RuntimeException error) {
+            throw new ShellException("ROBOT_ERROR", "The robot request was rejected");
+        }
     }
 
     private Result net(VirtualPath cwd, List<String> args) throws ShellException {

@@ -1,10 +1,10 @@
 # Robot construction and modular hardware
 
-> **Status (M30):** implemented at the JDK-only contract and NeoForge compilation level. No robot AI, autonomous programming, wireless networking, or second runtime is included. Live Minecraft assembly, placement, pickup, chunk lifecycle, and energy transfer still require in-game verification.
+> **Status (M30/M31):** the M30 construction/deployment contracts and the M31 programming layer are implemented at the JDK-only contract and NeoForge compilation level. M31 reuses the existing Power Up! runtime; no second runtime or wireless networking is included. Actual block translation and live Minecraft assembly, placement, pickup, programming, chunk lifecycle, and energy transfer still require in-game verification. See [Robot programming and deterministic behavior](robot-programming.md).
 
 ## Architecture
 
-M30 adds a platform-independent `dev.powerup.runtime.robot` model and a NeoForge block/item adapter. The world representation is a `powerup:robot` block with a `powerup:robot` item; it is not an entity and has no autonomous movement or AI.
+M30 adds a platform-independent `dev.powerup.runtime.robot` model and a NeoForge block/item adapter. The world representation is a `powerup:robot` block with a `powerup:robot` item; it is not an entity. M31 adds bounded program execution and logical movement/behavior controllers, but actual block translation remains deferred as documented in [Robot programming and deterministic behavior](robot-programming.md).
 
 - `RobotModuleRegistry` contains data-driven chassis and module definitions.
 - `RobotCompatibilityValidator` is the single compatibility decision point for slots, tiers, duplicates, missing parts, weight, tool slots, and energy capacity.
@@ -12,7 +12,7 @@ M30 adds a platform-independent `dev.powerup.runtime.robot` model and a NeoForge
 - `RobotHardware` and `RobotHardwareSnapshot` own stable identity, installed modules, energy, durability, and hardware version.
 - `RobotHardwareSnapshotCodec` and `RobotAssemblySnapshotCodec` provide bounded, versioned, CRC-checked persistence without live Java or Minecraft objects.
 - `RobotDeploymentRegistry` prevents duplicate identities and tracks reserved, loaded, and unloaded deployments.
-- `RobotHardwareDeviceAdapter` is the controlled M31-facing interface. It exposes identity, hardware, energy, durability, and availability through existing safe device values; movement, orientation changes, and item insertion remain unsupported.
+- `RobotHardwareDeviceAdapter` is the controlled device interface. It exposes identity, hardware, energy, durability, availability, program control, and bounded movement/behavior operations through existing safe device values; item insertion and unrestricted world access remain unsupported.
 
 The implementation reuses `MachineEnergy`, `EnergyStore`, NeoForge `SimpleEnergyHandler`, and the existing capability/event patterns. It does not add another VM, compiler, scheduler, inventory system, or energy system.
 
@@ -43,8 +43,8 @@ The robot hardware data component is `powerup:robot_hardware`. It contains a bou
 | `advanced_processor` | 2 | 4 | processor, `ROBOT` | 4,000 execution limit |
 | `basic_battery` | 1 | 3 | energy, `ENERGY` | 2,000 FE, 500 FE/t input/output |
 | `advanced_battery` | 2 | 6 | energy, `ENERGY` | 10,000 FE, 2,000 FE/t input/output |
-| `basic_motor` | 1 | 2 | movement definition only | no movement implemented in M30 |
-| `advanced_motor` | 2 | 4 | movement definition only | no movement implemented in M30 |
+| `basic_motor` | 1 | 2 | movement definition | M31 bounded logical movement; block translation deferred |
+| `advanced_motor` | 2 | 4 | movement definition | M31 bounded logical movement; block translation deferred |
 | `generic_tool_module` | 1 | 1 | tool attachment definition | no functional tool |
 | `advanced_tool_module` | 2 | 2 | tool attachment definition | no functional tool |
 
@@ -76,7 +76,7 @@ The station has a 10,000 FE buffer and 1,000 FE maximum input/output. It must be
 
 ## Security and compatibility
 
-No host filesystem, process, network, reflection, or arbitrary Java access is exposed. Robot capabilities come only from installed module definitions; the host capability system remains authoritative. Existing computers, `.pys` source programs, `.pbc` artifacts, Blueprints, OS packages, wired networking, M22/M28 energy blocks, and M29 machines continue to use their existing implementations. M30 does not register robot movement or tool behavior.
+No host filesystem, process, network, reflection, or arbitrary Java access is exposed. Robot capabilities come only from installed module definitions; the host capability system remains authoritative. Existing computers, `.pys` source programs, `.pbc` artifacts, Blueprints, OS packages, wired networking, M22/M28 energy blocks, and M29 machines continue to use their existing implementations. M31 registers bounded logical movement and program/behavior control; functional tools and actual block translation remain deferred.
 
 ## In-game verification procedure
 

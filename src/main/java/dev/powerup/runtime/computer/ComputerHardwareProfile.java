@@ -14,7 +14,8 @@ import java.util.Set;
 
 public record ComputerHardwareProfile(long cpuInstructionBudget, long ramCapacityBytes, long storageCapacityBytes,
                                       int maxActiveTasks, int schedulerQuantumInstructions, long maxInstructionsPerTick,
-                                      long energyCapacity, long maxEnergyTransfer, Set<Capability> supportedCapabilities) {
+                                      long energyCapacity, long maxEnergyTransfer, Set<Capability> supportedCapabilities)
+        implements RuntimeHardwareProfile {
     private static final Set<Capability> COMPUTER_CAPABILITIES = EnumSet.of(Capability.SYSTEM, Capability.TIME,
             Capability.ENERGY, Capability.MACHINE, Capability.STORAGE, Capability.NETWORK);
 

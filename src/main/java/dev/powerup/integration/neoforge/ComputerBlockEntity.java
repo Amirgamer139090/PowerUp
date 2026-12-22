@@ -26,6 +26,7 @@ import dev.powerup.runtime.computer.SourceProgramManager;
 import dev.powerup.runtime.computer.os.ComputerOperatingSystem;
 import dev.powerup.runtime.computer.os.OsState;
 import dev.powerup.runtime.machine.ProgrammableMachineDeviceAdapter;
+import dev.powerup.runtime.robot.RobotComputerService;
 import dev.powerup.runtime.pbc.PbcModule;
 import dev.powerup.runtime.pbc.PbcVerificationProfile;
 import dev.powerup.runtime.storage.CheckpointStore;
@@ -432,12 +433,24 @@ public final class ComputerBlockEntity extends BlockEntity {
     }
 
     public ComputerShell.Result executeShell(String command, String workingDirectory) {
+        return executeShell(command, workingDirectory, null);
+    }
+
+    public ComputerShell.Result executeShell(String command, String workingDirectory, UUID owner) {
         if (!persistenceValid || runtime.isRemoved()) {
             throw new IllegalStateException("Computer filesystem is unavailable");
         }
-        ComputerShell.Result result = shell.execute(command, workingDirectory);
+        ComputerShell.Result result = shell.execute(command, workingDirectory, owner);
         setChanged();
         return result;
+    }
+
+    public RobotComputerService robotService() {
+        return new ComputerRobotService(this);
+    }
+
+    public LoadedProgram loadProgram(String programId) {
+        return programs.load(StorageIdentifier.of("program", programId));
     }
 
     public SourceCompilationResult compileSource(String path, long expectedSourceRevision,
@@ -704,7 +717,7 @@ public final class ComputerBlockEntity extends BlockEntity {
         this.lifecycle = new ComputerLifecycle(runtime);
         this.operatingSystem = new ComputerOperatingSystem(this.fileSystem, profile, this.runtime, this.lifecycle,
                 value -> this.osApplication = value);
-        this.shell = new ComputerShell(this.fileSystem, this.operatingSystem, this::networkService);
+        this.shell = new ComputerShell(this.fileSystem, this.operatingSystem, this::networkService, this::robotService);
         this.loaded = false;
     }
 

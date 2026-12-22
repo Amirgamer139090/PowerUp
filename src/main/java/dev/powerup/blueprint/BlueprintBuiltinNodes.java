@@ -74,6 +74,40 @@ public final class BlueprintBuiltinNodes {
                 "Configure a programmable machine recipe, speed, or route.", "configureFor",
                 List.of(dataInput("machineId", "str", true), dataInput("key", "str", true),
                         dataInput("value", "str", true))));
+        definitions.add(deviceOperation("powerup:device/robot/status", "Robot status",
+                "Read a robot identity, hardware, and execution state.", "robot", "statusFor",
+                List.of(dataInput("robotId", "str", true)), "dict"));
+        definitions.add(deviceOperation("powerup:device/robot/hardware", "Robot hardware",
+                "Read installed robot modules and durability.", "robot", "hardwareFor",
+                List.of(dataInput("robotId", "str", true)), "dict"));
+        definitions.add(deviceOperation("powerup:device/robot/energy", "Robot energy",
+                "Read robot battery energy and capacity.", "robot", "energyFor",
+                List.of(dataInput("robotId", "str", true)), "list"));
+        definitions.add(deviceOperation("powerup:device/robot/lastOperation", "Robot last operation",
+                "Read the last bounded robot movement result.", "robot", "lastOperationFor",
+                List.of(dataInput("robotId", "str", true)), "dict"));
+        definitions.add(deviceFlowOperation("powerup:device/robot/start", "Start robot program",
+                "Start or resume an assigned robot program.", "robot", "startFor",
+                List.of(dataInput("robotId", "str", true))));
+        definitions.add(deviceFlowOperation("powerup:device/robot/stop", "Stop robot program",
+                "Stop robot program execution.", "robot", "stopFor",
+                List.of(dataInput("robotId", "str", true))));
+        definitions.add(deviceFlowOperation("powerup:device/robot/pause", "Pause robot program",
+                "Pause robot execution without cancelling its task.", "robot", "pauseFor",
+                List.of(dataInput("robotId", "str", true))));
+        definitions.add(deviceFlowOperation("powerup:device/robot/resume", "Resume robot program",
+                "Resume a paused robot task.", "robot", "resumeFor",
+                List.of(dataInput("robotId", "str", true))));
+        definitions.add(deviceFlowOperation("powerup:device/robot/move", "Move robot",
+                "Request one bounded robot movement step.", "robot", "moveFor",
+                List.of(dataInput("robotId", "str", true), dataInput("dx", "int", true),
+                        dataInput("dy", "int", true), dataInput("dz", "int", true))));
+        definitions.add(deviceFlowOperation("powerup:device/robot/turnLeft", "Turn robot left",
+                "Turn a robot left within its movement cooldown.", "robot", "turnLeftFor",
+                List.of(dataInput("robotId", "str", true))));
+        definitions.add(deviceFlowOperation("powerup:device/robot/turnRight", "Turn robot right",
+                "Turn a robot right within its movement cooldown.", "robot", "turnRightFor",
+                List.of(dataInput("robotId", "str", true))));
         definitions.add(definition("powerup:control/branch", "Branch", "Branch execution flow on a boolean.",
                 BlueprintNodeCategory.CONTROL_FLOW, BlueprintNodeBehavior.CONTROL_FLOW,
                 List.of(flowInput("exec-in"), dataInput("condition", "bool", true),
@@ -102,11 +136,18 @@ public final class BlueprintBuiltinNodes {
 
     private static BlueprintNodeTypeDefinition deviceFlowOperation(String typeId, String displayName, String description,
                                                                     String function, List<BlueprintPinDefinition> inputs) {
+        return deviceFlowOperation(typeId, displayName, description, "powerup.machine", function, inputs);
+    }
+
+    private static BlueprintNodeTypeDefinition deviceFlowOperation(String typeId, String displayName, String description,
+                                                                    String module, String function,
+                                                                    List<BlueprintPinDefinition> inputs) {
         List<BlueprintPinDefinition> allInputs = new ArrayList<>();
         allInputs.add(flowInput("exec-in", BlueprintPinDefinitionCardinality.SINGLE));
         allInputs.addAll(inputs);
         return deviceDefinition(typeId, displayName, description, BlueprintNodeCategory.DEVICE,
-                BlueprintNodeBehavior.CONTROL_FLOW, allInputs, List.of(flowOutput("exec-out")), "powerup.machine", function);
+                BlueprintNodeBehavior.CONTROL_FLOW, allInputs, List.of(flowOutput("exec-out")),
+                module.startsWith("powerup.") ? module : "powerup." + module, function);
     }
 
     private static BlueprintNodeTypeDefinition deviceDefinition(String typeId, String displayName, String description,

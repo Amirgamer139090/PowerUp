@@ -116,22 +116,23 @@ public final class DeviceExecutionContext {
         }
         DeviceOperationDefinition operation = definition.orElseThrow();
         boolean targetedMachine = isTargetedMachineOperation(module, function);
-        if (targetedMachine && arguments.size() != operation.parameters().size()) {
+        boolean targetedRobot = isTargetedRobotOperation(module, function);
+        if ((targetedMachine || targetedRobot) && arguments.size() != operation.parameters().size()) {
             return failure(DeviceOperationResult.Status.INVALID_ARGUMENT, "DEVICE_ARGUMENT_COUNT",
                     "Device operation argument count is invalid", true);
         }
         DeviceId effectiveDeviceId = deviceId;
         List<Value> dispatchArguments = arguments;
-        if (targetedMachine) {
+        if (targetedMachine || targetedRobot) {
             if (!(arguments.get(0) instanceof dev.powerup.runtime.StringValue target)) {
-                return failure(DeviceOperationResult.Status.INVALID_ARGUMENT, "DEVICE_MACHINE_TARGET",
-                        "Machine target must be a string", true);
+                return failure(DeviceOperationResult.Status.INVALID_ARGUMENT, "DEVICE_TARGET",
+                        "Target device must be a string", true);
             }
             try {
                 effectiveDeviceId = DeviceId.of(target.value());
             } catch (IllegalArgumentException error) {
-                return failure(DeviceOperationResult.Status.INVALID_ARGUMENT, "DEVICE_MACHINE_TARGET",
-                        "Invalid machine target", true);
+                return failure(DeviceOperationResult.Status.INVALID_ARGUMENT, "DEVICE_TARGET",
+                        "Invalid target device", true);
             }
             dispatchArguments = arguments.subList(1, arguments.size());
         }
@@ -140,20 +141,21 @@ public final class DeviceExecutionContext {
             return failure(DeviceOperationResult.Status.DEVICE_UNAVAILABLE, "DEVICE_UNKNOWN",
                     "Device is not registered", false);
         }
-        if (targetedMachine) {
+        if (targetedMachine || targetedRobot) {
             Optional<DeviceMetadata> sourceMetadata = devices.metadata(deviceId);
             if (sourceMetadata.isEmpty() || sourceMetadata.orElseThrow().state() != DeviceState.AVAILABLE) {
                 return failure(DeviceOperationResult.Status.DEVICE_UNAVAILABLE, "DEVICE_UNAVAILABLE",
                         "Calling device is unavailable", false);
             }
-            if (!sourceMetadata.orElseThrow().supportedCapabilities().contains(Capability.MACHINE)
-                    || !capabilities.grants(deviceId, Capability.MACHINE)) {
+            Capability required = targetedMachine ? Capability.MACHINE : Capability.ROBOT;
+            if (!sourceMetadata.orElseThrow().supportedCapabilities().contains(required)
+                    || !capabilities.grants(deviceId, required)) {
                 return failure(DeviceOperationResult.Status.PERMISSION_DENIED, "DEVICE_PERMISSION_DENIED",
-                        "Machine capability is not granted for the calling device", false);
+                        "Targeting capability is not granted for the calling device", false);
             }
             if (!effectiveDeviceId.equals(deviceId) && !devices.isAssigned(deviceId, effectiveDeviceId)) {
                 return failure(DeviceOperationResult.Status.PERMISSION_DENIED, "DEVICE_NOT_ASSIGNED",
-                        "Machine is not assigned to this device", false);
+                        "Target device is not assigned to this device", false);
             }
         }
         if (!metadata.orElseThrow().apiVersion().matches(operation.apiVersion())
@@ -182,6 +184,9 @@ public final class DeviceExecutionContext {
             if (!machineAdapter.supportsTargetedMachineOperations()) {
                 return DeviceOperationResult.unsupported();
             }
+        }
+        if (targetedRobot && !(adapter.orElseThrow() instanceof RobotDeviceAdapter)) {
+            return DeviceOperationResult.unsupported();
         }
         if (arguments.size() != operation.parameters().size()) {
             return failure(DeviceOperationResult.Status.INVALID_ARGUMENT, "DEVICE_ARGUMENT_COUNT",
@@ -413,6 +418,17 @@ public final class DeviceExecutionContext {
         return switch (function) {
             case "identity", "inputs", "outputs", "energy", "stateFor", "startFor", "stopFor", "progressFor",
                     "configureFor" -> true;
+            default -> false;
+        };
+    }
+
+    private static boolean isTargetedRobotOperation(String module, String function) {
+        if (!"powerup.robot".equals(module)) {
+            return false;
+        }
+        return switch (function) {
+            case "statusFor", "hardwareFor", "energyFor", "orientationFor", "setOrientationFor", "turnLeftFor",
+                    "turnRightFor", "moveFor", "startFor", "stopFor", "pauseFor", "resumeFor", "lastOperationFor" -> true;
             default -> false;
         };
     }
