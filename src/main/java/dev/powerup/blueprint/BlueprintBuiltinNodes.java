@@ -46,6 +46,34 @@ public final class BlueprintBuiltinNodes {
         definitions.add(deviceOperation("powerup:device/energy/insert", "Insert energy",
                 "Insert energy into the computer.", "energy", "insert",
                 List.of(dataInput("amount", "int", true)), "int"));
+        definitions.add(deviceOperation("powerup:device/machine/identity", "Machine identity",
+                "Read a programmable machine identity and status.", "machine", "identity",
+                List.of(dataInput("machineId", "str", true)), "dict"));
+        definitions.add(deviceOperation("powerup:device/machine/inputs", "Machine inputs",
+                "Read a programmable machine input inventory.", "machine", "inputs",
+                List.of(dataInput("machineId", "str", true)), "dict"));
+        definitions.add(deviceOperation("powerup:device/machine/outputs", "Machine outputs",
+                "Read a programmable machine output inventory.", "machine", "outputs",
+                List.of(dataInput("machineId", "str", true)), "dict"));
+        definitions.add(deviceOperation("powerup:device/machine/energy", "Machine energy",
+                "Read a programmable machine energy state.", "machine", "energy",
+                List.of(dataInput("machineId", "str", true)), "list"));
+        definitions.add(deviceOperation("powerup:device/machine/state", "Machine state",
+                "Read a programmable machine lifecycle state.", "machine", "stateFor",
+                List.of(dataInput("machineId", "str", true)), "str"));
+        definitions.add(deviceOperation("powerup:device/machine/progress", "Machine progress",
+                "Read a programmable machine processing progress.", "machine", "progressFor",
+                List.of(dataInput("machineId", "str", true)), "int"));
+        definitions.add(deviceFlowOperation("powerup:device/machine/start", "Start machine",
+                "Start or resume a programmable machine.", "startFor",
+                List.of(dataInput("machineId", "str", true))));
+        definitions.add(deviceFlowOperation("powerup:device/machine/stop", "Stop machine",
+                "Stop a programmable machine and refund reserved inputs.", "stopFor",
+                List.of(dataInput("machineId", "str", true))));
+        definitions.add(deviceFlowOperation("powerup:device/machine/configure", "Configure machine",
+                "Configure a programmable machine recipe, speed, or route.", "configureFor",
+                List.of(dataInput("machineId", "str", true), dataInput("key", "str", true),
+                        dataInput("value", "str", true))));
         definitions.add(definition("powerup:control/branch", "Branch", "Branch execution flow on a boolean.",
                 BlueprintNodeCategory.CONTROL_FLOW, BlueprintNodeBehavior.CONTROL_FLOW,
                 List.of(flowInput("exec-in"), dataInput("condition", "bool", true),
@@ -68,9 +96,26 @@ public final class BlueprintBuiltinNodes {
                                                                 String module, String function,
                                                                 List<BlueprintPinDefinition> inputs, String outputType) {
         List<BlueprintPinDefinition> allInputs = new ArrayList<>(inputs);
-        return definition(typeId, displayName, description, BlueprintNodeCategory.DEVICE, BlueprintNodeBehavior.PURE,
-                allInputs, List.of(dataOutput("result", outputType)),
-                new BlueprintMetadata(Map.of("module", "powerup." + module, "function", function)));
+        return deviceDefinition(typeId, displayName, description, BlueprintNodeCategory.DEVICE, BlueprintNodeBehavior.PURE,
+                allInputs, List.of(dataOutput("result", outputType)), "powerup." + module, function);
+    }
+
+    private static BlueprintNodeTypeDefinition deviceFlowOperation(String typeId, String displayName, String description,
+                                                                    String function, List<BlueprintPinDefinition> inputs) {
+        List<BlueprintPinDefinition> allInputs = new ArrayList<>();
+        allInputs.add(flowInput("exec-in", BlueprintPinDefinitionCardinality.SINGLE));
+        allInputs.addAll(inputs);
+        return deviceDefinition(typeId, displayName, description, BlueprintNodeCategory.DEVICE,
+                BlueprintNodeBehavior.CONTROL_FLOW, allInputs, List.of(flowOutput("exec-out")), "powerup.machine", function);
+    }
+
+    private static BlueprintNodeTypeDefinition deviceDefinition(String typeId, String displayName, String description,
+                                                                 BlueprintNodeCategory category, BlueprintNodeBehavior behavior,
+                                                                 List<BlueprintPinDefinition> inputs,
+                                                                 List<BlueprintPinDefinition> outputs, String module, String function) {
+        return new BlueprintNodeTypeDefinition(BlueprintTypeIdentifier.of(typeId), BlueprintVersion.V1_0, displayName,
+                description, category, behavior, inputs, outputs, BlueprintMetadata.empty(),
+                new BlueprintMetadata(Map.of("module", module, "function", function)));
     }
 
     private static BlueprintNodeTypeDefinition definition(String typeId, String displayName, String description,

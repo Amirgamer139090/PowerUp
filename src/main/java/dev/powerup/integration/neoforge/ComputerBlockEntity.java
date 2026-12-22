@@ -25,6 +25,7 @@ import dev.powerup.runtime.computer.SourceCompilationResult;
 import dev.powerup.runtime.computer.SourceProgramManager;
 import dev.powerup.runtime.computer.os.ComputerOperatingSystem;
 import dev.powerup.runtime.computer.os.OsState;
+import dev.powerup.runtime.machine.ProgrammableMachineDeviceAdapter;
 import dev.powerup.runtime.pbc.PbcModule;
 import dev.powerup.runtime.pbc.PbcVerificationProfile;
 import dev.powerup.runtime.storage.CheckpointStore;
@@ -37,11 +38,14 @@ import dev.powerup.runtime.vm.VmCheckpointProfile;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionResult;
@@ -76,6 +80,7 @@ public final class ComputerBlockEntity extends BlockEntity {
     private CheckpointStore checkpoints;
     private ComputerEnergyHandler energy;
     private ComputerDeviceAdapter adapter;
+    private final Map<String, MachineAttachment> attachedMachines = new TreeMap<>();
     private ComputerRuntime runtime;
     private ComputerLifecycle lifecycle;
     private ComputerOperatingSystem operatingSystem;
@@ -122,6 +127,7 @@ public final class ComputerBlockEntity extends BlockEntity {
             persistenceDiagnostic = "DUPLICATE_DEVICE_ID";
             invalidateCapabilities();
         }
+        refreshMachineAttachments();
         invalidateCapabilities();
     }
 
@@ -132,6 +138,7 @@ public final class ComputerBlockEntity extends BlockEntity {
         if (getLevel() != null && !getLevel().isClientSide()) {
             BlueprintEditorSessions.removeComputer(getLevel().getServer(), deviceId.value());
             ComputerServerRuntime.unregister(this);
+            clearMachineAttachments();
             lifecycle.deactivate();
             operatingSystem.deactivate();
             invalidateCapabilities();
@@ -145,6 +152,7 @@ public final class ComputerBlockEntity extends BlockEntity {
             BlueprintEditorSessions.removeComputer(getLevel().getServer(), deviceId.value());
         }
         ComputerServerRuntime.unregister(this);
+        clearMachineAttachments();
         lifecycle.remove();
         operatingSystem.deactivate();
         super.setRemoved();
@@ -264,6 +272,7 @@ public final class ComputerBlockEntity extends BlockEntity {
         if (getLevel() != null && !getLevel().isClientSide()) {
             BlueprintEditorSessions.removeComputer(getLevel().getServer(), deviceId.value());
         }
+        clearMachineAttachments();
         lifecycle.shutdown();
         operatingSystem.deactivate();
         if (getLevel() != null) {
@@ -361,6 +370,7 @@ public final class ComputerBlockEntity extends BlockEntity {
         }
         try {
             byte[] record = checkpoints.read(StorageIdentifier.of("checkpoint", deviceId.value()));
+            refreshMachineAttachments();
             DeviceRestoreResult result = runtime.restore(record, runtime.installedModule().orElseThrow(),
                     hardware.toVmExecutionProfile(), checkpointProfile());
             if (result.isSuccess()) {
@@ -621,6 +631,60 @@ public final class ComputerBlockEntity extends BlockEntity {
         return ComputerServerRuntime.networkService(this);
     }
 
+    public void refreshMachineAttachments() {
+        if (runtime == null || !isDeviceLoaded() || getLevel() == null || getLevel().isClientSide()
+                || !hardware.supportedCapabilities().contains(Capability.MACHINE)) {
+            clearMachineAttachments();
+            return;
+        }
+        Map<String, ProgrammableMachineBlockEntity> adjacent = new TreeMap<>();
+        for (Direction direction : Direction.values()) {
+            if (level.getBlockEntity(worldPosition.relative(direction))
+                    instanceof ProgrammableMachineBlockEntity machine && machine.isDeviceLoaded()) {
+                adjacent.put(machine.machineId().value(), machine);
+            }
+        }
+        for (String id : new ArrayList<>(attachedMachines.keySet())) {
+            if (!adjacent.containsKey(id)) {
+                runtime.unregisterAttachedDevice(DeviceId.of(id));
+                attachedMachines.remove(id);
+            }
+        }
+        for (Map.Entry<String, ProgrammableMachineBlockEntity> entry : adjacent.entrySet()) {
+            String id = entry.getKey();
+            ProgrammableMachineBlockEntity machine = entry.getValue();
+            ProgrammableMachineDeviceAdapter machineAdapter = machine.deviceAdapter();
+            MachineAttachment current = attachedMachines.get(id);
+            if (current != null && current.machine() == machine && current.adapter() == machineAdapter
+                    && runtime.deviceRegistry().isAssigned(deviceId, DeviceId.of(id))
+                    && runtime.deviceRegistry().metadata(DeviceId.of(id)).isPresent()) {
+                continue;
+            }
+            if (current != null) {
+                runtime.unregisterAttachedDevice(DeviceId.of(id));
+            }
+            if (runtime.registerAttachedDevice(machineAdapter)) {
+                attachedMachines.put(id, new MachineAttachment(machine, machineAdapter));
+            }
+        }
+    }
+
+    public ProgrammableMachineBlockEntity defaultMachine() {
+        if (attachedMachines.size() != 1) {
+            return null;
+        }
+        return attachedMachines.values().iterator().next().machine();
+    }
+
+    public void clearMachineAttachments() {
+        if (runtime != null) {
+            for (String id : attachedMachines.keySet()) {
+                runtime.unregisterAttachedDevice(DeviceId.of(id));
+            }
+        }
+        attachedMachines.clear();
+    }
+
     private void initialize(ComputerHardwareProfile profile, ComputerStorageBackend backend,
                             ComputerEnergyHandler existingEnergy) {
         if (runtime != null) {
@@ -635,6 +699,7 @@ public final class ComputerBlockEntity extends BlockEntity {
         this.checkpoints = new CheckpointStore(storage, profile.toStorageProfile());
         this.energy = existingEnergy == null ? newEnergyHandler(profile, 0) : existingEnergy;
         this.adapter = new ComputerDeviceAdapter(this);
+        this.attachedMachines.clear();
         this.runtime = new ComputerRuntime(deviceId, profile, adapter);
         this.lifecycle = new ComputerLifecycle(runtime);
         this.operatingSystem = new ComputerOperatingSystem(this.fileSystem, profile, this.runtime, this.lifecycle,
@@ -724,5 +789,9 @@ public final class ComputerBlockEntity extends BlockEntity {
         VmCheckpointProfile base = VmCheckpointProfile.defaults();
         return new VmCheckpointProfile(Math.min(base.maxBytes(), hardware.storageCapacityBytes()), base.maxObjects(),
                 base.maxGraphWork());
+    }
+
+    private record MachineAttachment(ProgrammableMachineBlockEntity machine,
+                                     ProgrammableMachineDeviceAdapter adapter) {
     }
 }

@@ -16,5 +16,11 @@
   "block.powerup.hydroelectric_generator": "Hydroelectric Generator",
   "item.powerup.hydroelectric_generator": "Hydroelectric Generator",
   "block.powerup.transformer": "Transformer",
-  "item.powerup.transformer": "Transformer"
+  "item.powerup.transformer": "Transformer",
+  "block.powerup.programmable_processor": "Programmable Processor",
+  "item.powerup.programmable_processor": "Programmable Processor",
+  "block.powerup.programmable_sorter": "Programmable Sorter",
+  "item.powerup.programmable_sorter": "Programmable Sorter",
+  "block.powerup.programmable_fabricator": "Programmable Fabricator",
+  "item.powerup.programmable_fabricator": "Programmable Fabricator"
 }

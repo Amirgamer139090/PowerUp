@@ -1,13 +1,13 @@
 # Power Up! device API and capability contract
 
-> **Status:** the platform-independent device model, capability checks, host adapter interfaces, fixed operation bindings, deterministic test adapter, scheduler integration, storage integration, device checkpoint/restore, and guest-language device access are implemented in `dev.powerup.runtime.device` and `dev.powerup.runtime.vm`. Guest programs can access device APIs through the `powerup` builtin module namespace (for example, `powerup.energy.state()`). The computer block entity adapter also exposes the M27 server-authoritative wired network transport; other world, robot, machine, sensor, and communication-device adapters remain deferred.
+> **Status:** the platform-independent device model, capability checks, host adapter interfaces, fixed operation bindings, deterministic test adapter, scheduler integration, storage integration, device checkpoint/restore, and guest-language device access are implemented in `dev.powerup.runtime.device` and `dev.powerup.runtime.vm`. Guest programs can access device APIs through the `powerup` builtin module namespace (for example, `powerup.energy.state()`). The computer block entity adapter exposes the M27 wired network transport and M29 programmable-machine attachment/delegation; other world, robot, sensor, and communication-device adapters remain deferred.
 
 ## 1. Execution and trust boundary
 
 The implemented host-side path is:
 
 ```text
-DeviceExecutionContext (one scheduler task and one assigned device)
+DeviceExecutionContext (one scheduler task and its assigned device/attachments)
     -> DeviceBindingRegistry (versioned operation definitions)
     -> fixed DeviceOperationDispatcher
     -> explicit host DeviceAdapter interface
@@ -52,7 +52,7 @@ All standard definitions use API version `1.0`. Arguments are positional and val
 | `powerup.system` | `system` | `info()`, `capabilities()`, `program()`, `diagnostics()` |
 | `powerup.time` | `time` | `logicalTime()`, `wait(durationTicks)`, `ticksToMillis(ticks)` |
 | `powerup.energy` | `energy` | `state()`, `extract(amount)`, `insert(amount)`, `transfer(targetDeviceId, amount)` |
-| `powerup.machine` | `machine` | `state()`, `start()`, `stop()`, `progress()`, `configure(key, value)` |
+| `powerup.machine` | `machine` | Legacy `state()`, `start()`, `stop()`, `progress()`, `configure(key, value)`; targeted `identity(machineId)`, `inputs(machineId)`, `outputs(machineId)`, `energy(machineId)`, `stateFor(machineId)`, `startFor(machineId)`, `stopFor(machineId)`, `progressFor(machineId)`, `configureFor(machineId, key, value)` |
 | `powerup.sensor` | `sensor` | `read()` |
 | `powerup.robot` | `robot` | `move(dx, dy, dz)`, `orientation()`, `setOrientation(value)`, `inventory()`, `addItem(item, count)`, `status()` |
 | `powerup.network` | `network` | `send(address, message)`, `receive()`, `address()`, `scan()`, `pending()`, `connected()`; legacy test adapters retain `send(targetDeviceId, payload)` |
@@ -65,7 +65,7 @@ The host interfaces are `SystemDeviceAdapter`, `TimeDeviceAdapter`, `EnergyDevic
 - **System:** returns only device/program metadata and controlled diagnostics. Host environment variables, paths, processes, JVM internals, and arbitrary machine information are forbidden.
 - **Time:** uses scheduler logical time only. `wait` delegates to `Scheduler.waitFor` and returns the absolute logical deadline. It does not use wall-clock time or block a thread. `ticksToMillis` uses the deterministic conversion of 50 milliseconds per logical tick with checked arithmetic.
 - **Energy:** uses signed 64-bit integer energy units. Amounts must be non-negative; extraction/insertion, capacity, and per-transfer limits use exact checked arithmetic. `transfer(targetDeviceId, amount)` checks both source and destination transfer/capacity limits and applies the test adapter's debit and credit together; an invalid transfer changes neither endpoint. The destination must be a distinct registered, available device with a compatible API version, an energy adapter, and an energy grant for the calling program.
-- **Machine:** exposes abstract state, start/stop, progress, and bounded configuration. It does not control a Minecraft machine.
+- **Machine:** exposes bounded lifecycle, identity, inventory, energy, progress, and configuration operations. Targeted calls resolve an assigned adjacent machine and recheck the source grant, target grant, assignment, API version, and availability. Legacy no-argument calls on a computer delegate only when exactly one machine is attached. The adapter does not expose Java or unrestricted Minecraft objects. See [the programmable-machine contract](programmable-machines.md).
 - **Sensor:** returns sensor identity (`sensorId`, `sensorType`), category, numeric value, validity, and sequence metadata. Sampling rate and sequence limits are deterministic. It does not inspect arbitrary world state.
 - **Robot:** uses abstract integer coordinates, orientation, and inventory limits. `status()` returns the device ID, current coordinates, orientation, and last action category. It performs no collision, movement, or world manipulation.
 - **Network:** legacy test adapters use logical device endpoints and bounded text payloads. Computer adapters use scoped wired addresses, explicit text/integer/boolean payloads, bounded outbound/inbox queues, deterministic sequence delivery, TTL, discovery, and partition handling through `WiredNetworkManager`. The legacy `NetworkBus` remains a deterministic in-memory test transport. Neither transport is TCP, UDP, DNS, Internet access, or arbitrary host networking. See [the wired-network contract](wired-network.md).
@@ -99,12 +99,13 @@ Implemented:
 - deterministic test adapter and in-memory network bus;
 - scheduler-time waits, per-task quotas, storage ownership, and device checkpoint/restore;
 - guest-language device access through the `powerup` builtin module namespace, with `LOAD_ATTR` resolution and `CALL` dispatch through the `VmDeviceBridge`;
-- the NeoForge computer adapter (`dev.powerup.integration.neoforge.ComputerDeviceAdapter`), which exposes the `system`, `time`, `energy`, `storage`, and wired `network` domains of a real computer block entity through capability-checked host contexts, plus bounded server-tick execution of the owning scheduler task;
+- the NeoForge computer adapter (`dev.powerup.integration.neoforge.ComputerDeviceAdapter`), which exposes the `system`, `time`, `energy`, `storage`, wired `network`, and legacy attached `machine` domains of a real computer block entity through capability-checked host contexts, plus bounded server-tick execution of the owning scheduler task;
 - deterministic wired topology, scoped addresses, bounded typed packets, TTL/backpressure, discovery, and real-VM network integration;
+- bounded processor, sorter, and fabricator machines with persistent recovery, targeted machine authorization, and shared source/Blueprint VM execution;
 - adversarial tests for permissions, numeric values, host references, quotas, corruption, and restore transactions.
 
 Deferred:
 
 - `import` statement syntax (the `powerup` builtin namespace replaces the need for imports in v1);
-- real robot, energy-network, machine, sensor, storage-device, wireless, and non-wired communication-device implementations;
+- real robot, energy-network, sensor, storage-device, wireless, and non-wired communication-device implementations; item automation for machine inventories is also deferred;
 - world access beyond the computer block entity, host filesystem/network access, threads, executors, asynchronous event queues, and device side-effect recovery.

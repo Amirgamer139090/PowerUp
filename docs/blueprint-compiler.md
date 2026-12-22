@@ -1,6 +1,6 @@
 # Blueprint graph-to-AST compiler
 
-> **Status (M19):** implemented as a deterministic, JDK-only compiler in `dev.powerup.blueprint`. It translates a validated Blueprint graph into the existing `dev.powerup.language.ast.Ast.Program`. It does not define another AST, language, runtime, bytecode format, PBC opcode, UI, or Minecraft/NeoForge dependency.
+> **Status (M19/M29):** implemented as a deterministic, JDK-only compiler in `dev.powerup.blueprint`. It translates a validated Blueprint graph into the existing `dev.powerup.language.ast.Ast.Program`, including device data calls and M29 machine execution-flow calls. It does not define another AST, language, runtime, bytecode format, PBC opcode, UI, or Minecraft/NeoForge dependency.
 
 ## 1. Compilation pipeline
 
@@ -29,7 +29,7 @@ The existing AST-to-PBC compiler and `PbcVerifier` remain separate stages. A suc
 
 ## 2. Supported node semantics
 
-The compiler supports the 12 M18 built-in definitions. Registered custom node types are rejected with `BLUEPRINT_COMPILER_UNSUPPORTED_NODE_TYPE`; the registry remains an open catalog, but this milestone does not invent semantics for custom types.
+The compiler supports the built-in control, constant, math, logic, and registered `powerup:device/` definitions. Other registered custom node types are rejected with `BLUEPRINT_COMPILER_UNSUPPORTED_NODE_TYPE`; device definitions must provide valid module/function metadata. The registry remains an open catalog, but the compiler does not invent semantics for unrelated custom types.
 
 | Node type | Lowering and configuration |
 | --- | --- |
@@ -45,6 +45,8 @@ The compiler supports the 12 M18 built-in definitions. Registered custom node ty
 | `powerup:math/multiply` | Existing binary `*` expression over two integer inputs. |
 | `powerup:math/divide` | Existing floor-division `//` expression, preserving the built-in integer result contract. |
 | `powerup:logic/compare` | Existing comparison expression. Metadata `operator` must be one of `==`, `!=`, `<`, `<=`, `>`, `>=`. |
+| `powerup:device/*` data nodes | Lower to the declared `powerup.*` device call when their output is demanded by data flow. |
+| `powerup:device/machine/start`, `stop`, `configure` | Lower to executable device-call expression statements and continue along the single execution-flow successor. |
 
 Constants are validated and lowered as pure assignments before flow generation. This makes even an unused string or boolean constant deterministic and available to later data-flow resolution. Arithmetic and comparison expressions are generated on demand, using temporary assignments and references rather than reparsing source text.
 
@@ -67,6 +69,7 @@ The supported flow subset is intentionally small:
 
 - Exactly one Entry and one End are required.
 - Entry and Sequence have exactly one outgoing flow successor.
+- Registered device flow nodes, including M29 machine start/stop/configure, have one incoming flow predecessor and exactly one outgoing flow successor; their data inputs are lowered before the call.
 - Branch has exactly one `exec-true` and one `exec-false` successor.
 - End has no outgoing flow and may have multiple incoming paths.
 - Non-End nodes may not have multiple flow predecessors; such joins are rejected as ambiguous.
@@ -78,7 +81,7 @@ Built-in Branch and Sequence flow inputs, like End, use `MULTIPLE` graph cardina
 
 ## 5. AST generation and source mapping
 
-The generator directly constructs the existing AST records: `Program`, `Assignment`, `PassStatement`, `IfStatement`, `Literal`, `Name`, `UnaryExpression`, `BinaryExpression`, and `ComparisonExpression`. It does not generate Python source strings or create a second AST hierarchy.
+The generator directly constructs the existing AST records: `Program`, `Assignment`, `PassStatement`, `ExpressionStatement`, `IfStatement`, `Literal`, `Name`, `AttributeAccess`, `FunctionCall`, `UnaryExpression`, `BinaryExpression`, and `ComparisonExpression`. It does not generate Python source strings or create a second AST hierarchy.
 
 Generated nodes use a deterministic synthetic location convention:
 

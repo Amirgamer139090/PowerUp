@@ -109,6 +109,8 @@ final class BlueprintExecutionFlowAnalyzer {
                         "Sequence node has no execution successor", "node=" + nodeId);
             }
             requireSingleOutput(node, outgoing);
+        } else if (isDeviceFlow(node)) {
+            requireSingleOutput(node, outgoing);
         } else {
             context.fail(BlueprintCompilerDiagnosticCodes.UNSUPPORTED_CONTROL_FLOW,
                     "Unsupported execution-flow node", "node=" + nodeId);
@@ -144,6 +146,11 @@ final class BlueprintExecutionFlowAnalyzer {
                 .filter(pin -> pin.kind() == BlueprintPinKind.EXECUTION_FLOW
                         && pin.direction() == BlueprintPinDirection.OUTPUT)
                 .map(pin -> pin.id().value()).toList();
+    }
+
+    private boolean isDeviceFlow(BlueprintCompilationContext.NodeContext node) {
+        return node.definition().metadata().entries().get("module") != null
+                && node.definition().pins().stream().anyMatch(pin -> pin.kind() == BlueprintPinKind.EXECUTION_FLOW);
     }
 
     private boolean isControl(BlueprintCompilationContext.NodeContext node) {

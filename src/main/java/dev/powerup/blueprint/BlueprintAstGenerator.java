@@ -66,9 +66,36 @@ final class BlueprintAstGenerator {
             case ENTRY, SEQUENCE -> sequence(node, available, depth);
             case END -> path(context.track(new Ast.PassStatement(node.location())));
             case BRANCH -> branch(node, available, depth);
-            default -> context.fail(BlueprintCompilerDiagnosticCodes.UNSUPPORTED_CONTROL_FLOW,
-                    "Unsupported execution-flow node", "node=" + context.value(node.node().id()));
+            default -> deviceFlow(node, available, depth);
         };
+    }
+
+    private List<Ast.Statement> deviceFlow(BlueprintCompilationContext.NodeContext node,
+                                           Map<BlueprintCompilationContext.PinKey, Ast.Name> available, int depth) {
+        String module = node.definition().metadata().entries().get("module");
+        String function = node.definition().metadata().entries().get("function");
+        if (module == null || function == null) {
+            return context.fail(BlueprintCompilerDiagnosticCodes.INVALID_CONFIGURATION,
+                    "Device flow node is missing module or function metadata", "node=" + context.value(node.node().id()));
+        }
+        BlueprintDataFlowGenerator data = new BlueprintDataFlowGenerator(context, available);
+        List<Ast.Expression> arguments = new ArrayList<>();
+        for (BlueprintPinDefinition input : node.definition().inputPins()) {
+            if (input.kind() == BlueprintPinKind.DATA && input.direction() == BlueprintPinDirection.INPUT) {
+                arguments.add(data.resolveInput(node, input, 0));
+            }
+        }
+        List<Ast.Statement> result = new ArrayList<>(data.assignments());
+        result.add(context.track(new Ast.ExpressionStatement(
+                BlueprintAstSupport.deviceCall(module, function, arguments, node.location()), node.location())));
+        BlueprintCompilationContext.FlowEdge edge = onlySuccessor(node);
+        BlueprintCompilationContext.NodeContext next = context.nodesById.get(edge.targetNode());
+        if (next == null) {
+            return context.fail(BlueprintCompilerDiagnosticCodes.INVALID_EXECUTION_PATH,
+                    "Flow successor does not exist", "node=" + context.value(node.node().id()));
+        }
+        result.addAll(generatePath(next, data.available(), depth + 1));
+        return result;
     }
 
     private List<Ast.Statement> sequence(BlueprintCompilationContext.NodeContext node,

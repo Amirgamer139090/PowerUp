@@ -2,7 +2,6 @@ package dev.powerup.runtime.computer.os;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -47,7 +46,7 @@ class OsPackageCodecTest {
                 dev.powerup.runtime.computer.ComputerHardwareProfile.defaults();
         assertTrue(OsPackageValidator.verificationProfile(hardware).grantedCapabilities().contains("system"));
         assertTrue(OsPackageValidator.verificationProfile(hardware).grantedCapabilities().contains("energy"));
-        assertFalse(OsPackageValidator.verificationProfile(hardware).grantedCapabilities().contains("machine"));
+        assertTrue(OsPackageValidator.verificationProfile(hardware).grantedCapabilities().contains("machine"));
         OsPackage incompatible = OsTestFixtures.pkg("future", "1.0.0", new ApiVersion(1, 1), Set.of(),
                 "def main():\n    return 1\n");
         assertThrows(dev.powerup.runtime.storage.StorageException.class,

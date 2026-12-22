@@ -114,19 +114,55 @@ public final class DeviceExecutionContext {
         if (definition.isEmpty()) {
             return DeviceOperationResult.unsupported();
         }
-        Optional<DeviceMetadata> metadata = devices.metadata(deviceId);
+        DeviceOperationDefinition operation = definition.orElseThrow();
+        boolean targetedMachine = isTargetedMachineOperation(module, function);
+        if (targetedMachine && arguments.size() != operation.parameters().size()) {
+            return failure(DeviceOperationResult.Status.INVALID_ARGUMENT, "DEVICE_ARGUMENT_COUNT",
+                    "Device operation argument count is invalid", true);
+        }
+        DeviceId effectiveDeviceId = deviceId;
+        List<Value> dispatchArguments = arguments;
+        if (targetedMachine) {
+            if (!(arguments.get(0) instanceof dev.powerup.runtime.StringValue target)) {
+                return failure(DeviceOperationResult.Status.INVALID_ARGUMENT, "DEVICE_MACHINE_TARGET",
+                        "Machine target must be a string", true);
+            }
+            try {
+                effectiveDeviceId = DeviceId.of(target.value());
+            } catch (IllegalArgumentException error) {
+                return failure(DeviceOperationResult.Status.INVALID_ARGUMENT, "DEVICE_MACHINE_TARGET",
+                        "Invalid machine target", true);
+            }
+            dispatchArguments = arguments.subList(1, arguments.size());
+        }
+        Optional<DeviceMetadata> metadata = devices.metadata(effectiveDeviceId);
         if (metadata.isEmpty()) {
             return failure(DeviceOperationResult.Status.DEVICE_UNAVAILABLE, "DEVICE_UNKNOWN",
                     "Device is not registered", false);
         }
-        DeviceOperationDefinition operation = definition.orElseThrow();
+        if (targetedMachine) {
+            Optional<DeviceMetadata> sourceMetadata = devices.metadata(deviceId);
+            if (sourceMetadata.isEmpty() || sourceMetadata.orElseThrow().state() != DeviceState.AVAILABLE) {
+                return failure(DeviceOperationResult.Status.DEVICE_UNAVAILABLE, "DEVICE_UNAVAILABLE",
+                        "Calling device is unavailable", false);
+            }
+            if (!sourceMetadata.orElseThrow().supportedCapabilities().contains(Capability.MACHINE)
+                    || !capabilities.grants(deviceId, Capability.MACHINE)) {
+                return failure(DeviceOperationResult.Status.PERMISSION_DENIED, "DEVICE_PERMISSION_DENIED",
+                        "Machine capability is not granted for the calling device", false);
+            }
+            if (!effectiveDeviceId.equals(deviceId) && !devices.isAssigned(deviceId, effectiveDeviceId)) {
+                return failure(DeviceOperationResult.Status.PERMISSION_DENIED, "DEVICE_NOT_ASSIGNED",
+                        "Machine is not assigned to this device", false);
+            }
+        }
         if (!metadata.orElseThrow().apiVersion().matches(operation.apiVersion())
                 || !bindings.moduleVersion(module).orElseThrow().matches(operation.apiVersion())) {
             return failure(DeviceOperationResult.Status.DEVICE_UNAVAILABLE, "DEVICE_API_VERSION_MISMATCH",
                     "Device API version is incompatible", false);
         }
         if (!metadata.orElseThrow().supportedCapabilities().contains(operation.capability())
-                || !capabilities.grants(deviceId, operation.capability())) {
+                || !capabilities.grants(effectiveDeviceId, operation.capability())) {
             return failure(DeviceOperationResult.Status.PERMISSION_DENIED, "DEVICE_PERMISSION_DENIED",
                     "Capability is not granted for this operation", false);
         }
@@ -134,10 +170,18 @@ public final class DeviceExecutionContext {
             return failure(DeviceOperationResult.Status.DEVICE_UNAVAILABLE, "DEVICE_UNAVAILABLE",
                     "Device is unavailable", false);
         }
-        var adapter = devices.adapter(deviceId);
+        var adapter = devices.adapter(effectiveDeviceId);
         if (adapter.isEmpty()) {
             return failure(DeviceOperationResult.Status.DEVICE_UNAVAILABLE, "DEVICE_ADAPTER_MISSING",
                     "Device adapter is unavailable", false);
+        }
+        if (targetedMachine) {
+            if (!(adapter.orElseThrow() instanceof MachineDeviceAdapter machineAdapter)) {
+                return DeviceOperationResult.unsupported();
+            }
+            if (!machineAdapter.supportsTargetedMachineOperations()) {
+                return DeviceOperationResult.unsupported();
+            }
         }
         if (arguments.size() != operation.parameters().size()) {
             return failure(DeviceOperationResult.Status.INVALID_ARGUMENT, "DEVICE_ARGUMENT_COUNT",
@@ -237,7 +281,7 @@ public final class DeviceExecutionContext {
         invocationDepth++;
         pendingOperation = true;
         try {
-            DeviceCall call = new DeviceCall(deviceId, programId, module, function, arguments,
+            DeviceCall call = new DeviceCall(effectiveDeviceId, programId, module, function, dispatchArguments,
                     scheduler.statistics().logicalTime(), values);
             DeviceOperationResult result = DeviceOperationDispatcher.dispatch(call, adapter.orElseThrow());
             return complete(operation, result);
@@ -360,6 +404,17 @@ public final class DeviceExecutionContext {
 
     private static boolean isTerminal(TaskStatus status) {
         return status == TaskStatus.COMPLETED || status == TaskStatus.FAILED || status == TaskStatus.CANCELLED;
+    }
+
+    private static boolean isTargetedMachineOperation(String module, String function) {
+        if (!"powerup.machine".equals(module)) {
+            return false;
+        }
+        return switch (function) {
+            case "identity", "inputs", "outputs", "energy", "stateFor", "startFor", "stopFor", "progressFor",
+                    "configureFor" -> true;
+            default -> false;
+        };
     }
 
     private static DeviceOperationResult failure(DeviceOperationResult.Status status, String code, String message,

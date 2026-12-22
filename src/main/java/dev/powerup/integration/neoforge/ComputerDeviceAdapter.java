@@ -13,11 +13,13 @@ import dev.powerup.runtime.device.DeviceMetadata;
 import dev.powerup.runtime.device.DeviceOperationResult;
 import dev.powerup.runtime.device.DeviceState;
 import dev.powerup.runtime.device.EnergyDeviceAdapter;
+import dev.powerup.runtime.device.MachineDeviceAdapter;
 import dev.powerup.runtime.device.NetworkDeviceAdapter;
 import dev.powerup.runtime.device.StorageDeviceAdapter;
 import dev.powerup.runtime.device.WiredNetworkDeviceSupport;
 import dev.powerup.runtime.device.SystemDeviceAdapter;
 import dev.powerup.runtime.device.TimeDeviceAdapter;
+import dev.powerup.runtime.machine.ProgrammableMachineDeviceAdapter;
 import dev.powerup.runtime.computer.ComputerHardwareProfile;
 import dev.powerup.runtime.computer.ComputerNetworkService;
 import dev.powerup.runtime.computer.ComputerProgramReference;
@@ -30,7 +32,7 @@ import java.util.Objects;
 import java.util.Optional;
 
 public final class ComputerDeviceAdapter implements SystemDeviceAdapter, TimeDeviceAdapter, EnergyDeviceAdapter,
-        StorageDeviceAdapter, NetworkDeviceAdapter {
+        StorageDeviceAdapter, NetworkDeviceAdapter, MachineDeviceAdapter {
     private final ComputerBlockEntity computer;
     private final DeviceMetadata metadata;
 
@@ -45,6 +47,11 @@ public final class ComputerDeviceAdapter implements SystemDeviceAdapter, TimeDev
     @Override
     public DeviceMetadata metadata() {
         return metadata;
+    }
+
+    @Override
+    public boolean supportsTargetedMachineOperations() {
+        return false;
     }
 
     @Override
@@ -271,6 +278,70 @@ public final class ComputerDeviceAdapter implements SystemDeviceAdapter, TimeDev
         ComputerNetworkService service = computer.networkService();
         return service == null ? DeviceOperationResult.unsupported()
                 : WiredNetworkDeviceSupport.connected(call, service.manager(), service.scope());
+    }
+
+    @Override
+    public DeviceOperationResult machineState(DeviceCall call) {
+        ProgrammableMachineDeviceAdapter machine = defaultMachine();
+        return machine == null ? machineRequired() : machine.machineState(call);
+    }
+
+    @Override
+    public DeviceOperationResult machineStart(DeviceCall call) {
+        ProgrammableMachineDeviceAdapter machine = defaultMachine();
+        return machine == null ? machineRequired() : machine.machineStart(call);
+    }
+
+    @Override
+    public DeviceOperationResult machineStop(DeviceCall call) {
+        ProgrammableMachineDeviceAdapter machine = defaultMachine();
+        return machine == null ? machineRequired() : machine.machineStop(call);
+    }
+
+    @Override
+    public DeviceOperationResult machineProgress(DeviceCall call) {
+        ProgrammableMachineDeviceAdapter machine = defaultMachine();
+        return machine == null ? machineRequired() : machine.machineProgress(call);
+    }
+
+    @Override
+    public DeviceOperationResult machineConfigure(DeviceCall call) {
+        ProgrammableMachineDeviceAdapter machine = defaultMachine();
+        return machine == null ? machineRequired() : machine.machineConfigure(call);
+    }
+
+    @Override
+    public DeviceOperationResult machineIdentity(DeviceCall call) {
+        ProgrammableMachineDeviceAdapter machine = defaultMachine();
+        return machine == null ? machineRequired() : machine.machineIdentity(call);
+    }
+
+    @Override
+    public DeviceOperationResult machineInputs(DeviceCall call) {
+        ProgrammableMachineDeviceAdapter machine = defaultMachine();
+        return machine == null ? machineRequired() : machine.machineInputs(call);
+    }
+
+    @Override
+    public DeviceOperationResult machineOutputs(DeviceCall call) {
+        ProgrammableMachineDeviceAdapter machine = defaultMachine();
+        return machine == null ? machineRequired() : machine.machineOutputs(call);
+    }
+
+    @Override
+    public DeviceOperationResult machineEnergy(DeviceCall call) {
+        ProgrammableMachineDeviceAdapter machine = defaultMachine();
+        return machine == null ? machineRequired() : machine.machineEnergy(call);
+    }
+
+    private ProgrammableMachineDeviceAdapter defaultMachine() {
+        ProgrammableMachineBlockEntity machine = computer.defaultMachine();
+        return machine == null ? null : machine.deviceAdapter();
+    }
+
+    private static DeviceOperationResult machineRequired() {
+        return DeviceOperationResult.failure(DeviceOperationResult.Status.DEVICE_UNAVAILABLE, "MACHINE_NOT_ATTACHED",
+                "Exactly one adjacent programmable machine is required", false);
     }
 
     private boolean validEnergyAmount(long amount) {

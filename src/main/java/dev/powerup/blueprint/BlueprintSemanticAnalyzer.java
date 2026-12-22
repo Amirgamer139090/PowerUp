@@ -29,7 +29,7 @@ final class BlueprintSemanticAnalyzer {
     private void validateSupportedTypes() {
         for (BlueprintNode node : context.graph.nodes()) {
             context.work();
-            if (!SUPPORTED_TYPES.contains(node.nodeType())) {
+            if (!SUPPORTED_TYPES.contains(node.nodeType()) && !node.nodeType().startsWith("powerup:device/")) {
                 context.fail(BlueprintCompilerDiagnosticCodes.UNSUPPORTED_NODE_TYPE,
                         "Node type is not supported by the Blueprint compiler: " + node.nodeType(),
                         "node=" + context.value(node.id()));
@@ -67,6 +67,15 @@ final class BlueprintSemanticAnalyzer {
                 }
                 case "powerup:control/branch" -> validateBranchInputs(nodeContext);
                 default -> {
+                    if (node.nodeType().startsWith("powerup:device/")) {
+                        String module = nodeContext.definition().metadata().entries().get("module");
+                        String function = nodeContext.definition().metadata().entries().get("function");
+                        if (module == null || !module.startsWith("powerup.") || function == null || function.isBlank()) {
+                            context.fail(BlueprintCompilerDiagnosticCodes.INVALID_CONFIGURATION,
+                                    "Device node requires valid module and function metadata",
+                                    "node=" + context.value(node.id()));
+                        }
+                    }
                 }
             }
             for (BlueprintPinDefinition pin : nodeContext.definition().pins()) {

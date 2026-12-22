@@ -71,7 +71,6 @@ public record BlueprintNodeTypeDefinition(BlueprintTypeIdentifier typeId, Bluepr
         for (BlueprintPinDefinition pin : pins) {
             copy.add(Objects.requireNonNull(pin, name));
         }
-        copy.sort(Comparator.comparing(pin -> pin.id().value()));
         return List.copyOf(copy);
     }
 

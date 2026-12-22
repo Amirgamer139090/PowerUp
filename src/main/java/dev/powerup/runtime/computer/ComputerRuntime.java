@@ -90,6 +90,7 @@ public final class ComputerRuntime {
             return;
         }
         suspendExecution();
+        clearAttachedDevices();
         devices.setState(deviceId, DeviceState.UNAVAILABLE);
         if (state != ComputerRuntimeState.FAULTED) {
             state = ComputerRuntimeState.UNAVAILABLE;
@@ -102,6 +103,7 @@ public final class ComputerRuntime {
             return;
         }
         suspendExecution();
+        clearAttachedDevices();
         devices.remove(deviceId);
         removed = true;
         state = ComputerRuntimeState.REMOVED;
@@ -329,6 +331,37 @@ public final class ComputerRuntime {
 
     public Optional<TaskSnapshot> lastTask() {
         return Optional.ofNullable(lastTask);
+    }
+
+    public boolean registerAttachedDevice(DeviceAdapter adapter) {
+        Objects.requireNonNull(adapter, "adapter");
+        if (removed) {
+            return false;
+        }
+        try {
+            devices.register(adapter);
+        } catch (RuntimeException error) {
+            return false;
+        }
+        try {
+            devices.assign(deviceId, adapter.metadata().id());
+            return true;
+        } catch (RuntimeException error) {
+            devices.detach(adapter.metadata().id());
+            return false;
+        }
+    }
+
+    public void unregisterAttachedDevice(DeviceId id) {
+        Objects.requireNonNull(id, "id");
+        if (devices.isAssigned(deviceId, id)) {
+            devices.unassign(deviceId, id);
+            devices.detach(id);
+        }
+    }
+
+    public void clearAttachedDevices() {
+        devices.detachAssigned(deviceId);
     }
 
     public DeviceRegistry deviceRegistry() {

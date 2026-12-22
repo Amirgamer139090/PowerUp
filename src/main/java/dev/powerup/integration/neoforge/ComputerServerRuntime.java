@@ -128,6 +128,7 @@ public final class ComputerServerRuntime {
             return;
         }
         for (ComputerBlockEntity computer : new ArrayList<>(computers.computers)) {
+            computer.refreshMachineAttachments();
             if (computer.getLevel() != null) {
                 computers.networks.setNodeAvailable(scope(computer.getLevel()), computer.deviceId(),
                         computer.networkAvailable());

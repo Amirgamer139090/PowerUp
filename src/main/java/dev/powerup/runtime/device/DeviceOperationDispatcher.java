@@ -93,6 +93,15 @@ final class DeviceOperationDispatcher {
             case "stop" -> machine.machineStop(call);
             case "progress" -> machine.machineProgress(call);
             case "configure" -> machine.machineConfigure(call);
+            case "identity" -> machine.machineIdentity(call);
+            case "inputs" -> machine.machineInputs(call);
+            case "outputs" -> machine.machineOutputs(call);
+            case "energy" -> machine.machineEnergy(call);
+            case "stateFor" -> machine.machineState(call);
+            case "startFor" -> machine.machineStart(call);
+            case "stopFor" -> machine.machineStop(call);
+            case "progressFor" -> machine.machineProgress(call);
+            case "configureFor" -> machine.machineConfigure(call);
             default -> DeviceOperationResult.unsupported();
         };
     }

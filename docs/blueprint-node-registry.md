@@ -1,6 +1,6 @@
 # Blueprint node registry and pin types
 
-> **Status (M18–M21):** immutable node/pin definitions, a deterministic concurrent node registry, explicit pin compatibility rules, a built-in declarative catalog (including device operation nodes), registry-aware graph validation, and the M19 graph-to-AST compiler are implemented in the JDK-only `dev.powerup.blueprint` package. Device operation nodes lower to `powerup.*` attribute-access calls that execute through the secure VM device bridge. No UI, serialization format, PBC change, or Minecraft/NeoForge dependency is included in the Blueprint package itself.
+> **Status (M18–M21/M29):** immutable node/pin definitions, a deterministic concurrent node registry, explicit pin compatibility rules, a built-in declarative catalog (including device operation and M29 machine flow nodes), registry-aware graph validation, and the M19 graph-to-AST compiler are implemented in the JDK-only `dev.powerup.blueprint` package. Device operation nodes lower to `powerup.*` attribute-access calls that execute through the secure VM device bridge. No UI, serialization format, PBC change, or Minecraft/NeoForge dependency is included in the Blueprint package itself.
 
 ## 1. Architecture and pipeline
 
@@ -23,7 +23,7 @@ M17's `BlueprintGraphValidator` remains the default structural validator. M18 ad
 - immutable input and output `BlueprintPinDefinition` lists;
 - a bounded configuration schema and extensibility metadata.
 
-The configuration schema is a bounded equivalent represented by `BlueprintMetadata`: entries map configuration field names to data type identifiers. Node metadata is also a bounded string map. Definitions sort pins deterministically, reject duplicate pin definition IDs, and do not contain executable code or host object references. Node types are not a closed enum; categories and behavior classifications are small extensible enums, while type identifiers are open strings.
+The configuration schema is a bounded equivalent represented by `BlueprintMetadata`: entries map configuration field names to data type identifiers. Node metadata is also a bounded string map. Definitions keep input/output declaration order for positional device calls and sort the combined pin catalog deterministically, reject duplicate pin definition IDs, and do not contain executable code or host object references. Node types are not a closed enum; categories and behavior classifications are small extensible enums, while type identifiers are open strings.
 
 ## 3. Pin definitions versus graph-instance pins
 
@@ -88,7 +88,7 @@ Definitions remain registered for the registry's lifetime. A future versioned re
 
 ## 7. Built-in node catalog
 
-`BlueprintBuiltinNodes` provides 17 declarative definitions, all version 1.0:
+`BlueprintBuiltinNodes` provides 26 declarative definitions, all version 1.0:
 
 | Type identifier | Purpose |
 | --- | --- |
@@ -109,8 +109,17 @@ Definitions remain registered for the registry's lifetime. A future versioned re
 | `powerup:device/energy/state` | Get energy state (returns list) |
 | `powerup:device/energy/extract` | Extract energy (int input, returns int) |
 | `powerup:device/energy/insert` | Insert energy (int input, returns int) |
+| `powerup:device/machine/identity` | Read targeted machine identity/status (returns dict) |
+| `powerup:device/machine/inputs` | Read targeted machine inputs (returns dict) |
+| `powerup:device/machine/outputs` | Read targeted machine outputs (returns dict) |
+| `powerup:device/machine/energy` | Read targeted machine energy (returns list) |
+| `powerup:device/machine/state` | Read targeted machine state (returns string) |
+| `powerup:device/machine/progress` | Read targeted machine progress (returns int) |
+| `powerup:device/machine/start` | Execution-flow targeted machine start |
+| `powerup:device/machine/stop` | Execution-flow targeted machine stop/refund |
+| `powerup:device/machine/configure` | Execution-flow targeted machine configuration |
 
-Device operation nodes carry `module` and `function` metadata that the graph-to-AST compiler lowers to the corresponding `powerup.*` attribute-access call (for example, `powerup.energy.state()`). These definitions are declarative; the registry never executes them. M19 lowers the supported built-ins into the existing AST as documented in [the compiler contract](blueprint-compiler.md). Built-in data outputs use `MULTIPLE` cardinality for fan-out, and Branch/Sequence/End flow inputs use `MULTIPLE` so structural validation can represent joins and cycles for the compiler's stricter semantic diagnostics. Custom definitions retain their declared cardinality rules.
+Device operation nodes carry `module` and `function` metadata that the graph-to-AST compiler lowers to the corresponding `powerup.*` attribute-access call (for example, `powerup.energy.state()`). M29 machine start/stop/configure nodes additionally carry execution-flow pins and lower to executable expression statements rather than unused pure outputs. These definitions are declarative; the registry never executes them. M19 lowers the supported built-ins into the existing AST as documented in [the compiler contract](blueprint-compiler.md). Built-in data outputs use `MULTIPLE` cardinality for fan-out, and Branch/Sequence/End flow inputs use `MULTIPLE` so structural validation can represent joins and cycles for the compiler's stricter semantic diagnostics. Custom definitions retain their declared cardinality rules.
 
 ## 8. Registry-aware graph validation
 
