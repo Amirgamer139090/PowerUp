@@ -13,6 +13,9 @@ import dev.powerup.runtime.storage.StorageBackend;
 import dev.powerup.runtime.storage.StorageException;
 import dev.powerup.runtime.storage.StorageIdentifier;
 import dev.powerup.runtime.storage.StorageMetadata;
+import dev.powerup.runtime.network.NetworkPos;
+import dev.powerup.runtime.network.NetworkScope;
+import dev.powerup.runtime.network.WiredNetworkManager;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -29,6 +32,8 @@ public final class TestDeviceAdapter implements SystemDeviceAdapter, TimeDeviceA
     private final DeviceMetadata metadata;
     private final DeviceRegistry networkRegistry;
     private final NetworkBus networkBus;
+    private WiredNetworkManager wiredNetwork;
+    private NetworkScope wiredScope;
     private final StorageBackend storage;
     private final PersistentDataProfile dataProfile;
     private long energyStored = 500;
@@ -76,6 +81,16 @@ public final class TestDeviceAdapter implements SystemDeviceAdapter, TimeDeviceA
         this.networkBus = Objects.requireNonNull(networkBus, "networkBus");
         this.storage = storage;
         this.dataProfile = Objects.requireNonNull(dataProfile, "dataProfile");
+    }
+
+    public TestDeviceAdapter(DeviceMetadata metadata, WiredNetworkManager wiredNetwork, NetworkScope wiredScope,
+                             NetworkPos position) {
+        this(metadata, null, null);
+        this.wiredNetwork = Objects.requireNonNull(wiredNetwork, "wiredNetwork");
+        this.wiredScope = Objects.requireNonNull(wiredScope, "wiredScope");
+        if (metadata.supportedCapabilities().contains(Capability.NETWORK)) {
+            this.wiredNetwork.registerNode(wiredScope, metadata.id(), position, metadata.resourceProfile(), true);
+        }
     }
 
     public static DeviceMetadata defaultMetadata(DeviceId id) {
@@ -430,7 +445,15 @@ public final class TestDeviceAdapter implements SystemDeviceAdapter, TimeDeviceA
     }
 
     @Override
+    public boolean networkAddressBased() {
+        return wiredNetwork != null;
+    }
+
+    @Override
     public DeviceOperationResult networkSend(DeviceCall call) {
+        if (wiredNetwork != null) {
+            return WiredNetworkDeviceSupport.send(call, wiredNetwork, wiredScope);
+        }
         if (networkRegistry == null) {
             return DeviceOperationResult.unsupported();
         }
@@ -470,6 +493,9 @@ public final class TestDeviceAdapter implements SystemDeviceAdapter, TimeDeviceA
 
     @Override
     public DeviceOperationResult networkReceive(DeviceCall call) {
+        if (wiredNetwork != null) {
+            return WiredNetworkDeviceSupport.receive(call, wiredNetwork, wiredScope);
+        }
         NetworkMessage message = networkBus.receive(metadata.id());
         if (message == null) {
             return DeviceOperationResult.success(NoneValue.INSTANCE);
@@ -479,6 +505,30 @@ public final class TestDeviceAdapter implements SystemDeviceAdapter, TimeDeviceA
         put(call, result, "payload", call.values().string(message.payload()));
         put(call, result, "sequence", call.values().integer(message.sequence()));
         return DeviceOperationResult.success(result);
+    }
+
+    @Override
+    public DeviceOperationResult networkAddress(DeviceCall call) {
+        return wiredNetwork == null ? DeviceOperationResult.unsupported()
+                : WiredNetworkDeviceSupport.address(call, wiredNetwork, wiredScope);
+    }
+
+    @Override
+    public DeviceOperationResult networkScan(DeviceCall call) {
+        return wiredNetwork == null ? DeviceOperationResult.unsupported()
+                : WiredNetworkDeviceSupport.scan(call, wiredNetwork, wiredScope);
+    }
+
+    @Override
+    public DeviceOperationResult networkPending(DeviceCall call) {
+        return wiredNetwork == null ? DeviceOperationResult.unsupported()
+                : WiredNetworkDeviceSupport.pending(call, wiredNetwork, wiredScope);
+    }
+
+    @Override
+    public DeviceOperationResult networkConnected(DeviceCall call) {
+        return wiredNetwork == null ? DeviceOperationResult.unsupported()
+                : WiredNetworkDeviceSupport.connected(call, wiredNetwork, wiredScope);
     }
 
     @Override

@@ -15,6 +15,7 @@ import dev.powerup.runtime.computer.ComputerHardwareProfile;
 import dev.powerup.runtime.computer.ComputerHardwareProfileCodec;
 import dev.powerup.runtime.computer.ComputerLifecycle;
 import dev.powerup.runtime.computer.ComputerLifecycleState;
+import dev.powerup.runtime.computer.ComputerNetworkService;
 import dev.powerup.runtime.computer.ComputerProgramReference;
 import dev.powerup.runtime.computer.ComputerRuntime;
 import dev.powerup.runtime.computer.ComputerRuntimeResult;
@@ -608,6 +609,18 @@ public final class ComputerBlockEntity extends BlockEntity {
         return loaded && persistenceValid && !runtime.isRemoved() && getLevel() != null && !getLevel().isClientSide();
     }
 
+    public boolean networkAvailable() {
+        return isDeviceLoaded() && hardware.supportedCapabilities().contains(Capability.NETWORK) && hasPower()
+                && runtime.deviceRegistry().metadata(deviceId)
+                .map(metadata -> metadata.state() == DeviceState.AVAILABLE
+                        && metadata.supportedCapabilities().contains(Capability.NETWORK))
+                .orElse(false);
+    }
+
+    public ComputerNetworkService networkService() {
+        return ComputerServerRuntime.networkService(this);
+    }
+
     private void initialize(ComputerHardwareProfile profile, ComputerStorageBackend backend,
                             ComputerEnergyHandler existingEnergy) {
         if (runtime != null) {
@@ -626,7 +639,7 @@ public final class ComputerBlockEntity extends BlockEntity {
         this.lifecycle = new ComputerLifecycle(runtime);
         this.operatingSystem = new ComputerOperatingSystem(this.fileSystem, profile, this.runtime, this.lifecycle,
                 value -> this.osApplication = value);
-        this.shell = new ComputerShell(this.fileSystem, this.operatingSystem);
+        this.shell = new ComputerShell(this.fileSystem, this.operatingSystem, this::networkService);
         this.loaded = false;
     }
 

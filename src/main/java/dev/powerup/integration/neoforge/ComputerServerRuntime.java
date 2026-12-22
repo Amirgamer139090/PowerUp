@@ -1,12 +1,19 @@
 package dev.powerup.integration.neoforge;
 
 import dev.powerup.PowerUpMod;
+import dev.powerup.runtime.computer.ComputerNetworkService;
+import dev.powerup.runtime.device.Capability;
+import dev.powerup.runtime.network.NetworkPos;
+import dev.powerup.runtime.network.NetworkScope;
+import dev.powerup.runtime.network.WiredNetworkManager;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.level.Level;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.capabilities.Capabilities;
@@ -52,7 +59,7 @@ public final class ComputerServerRuntime {
         ServerComputers computers = SERVERS.computeIfAbsent(server, ignored -> new ServerComputers());
         for (ComputerBlockEntity existing : computers.computers) {
             if (existing == computer) {
-                return true;
+                return registerNetwork(computers, computer);
             }
             if (existing.deviceId().equals(computer.deviceId())) {
                 return false;
@@ -60,6 +67,10 @@ public final class ComputerServerRuntime {
         }
         computers.computers.add(computer);
         computers.computers.sort(Comparator.comparing(entity -> entity.deviceId().value()));
+        if (!registerNetwork(computers, computer)) {
+            computers.computers.remove(computer);
+            return false;
+        }
         return true;
     }
 
@@ -72,6 +83,7 @@ public final class ComputerServerRuntime {
         SourceEditorNetwork.removeComputer(computer.deviceId().value());
         ServerComputers computers = SERVERS.get(computer.getLevel().getServer());
         if (computers != null) {
+            computers.networks.removeNode(scope(computer.getLevel()), computer.deviceId());
             computers.computers.removeIf(existing -> existing == computer);
             if (computers.computers.isEmpty()) {
                 computers.schedule.reset();
@@ -79,9 +91,50 @@ public final class ComputerServerRuntime {
         }
     }
 
+    public static ComputerNetworkService networkService(ComputerBlockEntity computer) {
+        if (computer == null || computer.getLevel() == null || computer.getLevel().getServer() == null
+                || !computer.hardware().supportedCapabilities().contains(Capability.NETWORK)) {
+            return null;
+        }
+        ServerComputers computers = SERVERS.get(computer.getLevel().getServer());
+        if (computers == null) {
+            return null;
+        }
+        return new ComputerNetworkService(computers.networks, scope(computer.getLevel()), computer.deviceId());
+    }
+
+    private static boolean registerNetwork(ServerComputers computers, ComputerBlockEntity computer) {
+        if (!computer.hardware().supportedCapabilities().contains(Capability.NETWORK)) {
+            return true;
+        }
+        NetworkScope scope = null;
+        try {
+            scope = scope(computer.getLevel());
+            computers.networks.registerNode(scope, computer.deviceId(), position(computer.getBlockPos()),
+                    computer.hardware().toDeviceResourceProfile(), true);
+            computers.networks.setNodeAvailable(scope, computer.deviceId(), computer.networkAvailable());
+            return true;
+        } catch (RuntimeException error) {
+            if (scope != null) {
+                computers.networks.removeNode(scope, computer.deviceId());
+            }
+            return false;
+        }
+    }
+
     private static void tick(MinecraftServer server) {
         ServerComputers computers = SERVERS.get(server);
-        if (computers == null || computers.computers.isEmpty()) {
+        if (computers == null) {
+            return;
+        }
+        for (ComputerBlockEntity computer : new ArrayList<>(computers.computers)) {
+            if (computer.getLevel() != null) {
+                computers.networks.setNodeAvailable(scope(computer.getLevel()), computer.deviceId(),
+                        computer.networkAvailable());
+            }
+        }
+        computers.networks.tick(server.getTickCount());
+        if (computers.computers.isEmpty()) {
             return;
         }
         List<ComputerBlockEntity> snapshot = new ArrayList<>(computers.computers);
@@ -112,12 +165,49 @@ public final class ComputerServerRuntime {
         for (ComputerBlockEntity computer : computers.computers) {
             computer.serverShutdown();
         }
+        computers.networks.clear();
         computers.computers.clear();
         computers.schedule.reset();
+    }
+
+    public static void registerCable(Level level, BlockPos pos) {
+        if (level == null || level.isClientSide() || pos == null) {
+            return;
+        }
+        MinecraftServer server = level.getServer();
+        if (server == null) {
+            return;
+        }
+        ServerComputers computers = SERVERS.computeIfAbsent(server, ignored -> new ServerComputers());
+        computers.networks.registerCable(scope(level), position(pos));
+    }
+
+    public static void unregisterCable(Level level, BlockPos pos) {
+        if (level == null || level.isClientSide() || pos == null) {
+            return;
+        }
+        ServerComputers computers = SERVERS.get(level.getServer());
+        if (computers != null) {
+            computers.networks.removeCable(scope(level), position(pos));
+        }
+    }
+
+    private static NetworkScope scope(Level level) {
+        MinecraftServer server = level.getServer();
+        String world = server == null ? "world" : server.getWorldData().getLevelName();
+        if (world == null || world.isBlank()) {
+            world = "world";
+        }
+        return NetworkScope.of(world, level.dimension().identifier().toString());
+    }
+
+    private static NetworkPos position(BlockPos pos) {
+        return NetworkPos.of(pos.getX(), pos.getY(), pos.getZ());
     }
 
     private static final class ServerComputers {
         private final List<ComputerBlockEntity> computers = new ArrayList<>();
         private final ComputerTickSchedule schedule = new ComputerTickSchedule();
+        private final WiredNetworkManager networks = new WiredNetworkManager();
     }
 }

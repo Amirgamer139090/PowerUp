@@ -1,13 +1,13 @@
 # NeoForge integration
 
-> **Status (M16/M20/M22/M23/M24/M25/M26/M26.1):** implemented and verified by JUnit tests at the contract level. The computer block, coal generator, energy cable, battery, block entities, registration, energy handlers, storage backend, tick scheduler, computer lifecycle/terminal, virtual filesystem/shell, native source editor, replaceable OS layer, built-in OS package distribution, and Blueprint editor payloads/screens compile against Minecraft Java Edition 1.21.11 / NeoForge 21.11.48. No Minecraft server launch or in-game/GameTest verification has been performed in this environment; see [Known limitations](#known-limitations-and-deferred-work).
+> **Status (M16/M20/M22/M23/M24/M25/M26/M26.1/M27):** implemented and verified by JUnit tests at the contract level. The computer block, coal generator, energy cable, network cable, battery, block entities, registration, energy handlers, storage backend, tick scheduler, computer lifecycle/terminal, virtual filesystem/shell, native source editor, replaceable OS layer, built-in OS package distribution, wired networking, and Blueprint editor payloads/screens compile against Minecraft Java Edition 1.21.11 / NeoForge 21.11.48. No Minecraft server launch or in-game/GameTest verification has been performed in this environment; see [Known limitations](#known-limitations-and-deferred-work).
 
 ## 1. Layer boundaries
 
 Three layers are kept separate:
 
-- **Layer A — platform-independent runtime.** `dev.powerup.language`, `dev.powerup.compiler`, `dev.powerup.runtime.*` (including the `dev.powerup.runtime.computer` package) use only JDK APIs. They do not import Minecraft or NeoForge classes. `ComputerHardwareProfile`, `ComputerHardwareProfileCodec`, `ComputerProgramReference`, `ComputerRuntimeState`, `ComputerRuntimeResult`, `ComputerRuntime`, `ComputerLifecycle`, `ComputerLifecycleState`, `ComputerOutputBuffer`, and `dev.powerup.runtime.computer.os` implement hardware profiles, computer session management, the public lifecycle, bounded terminal output, and the replaceable OS layer without any platform dependency.
-- **Layer B — NeoForge integration.** `dev.powerup.integration.neoforge` owns block/item/block-entity registration, block-entity persistence, the server tick hook, device registration, the energy capability, the computer host device adapter, and Blueprint editor sessions/payloads. `dev.powerup.integration.neoforge.client` owns only the client screen and client payload handler. All Minecraft/NeoForge imports are confined to these integration packages.
+- **Layer A — platform-independent runtime.** `dev.powerup.language`, `dev.powerup.compiler`, `dev.powerup.runtime.*` (including the `dev.powerup.runtime.computer` and `dev.powerup.runtime.network` packages) use only JDK APIs. They do not import Minecraft or NeoForge classes. `ComputerHardwareProfile`, `ComputerHardwareProfileCodec`, `ComputerProgramReference`, `ComputerRuntimeState`, `ComputerRuntimeResult`, `ComputerRuntime`, `ComputerLifecycle`, `ComputerLifecycleState`, `ComputerOutputBuffer`, and `dev.powerup.runtime.computer.os` implement hardware profiles, computer session management, the public lifecycle, bounded terminal output, and the replaceable OS layer without any platform dependency.
+- **Layer B — NeoForge integration.** `dev.powerup.integration.neoforge` owns block/item/block-entity registration, block-entity persistence, the server tick hook, device registration, the energy capability, the computer host device adapter, wired cable registration/topology hooks, and Blueprint editor sessions/payloads. `dev.powerup.integration.neoforge.client` owns only the client screen and client payload handler. All Minecraft/NeoForge imports are confined to these integration packages.
 - **Layer C — in-game devices.** The `powerup:computer` block and its block entity are the first physical device. Guest programs never receive Java or Minecraft objects; every interaction passes through the M15 device API, capability checks, quotas, and `DeviceExecutionContext`.
 
 ## 2. Registration and the computer block
@@ -22,6 +22,8 @@ Assets and data included: blockstate, block/item models, English names, and a bl
 
 `ComputerServerRuntime` registers the block entity's energy capability through `Capabilities.Energy.BLOCK` and subscribes to `ServerTickEvent.Post`, `ServerStoppingEvent`, and `ServerStoppedEvent`.
 
+`NetworkBlocks` separately registers the `powerup:network_cable` block, block item, and block entity type with its blockstate, models, English names, and loot table. Network cables do not use the energy capability or energy cable registration.
+
 ## 3. Device identity and lifecycle
 
 - A computer receives a stable ID `computer-<UUID>` when the block entity is created. The ID is persisted in block-entity NBT (`PowerUpDeviceId`); coordinates are never used as identity.
@@ -30,7 +32,7 @@ Assets and data included: blockstate, block/item models, English names, and a bl
 - `RUNNING` means a scheduler task is active. A task in a logical device wait maps to `WAITING` while its scheduler remains alive. Power loss cancels and releases the task and enters power-suspended `WAITING`; restoring power returns to `READY` and requires an explicit Run/Restart, never an unsafe frame resume. `ERROR` contains guest-safe diagnostics and also releases failed task resources.
 - Invalid transitions are rejected without changing the graph or scheduler. Stopping releases scheduler/runtime resources. Runtime and host failures become `ERROR` rather than crashing Minecraft.
 - `onLoad` activates the runtime and registers the block entity in `ComputerServerRuntime`. Duplicate registration with the same device ID is rejected and the device is marked unavailable with diagnostic `DUPLICATE_DEVICE_ID`.
-- `onChunkUnloaded` records interrupted execution, unregisters the computer, and deactivates its runtime (`CHUNK_UNLOADED`). The block entity and its persisted state are retained; unloading is not destruction.
+- `onChunkUnloaded` records interrupted execution, unregisters the computer and its wired node, and deactivates its runtime (`CHUNK_UNLOADED`). The block entity and its persisted state are retained; unloading is not destruction. Network cable block entities likewise unregister on chunk unload.
 - `setRemoved` unregisters the computer and permanently removes its device (`REMOVED`). Stale adapters and execution contexts can no longer operate.
 - Server stopping/stopped events unregister all computers of that server and stop running tasks. The per-server registry is then dropped, so unloaded worlds are not retained indefinitely.
 - Capability caches are invalidated with the block entity's NeoForge `invalidateCapabilities()` on load, unload, removal, and shutdown so stale energy capabilities cannot be used.
@@ -44,7 +46,7 @@ Assets and data included: blockstate, block/item models, English names, and a bl
 - `storageCapacityBytes` — mapped to `StorageProfile`, `DeviceResourceProfile`, and `DeviceQuota`;
 - `maxActiveTasks` and `schedulerQuantumInstructions` / `maxInstructionsPerTick` — mapped to `SchedulerProfile`;
 - `energyCapacity` and `maxEnergyTransfer` — bounded by `Integer.MAX_VALUE` and used by the energy handler;
-- `supportedCapabilities` — a subset of `system`, `time`, `energy`, and `storage`.
+- `supportedCapabilities` — a subset of `system`, `time`, `energy`, `storage`, and `network`; profiles without `network` remain default-deny.
 
 Invalid or excessive values are rejected with `IllegalArgumentException`. `ComputerHardwareProfileCodec` provides bounded, versioned, CRC-checked serialization for NBT storage. Hardware profiles reuse the existing runtime resource and scheduler profiles; no second accounting system was introduced. M16 runs one installed PBC program and one scheduler task per computer with entrypoint `main`.
 
@@ -67,6 +69,7 @@ The M20 Blueprint Compile action uses the same installation path after the serve
 - Device waits request the VM's existing yield at the next instruction boundary. The scheduler leaves the task in `WAITING` instead of requeueing it during the same cycle, including when a quantum is large enough to finish the remaining program.
 - Failures are isolated per computer: a runtime exception during a computer's tick stops that computer and records `SERVER_FAILURE` without affecting others.
 - No disk I/O occurs in the tick path. Storage is an in-memory backend persisted through block-entity NBT at normal chunk save time; checkpoint writes are explicit host actions, not tick work.
+- M27 refreshes availability only for already-registered computers and advances wired packet TTLs. Cable topology is rebuilt on registration/removal/availability changes, not by a full-world scan each tick.
 
 ## 7. Energy model
 
@@ -88,7 +91,7 @@ All three blocks persist their energy state through block-entity NBT and use the
 
 ## 8. Persistence and recovery
 
-Block-entity NBT persists: stable device ID, hardware profile (base64 + CRC codec), device lifecycle state, energy, installed program reference, device-owned storage, and the Blueprint editor owner UUID. Optional M23 keys `PowerUpLifecycleState` and `PowerUpExecutionInterrupted` record recovery metadata only; they never restore a live task. The optional M26 `PowerUpOsApplication` boolean distinguishes an OS application reference from a user `ProgramRepository` reference during reload; old saves default it to false. Blueprint graphs use separate bounded `BPG1` records in the existing computer storage backend under `data/blueprint/<graphId>`. It never serializes adapters, schedulers, VM sessions, editor sessions, terminal output buffers, or other live host objects.
+Block-entity NBT persists: stable device ID, hardware profile (base64 + CRC codec), device lifecycle state, energy, installed program reference, device-owned storage, and the Blueprint editor owner UUID. Optional M23 keys `PowerUpLifecycleState` and `PowerUpExecutionInterrupted` record recovery metadata only; they never restore a live task. The optional M26 `PowerUpOsApplication` boolean distinguishes an OS application reference from a user `ProgramRepository` reference during reload; old saves default it to false. Blueprint graphs use separate bounded `BPG1` records in the existing computer storage backend under `data/blueprint/<graphId>`. It never serializes adapters, schedulers, VM sessions, editor sessions, terminal output buffers, wired packet queues, or other live host objects. Wired topology is reconstructed from loaded block entities; stable computer identity is the only network identity persisted.
 
 `ComputerStorageBackend` implements the existing `StorageBackend` contract in memory with generations, per-record and whole-store CRCs, quotas, pagination, and bounded serialization (`PCDS`, version 1). It is serialized into NBT with a size budget; malformed, outdated, or corrupted data is rejected safely and marks the computer unavailable rather than trusting permissions or state. Program and checkpoint records reuse the M14 `ProgramRepository` / `CheckpointStore` formats; the storage format is not duplicated. M24 `ComputerFileSystem` stores ordinary virtual records below `data/vfs/` and maps `/programs/*.pbc` to the same verified program records. M26 OS package slots and active metadata use the same VFS below `/system/os`, with atomic generation-checked replacement and no live OS or VM objects serialized; see [the virtual filesystem contract](../runtime/virtual-filesystem.md) and [the OS contract](../runtime/operating-system.md).
 
@@ -110,6 +113,7 @@ Recovery rules:
 - M25 adds a source mode to the same terminal with `.pys` files under `/programs`, bounded editing/highlighting, staged diagnostics, revision-checked saves, and verified `.pbc` publication. Its separate `computer_source_request` / `computer_source_sync` payloads preserve the existing terminal and shell protocols. See [the source editor contract](../runtime/source-editor.md).
 - M26 adds the JDK-only replaceable OS layer beside the existing lifecycle. Its boot/recovery states and OS package slots are persisted through the existing computer storage under `/system/os`; the server-side shell exposes `os info`, `os status`, `os inspect`, install/upgrade, recovery, reboot, shutdown, restart, and controlled launch commands. OS applications use the same `ComputerRuntime`, scheduler, VM, and capability checks. See [the OS contract](../runtime/operating-system.md).
 - M26.1 adds the fixed built-in package `builtin:powerup-basic`, loaded only from the mod-JAR resource `/data/powerup/os/powerup-basic.pkg` with bounded reads and a pinned SHA-256. Use `os install builtin:powerup-basic` in the server-side shell; expected output is `installed=powerup-basic version=1.0.0`. The sample has no required device capabilities and its `main` returns `0` when launched with `os launch`. Unknown built-in IDs and arbitrary resource/host paths are rejected; path-based package commands remain unchanged.
+- M27 adds the dedicated `powerup:network_cable` block and server-authoritative wired topology. The shell exposes `net status`, `net address`, `net scan`, and `net pending`; guest programs use `powerup.network.address`, `connected`, `scan`, `send`, `receive`, and `pending` through the existing capability-checked device bridge. See [the wired-network contract](../runtime/wired-network.md) for addresses, packet limits, and in-game test steps.
 - The terminal refreshes status every ten client ticks. Output contains lifecycle diagnostics and primitive return values; the language's existing builtin set is unchanged, so no new `print` builtin or source editor is introduced in M23. The M24 command input, bounded history, scrollback, working directory, and storage usage are presentation only.
 - The editor uses bounded custom request/sync payloads, not a container menu. Every editor request is checked against the active server session, computer identity, position, distance, owner, and storage generation. The server independently validates and compiles graphs; no client-provided PBC, capability grants, or runtime references are accepted.
 - See [the Blueprint editor guide](../blueprint-editor.md) for the screen, wire, persistence, and security contracts.
@@ -122,7 +126,7 @@ Recovery rules:
 - Stale adapters/contexts are rejected after removal, unload, or shutdown; duplicate device IDs are rejected.
 - Serialized state is bounded, CRC-checked, and revalidated; live host objects are never persisted or exposed.
 - Blueprint request/sync payloads are size-bounded, server sessions are revision-checked, and graph compilation/persistence is server-authoritative.
-- No guest import syntax, `LOAD_ATTR` binding, real network transport, host filesystem access, reflection, or arbitrary Java execution was added.
+- No guest import syntax, host filesystem access, reflection, arbitrary Java execution, Internet access, sockets, DNS, HTTP, or wireless networking was added. Wired networking remains behind the existing `LOAD_ATTR`/capability bridge and server-authoritative topology.
 
 ## 11. Testing
 
@@ -137,6 +141,8 @@ JUnit tests (no Minecraft launch required):
 - `SourceProgramManagerTest`, `SourceRuntimeIntegrationTest`, and `SourceEditorProtocolTest` — source CRUD/persistence, stale revisions, failed-compile preservation, hardware limits, real-VM execution, and payload bounds.
 - `OsPackageCodecTest` and `ComputerOperatingSystemTest` — OS package integrity, boot/recovery, atomic replacement and descriptor failure, quotas, isolation, persistence, shell commands, real VM launch, and existing source-program compatibility.
 - `OsBuiltinPackageProviderTest` and the built-in workflow tests — fixed-resource lookup, deterministic regeneration, unknown-ID rejection, integrity/bounds failures, compatibility validation, path-based compatibility, built-in install/upgrade/isolation, and server-side shell launch.
+- `WiredNetworkManagerTest` — cable topology, discovery, partitions/reconnection, typed packets, ordering, TTL, backpressure, validation, isolation, identity, capability denial, and restart behavior.
+- `WiredNetworkRuntimeIntegrationTest` and `ComputerNetworkShellTest` — real compiler/scheduler/VM network calls, bidirectional computer messaging, all public network operations, capability denial, and bounded shell diagnostics.
 - `ComputerStorageBackendTest` — storage round trips, generations, quotas, corruption, and listing.
 - `ComputerEnergyHandlerTest` — energy transactions, capacity limits, and zero-energy behavior.
 - `ComputerTickScheduleTest` — per-tick bound and round-robin fairness.
@@ -146,16 +152,16 @@ The test source set inherits the main output and NeoForge configurations so inte
 
 ## 12. Known limitations and deferred work
 
-Implemented: computer block/item/block entity, persistent identity and state, hardware profiles, transactional energy, bounded round-robin server-tick scheduling, in-memory/NBT storage, explicit checkpoints, the M23 lifecycle/terminal, saved-program selection, shared direct/Blueprint execution, server-authoritative run/stop/status interaction, the M24 isolated virtual filesystem/shell, the M25 native source editor, and the M26 replaceable OS boot/package/install/recovery layer.
+Implemented: computer block/item/block entity, persistent identity and state, hardware profiles, transactional energy, bounded round-robin server-tick scheduling, in-memory/NBT storage, explicit checkpoints, the M23 lifecycle/terminal, saved-program selection, shared direct/Blueprint execution, server-authoritative run/stop/status interaction, the M24 isolated virtual filesystem/shell, the M25 native source editor, the M26 replaceable OS boot/package/install/recovery layer, and the M27 wired cable/network API contract.
 
 Deferred or unverified:
 
-- No actual Minecraft server launch or GameTest was run; in-game terminal/shell/source-editor/OS rendering, packet delivery, filesystem interaction, clipboard behavior, OS installation/recovery, and computer interaction are unverified.
+- No actual Minecraft server launch or GameTest was run; in-game terminal/shell/source-editor/OS rendering, packet delivery, filesystem interaction, clipboard behavior, OS installation/recovery, wired cable placement/removal/chunk lifecycle, and computer interaction are unverified.
 - Existing guest device calls remain subject to the language/PBC contracts and capability checks; M23 does not add a new device API or weaken those checks.
 - One selected program and one scheduler task per computer; M26 provides a minimal replaceable OS layer, not a complete desktop OS or graphical application manager. The M25 source editor requires saved source before compile/run and does not include drag selection or horizontal scrolling. Terminal output shows lifecycle diagnostics and primitive return values, not a new `print` builtin.
 - Blueprint graphs use a 16,000-byte network/persistence payload limit and a persistent single-owner/read-only model; there is no owner-transfer UI or general ACL.
 - Storage is in-memory plus NBT; there is no asynchronous or background disk persistence.
-- No real network transport, robots, machines, sensors, or energy networks.
+- Wired networking is implemented at the contract level but has no live Minecraft verification; Internet, wireless, robots, machines, sensors, and energy networks remain unimplemented. The M26 `OS_NOT_READY` result before asynchronous boot completes is intentional and covered by a regression test; live OS launch still requires verification after `READY`.
 - Hardware profiles are guest execution budgets, not physical hardware simulation.
 
 ## 13. Adding future device types

@@ -54,8 +54,13 @@ class OsPackageCodecTest {
                 () -> OsPackageValidator.validate(incompatible, hardware));
         OsPackage unsupported = OsTestFixtures.pkg("capability", "1.0.0", ApiVersion.V1_0,
                 Set.of(dev.powerup.runtime.device.Capability.NETWORK), "def main():\n    return 1\n");
+        dev.powerup.runtime.computer.ComputerHardwareProfile withoutNetwork =
+                new dev.powerup.runtime.computer.ComputerHardwareProfile(100_000, 4_194_304, 1_048_576, 4, 100,
+                        10_000, 10_000, 1_000, Set.of(dev.powerup.runtime.device.Capability.SYSTEM,
+                        dev.powerup.runtime.device.Capability.TIME, dev.powerup.runtime.device.Capability.ENERGY,
+                        dev.powerup.runtime.device.Capability.STORAGE));
         assertThrows(dev.powerup.runtime.storage.StorageException.class,
-                () -> OsPackageValidator.validate(unsupported, hardware));
+                () -> OsPackageValidator.validate(unsupported, withoutNetwork));
         assertThrows(dev.powerup.runtime.storage.StorageException.class,
                 () -> OsPackageValidator.validate(OsTestFixtures.invalidPbc("broken"), hardware));
         assertTrue(OsPackageValidator.validate(OsTestFixtures.pkg("valid", "1.0.0"), hardware) != null);

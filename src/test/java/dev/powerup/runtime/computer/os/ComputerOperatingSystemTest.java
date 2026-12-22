@@ -247,6 +247,18 @@ class ComputerOperatingSystemTest {
     }
 
     @Test
+    void launchBeforeBootIsExplicitlyNotReadyAndWorksAfterBoot() {
+        Fixture fixture = new Fixture(defaultProfile());
+        fixture.os.install(OsTestFixtures.pkg("readiness", "1.0.0"));
+        ComputerRuntimeResult early = fixture.os.launchApplication();
+        assertFalse(early.isSuccess());
+        assertEquals("OS_NOT_READY", early.code());
+        fixture.boot();
+        assertTrue(fixture.os.isReady());
+        assertTrue(fixture.os.launchApplication().isSuccess());
+    }
+
+    @Test
     void builtInInstallRejectsUnknownAndAlreadyInstalledPackages() {
         Fixture fixture = new Fixture(defaultProfile());
         ComputerShell shell = new ComputerShell(fixture.files, fixture.os);

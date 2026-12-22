@@ -26,7 +26,7 @@ A direct child named `/programs/<programId>.pbc` maps to the existing `program/<
 
 The server-side shell supports:
 
-`help`, `pwd`, `ls`, `cd`, `mkdir`, `touch`, `cat`, `write`, `append`, `rm`, `rmdir`, `mv`, `cp`, `df`, `stat`, and `clear`.
+`help`, `pwd`, `ls`, `cd`, `mkdir`, `touch`, `cat`, `write`, `append`, `rm`, `rmdir`, `mv`, `cp`, `df`, `stat`, `clear`, `os`, and `net`. The `os` and `net` service contracts are documented in [the OS guide](operating-system.md) and [the wired-network guide](wired-network.md).
 
 The parser supports single/double quotes, backslash escapes, and spaces in paths. Commands, argument counts, output lines, line lengths, and client history are bounded. Newlines, command chaining, redirection, command substitution, and host-command syntax are rejected; no host shell or process is invoked. `cat` accepts bounded UTF-8 text and reports binary input instead of dumping arbitrary bytes.
 

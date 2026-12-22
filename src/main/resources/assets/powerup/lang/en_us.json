@@ -5,6 +5,8 @@
   "item.powerup.coal_generator": "Coal Generator",
   "block.powerup.energy_cable": "Energy Cable",
   "item.powerup.energy_cable": "Energy Cable",
+  "block.powerup.network_cable": "Network Cable",
+  "item.powerup.network_cable": "Network Cable",
   "block.powerup.battery": "Battery",
   "item.powerup.battery": "Battery"
 }

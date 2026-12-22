@@ -16,7 +16,7 @@ public record ComputerHardwareProfile(long cpuInstructionBudget, long ramCapacit
                                       int maxActiveTasks, int schedulerQuantumInstructions, long maxInstructionsPerTick,
                                       long energyCapacity, long maxEnergyTransfer, Set<Capability> supportedCapabilities) {
     private static final Set<Capability> COMPUTER_CAPABILITIES = EnumSet.of(Capability.SYSTEM, Capability.TIME,
-            Capability.ENERGY, Capability.STORAGE);
+            Capability.ENERGY, Capability.STORAGE, Capability.NETWORK);
 
     public ComputerHardwareProfile {
         if (cpuInstructionBudget <= 0 || cpuInstructionBudget > 1_000_000_000L
@@ -42,7 +42,8 @@ public record ComputerHardwareProfile(long cpuInstructionBudget, long ramCapacit
 
     public static ComputerHardwareProfile defaults() {
         return new ComputerHardwareProfile(100_000, 4_194_304, 1_048_576, 4, 100, 10_000,
-                10_000, 1_000, Set.of(Capability.SYSTEM, Capability.TIME, Capability.ENERGY, Capability.STORAGE));
+                10_000, 1_000, Set.of(Capability.SYSTEM, Capability.TIME, Capability.ENERGY, Capability.STORAGE,
+                        Capability.NETWORK));
     }
 
     public VmExecutionProfile toVmExecutionProfile() {

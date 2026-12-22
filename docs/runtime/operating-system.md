@@ -90,6 +90,8 @@ os install builtin:powerup-basic
 
 Expected shell output is `installed=powerup-basic version=1.0.0`. After `os reboot`, the OS reaches `READY`; `os launch` returns `launch=OK`, and the existing VM emits `return=0`. These are contract-level expectations, not a claim of live Minecraft verification.
 
+Installation and upgrade intentionally restart the bounded boot process. Calling `os launch` before the bootloader and system services reach `READY` returns `OS_NOT_READY`; this is an explicit asynchronous-boot result, not a request to bypass boot. After the normal ticks, `os status` reports `READY`, and launch succeeds. A regression test covers both the early result and the post-boot launch. Live Minecraft verification of this timing remains pending.
+
 `os launch` decodes the installed package's verified PBC and installs it through `ComputerRuntime` with the declared entry point. It then uses the existing lifecycle and scheduler. Launching an OS application uses the existing single selected-program runtime slot; it does not delete or overwrite the user's stored `.pys`, `.pbc`, or Blueprint records. An optional backward-compatible `PowerUpOsApplication` NBT marker distinguishes an OS application reference from a user repository reference during reload; OS application revisions come from the validated package slot rather than the user repository. Stop, restart, and shutdown requests use the existing lifecycle and release scheduler resources safely.
 
 ## 6. Security and compatibility

@@ -5,6 +5,7 @@ import dev.powerup.runtime.computer.os.OsBuiltinPackageProvider;
 import dev.powerup.runtime.computer.os.OsPackage;
 import dev.powerup.runtime.computer.os.OsPackageCodec;
 import dev.powerup.runtime.computer.os.OsPackageStore;
+import dev.powerup.runtime.network.NetworkNodeInfo;
 import dev.powerup.runtime.storage.ComputerFileSystem;
 import dev.powerup.runtime.storage.StorageException;
 import dev.powerup.runtime.storage.StorageQuota;
@@ -17,6 +18,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Supplier;
 
 public final class ComputerShell {
     public static final int MAX_COMMAND_CHARS = 1_024;
@@ -26,14 +28,21 @@ public final class ComputerShell {
 
     private final ComputerFileSystem files;
     private final ComputerOperatingSystem operatingSystem;
+    private final Supplier<ComputerNetworkService> networkServices;
 
     public ComputerShell(ComputerFileSystem files) {
-        this(files, null);
+        this(files, null, null);
     }
 
     public ComputerShell(ComputerFileSystem files, ComputerOperatingSystem operatingSystem) {
+        this(files, operatingSystem, null);
+    }
+
+    public ComputerShell(ComputerFileSystem files, ComputerOperatingSystem operatingSystem,
+                         Supplier<ComputerNetworkService> networkServices) {
         this.files = Objects.requireNonNull(files, "files");
         this.operatingSystem = operatingSystem;
+        this.networkServices = networkServices;
     }
 
     public Result execute(String command, String workingDirectory) {
@@ -68,6 +77,7 @@ public final class ComputerShell {
                 case "stat" -> stat(cwd, args);
                 case "clear" -> clear(cwd, args);
                 case "os" -> os(cwd, args);
+                case "net" -> net(cwd, args);
                 default -> throw new ShellException("UNKNOWN_COMMAND", "Unsupported shell command");
             };
         } catch (ShellException error) {
@@ -84,8 +94,8 @@ public final class ComputerShell {
     private Result help(VirtualPath cwd, List<String> args) throws ShellException {
         requireCount(args, 0);
         Output output = new Output();
-        output.add("help pwd ls cd mkdir touch cat write append rm rmdir mv cp df stat clear os");
-        output.add("Paths are virtual and server-side. Quote paths containing spaces. Use os help for OS commands.");
+        output.add("help pwd ls cd mkdir touch cat write append rm rmdir mv cp df stat clear os net");
+        output.add("Paths are virtual and server-side. Quote paths containing spaces. Use os help or net help for services.");
         return new Result(true, cwd.value(), output.lines(), false, "OK");
     }
 
@@ -194,6 +204,55 @@ public final class ComputerShell {
         VirtualEntry entry = files.stat(resolve(cwd, args.getFirst()).value());
         return new Result(true, cwd.value(), List.of((entry.directory() ? "directory" : "file") + " "
                 + entry.path().value() + " size=" + entry.size() + " generation=" + entry.generation()), false, "OK");
+    }
+
+    private Result net(VirtualPath cwd, List<String> args) throws ShellException {
+        ComputerNetworkService service = networkServices == null ? null : networkServices.get();
+        if (service == null) {
+            throw new ShellException("NETWORK_UNAVAILABLE", "Wired networking is not available on this computer");
+        }
+        if (args.isEmpty()) {
+            return osResult(cwd, service.status());
+        }
+        String action = args.getFirst();
+        List<String> rest = args.subList(1, args.size());
+        try {
+            return switch (action) {
+                case "help" -> {
+                    requireCount(rest, 0);
+                    yield osResult(cwd, List.of("net status address scan pending"));
+                }
+                case "status" -> {
+                    requireCount(rest, 0);
+                    yield osResult(cwd, service.status());
+                }
+                case "address" -> {
+                    requireCount(rest, 0);
+                    String address = service.address();
+                    yield osResult(cwd, List.of("address=" + (address.isEmpty() ? "none" : address)));
+                }
+                case "scan" -> {
+                    requireCount(rest, 0);
+                    Output output = new Output();
+                    List<NetworkNodeInfo> nodes = service.scan();
+                    if (nodes.isEmpty()) {
+                        output.add("nodes=0");
+                    } else {
+                        for (NetworkNodeInfo node : nodes) {
+                            output.add("node=" + node.nodeId().value() + " address=" + node.address().value());
+                        }
+                    }
+                    yield osResult(cwd, output.lines());
+                }
+                case "pending" -> {
+                    requireCount(rest, 0);
+                    yield osResult(cwd, List.of("pending=" + service.pending()));
+                }
+                default -> throw new ShellException("UNKNOWN_NET_COMMAND", "Unsupported network shell command");
+            };
+        } catch (RuntimeException error) {
+            throw new ShellException("NETWORK_ERROR", "The network diagnostic request was rejected");
+        }
     }
 
     private Result os(VirtualPath cwd, List<String> args) throws ShellException {

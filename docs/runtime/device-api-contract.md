@@ -1,6 +1,6 @@
 # Power Up! device API and capability contract
 
-> **Status:** the platform-independent device model, capability checks, host adapter interfaces, fixed operation bindings, deterministic test adapter, scheduler integration, storage integration, device checkpoint/restore, and guest-language device access are implemented in `dev.powerup.runtime.device` and `dev.powerup.runtime.vm`. Guest programs can access device APIs through the `powerup` builtin module namespace (for example, `powerup.energy.state()`). No Minecraft, NeoForge, world, robot, machine, sensor, network-transport, or other real device adapter is implemented beyond the computer block entity adapter.
+> **Status:** the platform-independent device model, capability checks, host adapter interfaces, fixed operation bindings, deterministic test adapter, scheduler integration, storage integration, device checkpoint/restore, and guest-language device access are implemented in `dev.powerup.runtime.device` and `dev.powerup.runtime.vm`. Guest programs can access device APIs through the `powerup` builtin module namespace (for example, `powerup.energy.state()`). The computer block entity adapter also exposes the M27 server-authoritative wired network transport; other world, robot, machine, sensor, and communication-device adapters remain deferred.
 
 ## 1. Execution and trust boundary
 
@@ -55,7 +55,7 @@ All standard definitions use API version `1.0`. Arguments are positional and val
 | `powerup.machine` | `machine` | `state()`, `start()`, `stop()`, `progress()`, `configure(key, value)` |
 | `powerup.sensor` | `sensor` | `read()` |
 | `powerup.robot` | `robot` | `move(dx, dy, dz)`, `orientation()`, `setOrientation(value)`, `inventory()`, `addItem(item, count)`, `status()` |
-| `powerup.network` | `network` | `send(targetDeviceId, payload)`, `receive()` |
+| `powerup.network` | `network` | `send(address, message)`, `receive()`, `address()`, `scan()`, `pending()`, `connected()`; legacy test adapters retain `send(targetDeviceId, payload)` |
 | `powerup.storage` | `storage` | `read(key)`, `write(key, value)`, `delete(key)`, `list(prefix)` |
 
 The host interfaces are `SystemDeviceAdapter`, `TimeDeviceAdapter`, `EnergyDeviceAdapter`, `MachineDeviceAdapter`, `SensorDeviceAdapter`, `RobotDeviceAdapter`, `NetworkDeviceAdapter`, and `StorageDeviceAdapter`. Their default methods return `UNSUPPORTED`; an adapter implements only the domains it actually supports. `DeviceOperationDispatcher` uses a fixed module/function switch, not reflection or arbitrary method lookup.
@@ -68,7 +68,7 @@ The host interfaces are `SystemDeviceAdapter`, `TimeDeviceAdapter`, `EnergyDevic
 - **Machine:** exposes abstract state, start/stop, progress, and bounded configuration. It does not control a Minecraft machine.
 - **Sensor:** returns sensor identity (`sensorId`, `sensorType`), category, numeric value, validity, and sequence metadata. Sampling rate and sequence limits are deterministic. It does not inspect arbitrary world state.
 - **Robot:** uses abstract integer coordinates, orientation, and inventory limits. `status()` returns the device ID, current coordinates, orientation, and last action category. It performs no collision, movement, or world manipulation.
-- **Network:** uses logical device endpoints and bounded payloads. `send` revalidates the target's availability, API version, network adapter, exposure, and calling-program grant before delivery. `NetworkBus` is a deterministic in-memory test transport with FIFO delivery and sequence numbers. It is not TCP, UDP, DNS, Internet access, or a real communication adapter.
+- **Network:** legacy test adapters use logical device endpoints and bounded text payloads. Computer adapters use scoped wired addresses, explicit text/integer/boolean payloads, bounded outbound/inbox queues, deterministic sequence delivery, TTL, discovery, and partition handling through `WiredNetworkManager`. The legacy `NetworkBus` remains a deterministic in-memory test transport. Neither transport is TCP, UDP, DNS, Internet access, or arbitrary host networking. See [the wired-network contract](wired-network.md).
 - **Storage:** keys are resolved below the calling program's own `data/<programId>/...` namespace. Guest-supplied absolute paths, traversal, other namespaces, and other programs' keys are rejected. Reads/writes use `PersistentDataCodec`; replacements use the M14 generation-checked atomic storage protocol.
 
 ## 5. Runtime quotas and failures
@@ -99,11 +99,12 @@ Implemented:
 - deterministic test adapter and in-memory network bus;
 - scheduler-time waits, per-task quotas, storage ownership, and device checkpoint/restore;
 - guest-language device access through the `powerup` builtin module namespace, with `LOAD_ATTR` resolution and `CALL` dispatch through the `VmDeviceBridge`;
-- the NeoForge computer adapter (`dev.powerup.integration.neoforge.ComputerDeviceAdapter`), which exposes the `system`, `time`, `energy`, and `storage` domains of a real computer block entity through capability-checked host contexts, plus bounded server-tick execution of the owning scheduler task;
+- the NeoForge computer adapter (`dev.powerup.integration.neoforge.ComputerDeviceAdapter`), which exposes the `system`, `time`, `energy`, `storage`, and wired `network` domains of a real computer block entity through capability-checked host contexts, plus bounded server-tick execution of the owning scheduler task;
+- deterministic wired topology, scoped addresses, bounded typed packets, TTL/backpressure, discovery, and real-VM network integration;
 - adversarial tests for permissions, numeric values, host references, quotas, corruption, and restore transactions.
 
 Deferred:
 
 - `import` statement syntax (the `powerup` builtin namespace replaces the need for imports in v1);
-- real robot, energy-network, machine, sensor, storage-device, and communication-device implementations;
+- real robot, energy-network, machine, sensor, storage-device, wireless, and non-wired communication-device implementations;
 - world access beyond the computer block entity, host filesystem/network access, threads, executors, asynchronous event queues, and device side-effect recovery.

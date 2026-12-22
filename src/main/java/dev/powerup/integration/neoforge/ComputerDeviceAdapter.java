@@ -13,10 +13,13 @@ import dev.powerup.runtime.device.DeviceMetadata;
 import dev.powerup.runtime.device.DeviceOperationResult;
 import dev.powerup.runtime.device.DeviceState;
 import dev.powerup.runtime.device.EnergyDeviceAdapter;
+import dev.powerup.runtime.device.NetworkDeviceAdapter;
 import dev.powerup.runtime.device.StorageDeviceAdapter;
+import dev.powerup.runtime.device.WiredNetworkDeviceSupport;
 import dev.powerup.runtime.device.SystemDeviceAdapter;
 import dev.powerup.runtime.device.TimeDeviceAdapter;
 import dev.powerup.runtime.computer.ComputerHardwareProfile;
+import dev.powerup.runtime.computer.ComputerNetworkService;
 import dev.powerup.runtime.computer.ComputerProgramReference;
 import dev.powerup.runtime.storage.PersistentDataCodec;
 import dev.powerup.runtime.storage.StorageException;
@@ -27,7 +30,7 @@ import java.util.Objects;
 import java.util.Optional;
 
 public final class ComputerDeviceAdapter implements SystemDeviceAdapter, TimeDeviceAdapter, EnergyDeviceAdapter,
-        StorageDeviceAdapter {
+        StorageDeviceAdapter, NetworkDeviceAdapter {
     private final ComputerBlockEntity computer;
     private final DeviceMetadata metadata;
 
@@ -221,6 +224,53 @@ public final class ComputerDeviceAdapter implements SystemDeviceAdapter, TimeDev
         } catch (IllegalArgumentException error) {
             return invalid("DEVICE_STORAGE_KEY", "Invalid storage prefix");
         }
+    }
+
+    @Override
+    public boolean networkAddressBased() {
+        return true;
+    }
+
+    @Override
+    public DeviceOperationResult networkSend(DeviceCall call) {
+        ComputerNetworkService service = computer.networkService();
+        return service == null ? DeviceOperationResult.unsupported()
+                : WiredNetworkDeviceSupport.send(call, service.manager(), service.scope());
+    }
+
+    @Override
+    public DeviceOperationResult networkReceive(DeviceCall call) {
+        ComputerNetworkService service = computer.networkService();
+        return service == null ? DeviceOperationResult.unsupported()
+                : WiredNetworkDeviceSupport.receive(call, service.manager(), service.scope());
+    }
+
+    @Override
+    public DeviceOperationResult networkAddress(DeviceCall call) {
+        ComputerNetworkService service = computer.networkService();
+        return service == null ? DeviceOperationResult.unsupported()
+                : WiredNetworkDeviceSupport.address(call, service.manager(), service.scope());
+    }
+
+    @Override
+    public DeviceOperationResult networkScan(DeviceCall call) {
+        ComputerNetworkService service = computer.networkService();
+        return service == null ? DeviceOperationResult.unsupported()
+                : WiredNetworkDeviceSupport.scan(call, service.manager(), service.scope());
+    }
+
+    @Override
+    public DeviceOperationResult networkPending(DeviceCall call) {
+        ComputerNetworkService service = computer.networkService();
+        return service == null ? DeviceOperationResult.unsupported()
+                : WiredNetworkDeviceSupport.pending(call, service.manager(), service.scope());
+    }
+
+    @Override
+    public DeviceOperationResult networkConnected(DeviceCall call) {
+        ComputerNetworkService service = computer.networkService();
+        return service == null ? DeviceOperationResult.unsupported()
+                : WiredNetworkDeviceSupport.connected(call, service.manager(), service.scope());
     }
 
     private boolean validEnergyAmount(long amount) {

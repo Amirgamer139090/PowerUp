@@ -150,6 +150,13 @@ public final class DeviceExecutionContext {
                         "Device operation argument type is invalid", true);
             }
         }
+        if (operation.module().equals("powerup.network") && operation.function().equals("send")
+                && !(adapter.orElseThrow() instanceof NetworkDeviceAdapter networkAdapter
+                && networkAdapter.networkAddressBased())
+                && !(arguments.get(1) instanceof dev.powerup.runtime.StringValue)) {
+            return failure(DeviceOperationResult.Status.INVALID_ARGUMENT, "DEVICE_ARGUMENT_TYPE",
+                    "Legacy network payloads must be strings", true);
+        }
         long operationPayload = 0;
         for (Value argument : arguments) {
             long size = DeviceValues.payloadSize(argument, quota.maxPayloadBytes());
@@ -187,7 +194,9 @@ public final class DeviceExecutionContext {
                 return DeviceOperationResult.unsupported();
             }
         }
-        if (operation.module().equals("powerup.network") && operation.function().equals("send")) {
+        if (operation.module().equals("powerup.network") && operation.function().equals("send")
+                && !(adapter.orElseThrow() instanceof NetworkDeviceAdapter networkAdapter
+                && networkAdapter.networkAddressBased())) {
             final DeviceId target;
             try {
                 target = DeviceId.of(((dev.powerup.runtime.StringValue) arguments.get(0)).value());

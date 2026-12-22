@@ -126,6 +126,10 @@ final class DeviceOperationDispatcher {
         return switch (call.function()) {
             case "send" -> network.networkSend(call);
             case "receive" -> network.networkReceive(call);
+            case "address" -> network.networkAddress(call);
+            case "scan" -> network.networkScan(call);
+            case "pending" -> network.networkPending(call);
+            case "connected" -> network.networkConnected(call);
             default -> DeviceOperationResult.unsupported();
         };
     }
