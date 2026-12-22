@@ -1,11 +1,7 @@
 package dev.powerup.runtime.computer;
 
-import dev.powerup.runtime.BooleanValue;
-import dev.powerup.runtime.FloatValue;
-import dev.powerup.runtime.IntValue;
-import dev.powerup.runtime.NoneValue;
-import dev.powerup.runtime.StringValue;
 import dev.powerup.runtime.Value;
+import dev.powerup.runtime.Values;
 import dev.powerup.runtime.scheduler.TaskSnapshot;
 import dev.powerup.runtime.scheduler.TaskStatus;
 import dev.powerup.runtime.vm.VmDiagnostic;
@@ -24,6 +20,10 @@ public final class ComputerLifecycle {
 
     public ComputerLifecycle(ComputerRuntime runtime) {
         this.runtime = Objects.requireNonNull(runtime, "runtime");
+        this.runtime.setOutput(line -> {
+            output.appendLine(line);
+            return true;
+        });
     }
 
     public ComputerLifecycleState state() {
@@ -334,7 +334,7 @@ public final class ComputerLifecycle {
             observedResult = true;
             Optional<Value> value = task.result().orElseThrow().value();
             if (value.isPresent()) {
-                output.append("return=" + format(value.orElseThrow()));
+                output.append("return=" + Values.format(value.orElseThrow()));
             }
         }
         if (task.status() == TaskStatus.FAILED && task.diagnostics().isEmpty()) {
@@ -384,24 +384,5 @@ public final class ComputerLifecycle {
 
     private static boolean isActiveStateName(String value) {
         return "BOOTING".equals(value) || "RUNNING".equals(value) || "WAITING".equals(value);
-    }
-
-    private static String format(Value value) {
-        if (value instanceof StringValue string) {
-            return string.value();
-        }
-        if (value instanceof IntValue integer) {
-            return Long.toString(integer.value());
-        }
-        if (value instanceof BooleanValue bool) {
-            return Boolean.toString(bool.value());
-        }
-        if (value instanceof FloatValue floating) {
-            return Double.toString(floating.value());
-        }
-        if (value instanceof NoneValue) {
-            return "none";
-        }
-        return value.kind().name();
     }
 }

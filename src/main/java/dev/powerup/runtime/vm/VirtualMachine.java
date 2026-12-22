@@ -26,7 +26,11 @@ public final class VirtualMachine {
     }
 
     public static VmExecutionResult execute(PbcModule module, VmExecutionProfile profile) {
-        return executeRequest(module, profile, null, null);
+        return executeRequest(module, profile, null, null, null);
+    }
+
+    public static VmExecutionResult execute(PbcModule module, VmExecutionProfile profile, VmOutput output) {
+        return executeRequest(module, profile, null, null, output);
     }
 
     public static VmExecutionResult executeFunction(PbcModule module, String functionName,
@@ -36,9 +40,15 @@ public final class VirtualMachine {
 
     public static VmExecutionResult executeFunction(PbcModule module, String functionName,
                                                      List<Value> arguments, VmExecutionProfile profile) {
+        return executeFunction(module, functionName, arguments, profile, null);
+    }
+
+    public static VmExecutionResult executeFunction(PbcModule module, String functionName,
+                                                     List<Value> arguments, VmExecutionProfile profile,
+                                                     VmOutput output) {
         Objects.requireNonNull(functionName, "functionName");
         Objects.requireNonNull(arguments, "arguments");
-        return executeRequest(module, profile, functionName, arguments);
+        return executeRequest(module, profile, functionName, arguments, output);
     }
 
     public static VmSessionCreationResult createSession(PbcModule module, VmExecutionProfile profile) {
@@ -53,6 +63,12 @@ public final class VirtualMachine {
     public static VmSessionCreationResult createSession(PbcModule module, VmExecutionProfile profile,
                                                         String functionName, List<Value> arguments,
                                                         VmDeviceBridge deviceBridge) {
+        return createSession(module, profile, functionName, arguments, deviceBridge, null);
+    }
+
+    public static VmSessionCreationResult createSession(PbcModule module, VmExecutionProfile profile,
+                                                        String functionName, List<Value> arguments,
+                                                        VmDeviceBridge deviceBridge, VmOutput output) {
         Objects.requireNonNull(module, "module");
         Objects.requireNonNull(profile, "profile");
         if (functionName != null) {
@@ -69,7 +85,7 @@ public final class VirtualMachine {
         try {
             validateArguments(arguments, profile);
             return VmSessionCreationResult.success(new VmExecutionSession(
-                    new VmExecutionContext(module, profile, functionName, arguments, true, deviceBridge)));
+                    new VmExecutionContext(module, profile, functionName, arguments, true, deviceBridge, output)));
         } catch (VmFailure failure) {
             return VmSessionCreationResult.failure(List.of(failure.diagnostic()));
         } catch (MemoryError error) {
@@ -92,11 +108,17 @@ public final class VirtualMachine {
     public static VmSessionCreationResult restoreSession(PbcModule module, VmExecutionProfile profile,
                                                          byte[] checkpoint, VmCheckpointProfile checkpointProfile,
                                                          VmDeviceBridge deviceBridge) {
-        return VmCheckpointCodec.decode(checkpoint, module, profile, checkpointProfile, deviceBridge);
+        return restoreSession(module, profile, checkpoint, checkpointProfile, deviceBridge, null);
+    }
+
+    public static VmSessionCreationResult restoreSession(PbcModule module, VmExecutionProfile profile,
+                                                         byte[] checkpoint, VmCheckpointProfile checkpointProfile,
+                                                         VmDeviceBridge deviceBridge, VmOutput output) {
+        return VmCheckpointCodec.decode(checkpoint, module, profile, checkpointProfile, deviceBridge, output);
     }
 
     private static VmExecutionResult executeRequest(PbcModule module, VmExecutionProfile profile,
-                                                     String functionName, List<Value> arguments) {
+                                                     String functionName, List<Value> arguments, VmOutput output) {
         Objects.requireNonNull(module, "module");
         Objects.requireNonNull(profile, "profile");
         PbcVerificationResult verification = PbcVerifier.verify(module, profile.verificationProfile());
@@ -106,7 +128,7 @@ public final class VirtualMachine {
         }
         try {
             validateArguments(arguments, profile);
-            return new VmExecutionContext(module, profile, functionName, arguments).run();
+            return new VmExecutionContext(module, profile, functionName, arguments, false, null, output).run();
         } catch (VmFailure failure) {
             return VmExecutionResult.failure(failure.status(), failure.diagnostic(), Map.of());
         } catch (MemoryError error) {

@@ -19,6 +19,7 @@ import dev.powerup.runtime.scheduler.TaskSnapshot;
 import dev.powerup.runtime.scheduler.TaskStatus;
 import dev.powerup.runtime.vm.VmCheckpointProfile;
 import dev.powerup.runtime.vm.VmExecutionProfile;
+import dev.powerup.runtime.vm.VmOutput;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -28,6 +29,7 @@ import java.util.Optional;
 public final class ComputerRuntime {
     private final DeviceId deviceId;
     private final ComputerHardwareProfile hardware;
+    private VmOutput output;
     private final DeviceRegistry devices;
     private final DeviceBindingRegistry bindings;
     private final DeviceCheckpointManager checkpointManager;
@@ -43,8 +45,14 @@ public final class ComputerRuntime {
     private TaskSnapshot lastTask;
 
     public ComputerRuntime(DeviceId deviceId, ComputerHardwareProfile hardware, DeviceAdapter adapter) {
+        this(deviceId, hardware, adapter, null);
+    }
+
+    public ComputerRuntime(DeviceId deviceId, ComputerHardwareProfile hardware, DeviceAdapter adapter,
+                           VmOutput output) {
         this.deviceId = Objects.requireNonNull(deviceId, "deviceId");
         this.hardware = Objects.requireNonNull(hardware, "hardware");
+        this.output = output;
         Objects.requireNonNull(adapter, "adapter");
         if (!adapter.metadata().id().equals(deviceId)) {
             throw new IllegalArgumentException("Computer adapter identity does not match");
@@ -53,6 +61,15 @@ public final class ComputerRuntime {
         this.bindings = DeviceBindingRegistry.standard();
         this.checkpointManager = new DeviceCheckpointManager(devices, bindings);
         this.devices.register(adapter);
+    }
+
+    public void setOutput(VmOutput output) {
+        this.output = output;
+    }
+
+    private boolean writeOutput(String line) {
+        VmOutput current = output;
+        return current != null && current.write(line);
     }
 
     public boolean activate() {
@@ -127,7 +144,7 @@ public final class ComputerRuntime {
             state = ComputerRuntimeState.STOPPED;
         }
         try {
-            Scheduler created = new Scheduler(hardware.toSchedulerProfile());
+            Scheduler created = new Scheduler(hardware.toSchedulerProfile(), this::writeOutput);
             String entrypoint = ComputerProgramReference.MODULE_ENTRYPOINT.equals(programReference.entrypoint())
                     ? null : programReference.entrypoint();
             java.util.List<dev.powerup.runtime.Value> arguments = entrypoint == null ? null : List.of();
@@ -251,7 +268,7 @@ public final class ComputerRuntime {
                     "Computer cannot restore a task in its current state", false)));
         }
         try {
-            Scheduler candidate = new Scheduler(hardware.toSchedulerProfile());
+            Scheduler candidate = new Scheduler(hardware.toSchedulerProfile(), this::writeOutput);
             DeviceRestoreResult restored = checkpointManager.restore(record, candidate, module, vmProfile,
                     checkpointProfile, programReference.programId(),
                     CapabilityProfile.of(hardware.supportedCapabilities().toArray(Capability[]::new)), hardware.toDeviceQuota());

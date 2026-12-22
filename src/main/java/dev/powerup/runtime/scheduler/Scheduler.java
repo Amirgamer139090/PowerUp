@@ -10,6 +10,7 @@ import dev.powerup.runtime.vm.VmExecutionResult;
 import dev.powerup.runtime.vm.VmExecutionSession;
 import dev.powerup.runtime.vm.VmExecutionSlice;
 import dev.powerup.runtime.vm.VmExecutionStatus;
+import dev.powerup.runtime.vm.VmOutput;
 import dev.powerup.runtime.vm.VmSessionCreationResult;
 import dev.powerup.runtime.vm.VirtualMachine;
 import java.util.ArrayList;
@@ -26,6 +27,7 @@ public final class Scheduler {
     private static final long TASK_METADATA_BYTES = 128;
 
     private final SchedulerProfile profile;
+    private final VmOutput output;
     private final LinkedHashMap<Long, Task> tasks = new LinkedHashMap<>();
     private final ArrayDeque<Long> readyQueue = new ArrayDeque<>();
     private long nextTaskId = 1;
@@ -39,11 +41,16 @@ public final class Scheduler {
     private boolean advancing;
 
     public Scheduler() {
-        this(SchedulerProfile.defaults());
+        this(SchedulerProfile.defaults(), null);
     }
 
     public Scheduler(SchedulerProfile profile) {
+        this(profile, null);
+    }
+
+    public Scheduler(SchedulerProfile profile, VmOutput output) {
         this.profile = Objects.requireNonNull(profile, "profile");
+        this.output = output;
     }
 
     public TaskSnapshot register(PbcModule module, VmExecutionProfile vmProfile) {
@@ -76,7 +83,7 @@ public final class Scheduler {
         tasks.put(id, task);
         dev.powerup.runtime.vm.VmDeviceBridge bridge = bridgeFactory != null ? bridgeFactory.apply(id) : null;
         VmSessionCreationResult created = VirtualMachine.createSession(module, vmProfile, functionName, arguments,
-                bridge);
+                bridge, output);
         if (!created.isSuccess()) {
             task.status = TaskStatus.FAILED;
             task.diagnostics = created.diagnostics();
@@ -174,7 +181,7 @@ public final class Scheduler {
         dev.powerup.runtime.vm.VmDeviceBridge bridge = bridgeFactory != null
                 ? bridgeFactory.apply(checkpoint.taskId()) : null;
         VmSessionCreationResult restored = VirtualMachine.restoreSession(module, vmProfile,
-                checkpoint.vmCheckpoint(), checkpointProfile, bridge);
+                checkpoint.vmCheckpoint(), checkpointProfile, bridge, output);
         if (!restored.isSuccess()) {
             return SchedulerRestoreResult.failure(restored.diagnostics());
         }

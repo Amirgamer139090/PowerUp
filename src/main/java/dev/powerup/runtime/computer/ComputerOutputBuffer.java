@@ -17,9 +17,18 @@ public final class ComputerOutputBuffer {
             return;
         }
         String sanitized = sanitize(value);
-        if (sanitized.isEmpty()) {
-            return;
+        if (!sanitized.isEmpty()) {
+            appendSanitized(sanitized);
         }
+    }
+
+    public void appendLine(String value) {
+        if (value != null) {
+            appendSanitized(sanitize(value));
+        }
+    }
+
+    private void appendSanitized(String sanitized) {
         if (sanitized.length() > MAX_ENTRY_CHARS) {
             sanitized = sanitized.substring(0, MAX_ENTRY_CHARS);
         }

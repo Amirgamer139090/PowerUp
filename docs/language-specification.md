@@ -91,6 +91,10 @@ The [name-resolution contract](runtime/name-resolution.md) defines the implement
 
 The [execution-semantics contract](runtime/execution-semantics.md) defines callee/argument evaluation order, positional binding, frames, return behavior, recursion limits, cooperative yields, and program termination. The current validator checks only return/break/continue context; it is not a name resolver or runtime.
 
+### Output
+
+`print(...)` is an implemented built-in, not a user-defined global variable. It accepts zero or more existing runtime values, joins arguments with spaces, and returns `None`. The host computer supplies output through the existing bounded terminal buffer; a VM without an available output handler reports `OUTPUT_UNAVAILABLE`. Output does not provide host filesystem, process, network, or arbitrary Java access.
+
 ### Exceptions
 
 The [exception model](runtime/exception-model.md) defines the implemented exception hierarchy, source-ordered matching, unwinding, `finally`, scheduler cancellation, and the distinction between catchable program exceptions and hard resource or security enforcement. The supported syntax is accepted by the current parser and compiler; bare `raise`, custom exception classes, and exception groups remain deferred or excluded. Cancellation is an internal non-ordinary session/scheduler control path, not new source syntax.

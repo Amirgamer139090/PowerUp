@@ -71,23 +71,31 @@ final class VmExecutionContext {
     private long executedInstructions;
     private boolean exceptionTransition;
     private final VmDeviceBridge deviceBridge;
+    private final VmOutput output;
 
     VmExecutionContext(PbcModule module, VmExecutionProfile profile, String requestedFunction,
                        List<Value> requestedArguments) {
-        this(module, profile, requestedFunction, requestedArguments, false, null);
+        this(module, profile, requestedFunction, requestedArguments, false, null, null);
     }
 
     VmExecutionContext(PbcModule module, VmExecutionProfile profile, String requestedFunction,
                        List<Value> requestedArguments, boolean schedulerControlled) {
-        this(module, profile, requestedFunction, requestedArguments, schedulerControlled, null);
+        this(module, profile, requestedFunction, requestedArguments, schedulerControlled, null, null);
     }
 
     VmExecutionContext(PbcModule module, VmExecutionProfile profile, String requestedFunction,
                        List<Value> requestedArguments, boolean schedulerControlled,
                        VmDeviceBridge deviceBridge) {
+        this(module, profile, requestedFunction, requestedArguments, schedulerControlled, deviceBridge, null);
+    }
+
+    VmExecutionContext(PbcModule module, VmExecutionProfile profile, String requestedFunction,
+                       List<Value> requestedArguments, boolean schedulerControlled,
+                       VmDeviceBridge deviceBridge, VmOutput output) {
         this.profile = profile;
         this.schedulerControlled = schedulerControlled;
         this.deviceBridge = deviceBridge;
+        this.output = output;
         this.requestedFunction = requestedFunction;
         this.requestedArguments = requestedArguments == null ? null : List.copyOf(requestedArguments);
         this.moduleView = VmModuleView.decode(module);
@@ -112,10 +120,11 @@ final class VmExecutionContext {
 
     private VmExecutionContext(PbcModule module, VmExecutionProfile profile, String requestedFunction,
                                List<Value> requestedArguments, VmCheckpointGraph.Graph graph, long maxGraphWork,
-                               VmDeviceBridge deviceBridge) {
+                               VmDeviceBridge deviceBridge, VmOutput output) {
         this.profile = profile;
         this.schedulerControlled = true;
         this.deviceBridge = deviceBridge;
+        this.output = output;
         this.requestedFunction = requestedFunction;
         this.requestedArguments = requestedArguments;
         this.moduleView = VmModuleView.decode(module);
@@ -139,8 +148,18 @@ final class VmExecutionContext {
     static VmExecutionContext restore(PbcModule module, VmExecutionProfile profile, String requestedFunction,
                                       List<Value> requestedArguments, VmCheckpointGraph.Graph graph, long maxGraphWork,
                                       VmDeviceBridge deviceBridge) {
+        return restore(module, profile, requestedFunction, requestedArguments, graph, maxGraphWork, deviceBridge, null);
+    }
+
+    static VmExecutionContext restore(PbcModule module, VmExecutionProfile profile, String requestedFunction,
+                                      List<Value> requestedArguments, VmCheckpointGraph.Graph graph, long maxGraphWork,
+                                      VmDeviceBridge deviceBridge, VmOutput output) {
         return new VmExecutionContext(module, profile, requestedFunction, requestedArguments, graph, maxGraphWork,
-                deviceBridge);
+                deviceBridge, output);
+    }
+
+    VmOutput output() {
+        return output;
     }
 
     VmExecutionResult run() {

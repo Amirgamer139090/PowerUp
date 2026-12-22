@@ -20,7 +20,7 @@ public record BuiltinRegistry(Set<String> names) {
     }
 
     public static BuiltinRegistry defaults() {
-        return new BuiltinRegistry(Set.of("int", "iter", "len", "next", "range", "Exception", "RuntimeError",
+        return new BuiltinRegistry(Set.of("int", "iter", "len", "next", "range", "print", "Exception", "RuntimeError",
                 "TypeError", "ValueError", "NameError", "UnboundLocalError", "ZeroDivisionError", "OverflowError",
                 "IndexError", "KeyError", "ImportError", "PermissionError", "MemoryError", "RecursionError",
                 "StopIteration", "powerup"));

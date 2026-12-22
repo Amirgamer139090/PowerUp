@@ -81,6 +81,12 @@ public final class VmCheckpointCodec {
     public static VmSessionCreationResult decode(byte[] record, PbcModule module, VmExecutionProfile vmProfile,
                                                  VmCheckpointProfile checkpointProfile,
                                                  VmDeviceBridge deviceBridge) {
+        return decode(record, module, vmProfile, checkpointProfile, deviceBridge, null);
+    }
+
+    public static VmSessionCreationResult decode(byte[] record, PbcModule module, VmExecutionProfile vmProfile,
+                                                 VmCheckpointProfile checkpointProfile,
+                                                 VmDeviceBridge deviceBridge, VmOutput output) {
         Objects.requireNonNull(record, "record");
         Objects.requireNonNull(module, "module");
         Objects.requireNonNull(vmProfile, "vmProfile");
@@ -103,7 +109,7 @@ public final class VmCheckpointCodec {
                     envelope.payload().length, checkpointProfile.maxObjects());
             String requestedFunction = (String) graph.node(graph.rootId).values.get(0);
             VmExecutionContext context = VmExecutionContext.restore(module, vmProfile, requestedFunction, null, graph,
-                    checkpointProfile.maxGraphWork(), deviceBridge);
+                    checkpointProfile.maxGraphWork(), deviceBridge, output);
             return VmSessionCreationResult.success(new VmExecutionSession(context));
         } catch (VmCheckpointBinary.CheckpointException error) {
             return VmSessionCreationResult.failure(List.of(new VmDiagnostic(error.code(), error.getMessage(), -1,

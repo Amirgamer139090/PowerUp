@@ -12,6 +12,8 @@ import dev.powerup.runtime.Values;
 import java.util.List;
 
 final class VmBuiltins {
+    private static final int MAX_PRINT_LINE_CHARS = VmOutput.MAX_LINE_CHARS;
+
     private final VmExecutionContext context;
 
     VmBuiltins(VmExecutionContext context) {
@@ -25,6 +27,7 @@ final class VmBuiltins {
             case "len" -> len(arguments);
             case "next" -> next(arguments);
             case "range" -> range(arguments);
+            case "print" -> print(arguments);
             default -> {
                 GuestExceptionType exceptionType = GuestExceptionType.fromName(builtin.name());
                 if (exceptionType == null) {
@@ -102,6 +105,44 @@ final class VmBuiltins {
                 : ((IntValue) arguments.get(1)).value();
         long step = arguments.size() == 3 ? ((IntValue) arguments.get(2)).value() : 1;
         return context.runtime().range(start, stop, step);
+    }
+
+    private Value print(List<Value> arguments) {
+        VmOutput output = context.output();
+        if (output == null) {
+            throw outputUnavailable();
+        }
+        StringBuilder line = new StringBuilder(Math.min(MAX_PRINT_LINE_CHARS, 64));
+        for (int index = 0; index < arguments.size(); index++) {
+            if (index > 0 && line.length() < MAX_PRINT_LINE_CHARS) {
+                line.append(' ');
+            }
+            Value argument = arguments.get(index);
+            appendBounded(line, argument instanceof StringValue string
+                    ? string.value() : Values.format(argument));
+        }
+        if (!output.write(line.toString())) {
+            throw outputUnavailable();
+        }
+        return context.runtime().none();
+    }
+
+    private static void appendBounded(StringBuilder target, String value) {
+        int offset = 0;
+        while (offset < value.length() && target.length() < MAX_PRINT_LINE_CHARS) {
+            int codePoint = value.codePointAt(offset);
+            int chars = Character.charCount(codePoint);
+            if (target.length() + chars > MAX_PRINT_LINE_CHARS) {
+                return;
+            }
+            target.appendCodePoint(codePoint);
+            offset += chars;
+        }
+    }
+
+    private VmFailure outputUnavailable() {
+        return context.failure(VmExecutionStatus.UNSUPPORTED_FEATURE, "OUTPUT_UNAVAILABLE",
+                "No host output capability is available for print");
     }
 
     private void requireArity(List<Value> arguments, int expected, String name) {

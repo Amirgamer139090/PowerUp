@@ -31,6 +31,26 @@ public final class Values {
         return left.identity().equals(right.identity());
     }
 
+    public static String format(Value value) {
+        Objects.requireNonNull(value, "value");
+        if (value instanceof StringValue string) {
+            return string.value();
+        }
+        if (value instanceof IntValue integer) {
+            return Long.toString(integer.value());
+        }
+        if (value instanceof BooleanValue bool) {
+            return Boolean.toString(bool.value());
+        }
+        if (value instanceof FloatValue floating) {
+            return Double.toString(floating.value());
+        }
+        if (value instanceof NoneValue) {
+            return "none";
+        }
+        return value.kind().name();
+    }
+
     public static boolean truthy(Value value) {
         Objects.requireNonNull(value, "value");
         return switch (value.kind()) {

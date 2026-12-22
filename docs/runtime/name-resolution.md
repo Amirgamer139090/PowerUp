@@ -21,7 +21,9 @@ NameResolver.resolve(Program program, BuiltinRegistry registry)
 
 The first method uses the default registry. The second allows a centralized, explicit registry for embedders and tests. Resolution does not execute code or modify the AST.
 
-`BuiltinRegistry.defaults()` contains `int`, `iter`, `len`, `next`, `range`, and the closed ordinary guest-exception constructor names. The first five cover conversion, iteration, length, and lazy ranges; exception constructors are explicit deterministic registry entries rather than arbitrary unknown built-ins. A custom registry has sorted, immutable names and can be supplied through the overload.
+`BuiltinRegistry.defaults()` contains `int`, `iter`, `len`, `next`, `range`, `print`, and the closed ordinary guest-exception constructor names. The ordinary functions cover conversion, iteration, length, lazy ranges, and host-provided line output; exception constructors are explicit deterministic registry entries rather than arbitrary unknown built-ins. A custom registry has sorted, immutable names and can be supplied through the overload.
+
+`print` is resolved as a built-in, not as a synthetic module global. It writes one bounded line through the optional host `VmOutput` and returns `None`. If no output handler is available or the host rejects the line, execution fails with `OUTPUT_UNAVAILABLE`; it does not grant device capabilities or provide host filesystem, process, or network access.
 
 ## 2. Scope and identity model
 

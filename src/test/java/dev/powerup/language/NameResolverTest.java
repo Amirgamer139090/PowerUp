@@ -222,13 +222,24 @@ class NameResolverTest {
 
     @Test
     void unknownNamesAreNotTreatedAsBuiltins() {
+        ResolutionResult result = resolve("missing(value)\n");
+        Scope module = result.moduleScope();
+
+        assertEquals(AccessCategory.GLOBAL, reference(result, module, "missing", BindingRole.READ).category());
+        assertEquals(AccessCategory.GLOBAL, reference(result, module, "value", BindingRole.READ).category());
+        assertFalse(symbol(result, module.id(), "missing").declared());
+        assertFalse(BuiltinRegistry.defaults().contains("missing"));
+        assertValid(result);
+    }
+
+    @Test
+    void printReferencesUseTheBuiltinScope() {
         ResolutionResult result = resolve("print(value)\n");
         Scope module = result.moduleScope();
 
-        assertEquals(AccessCategory.GLOBAL, reference(result, module, "print", BindingRole.READ).category());
+        assertEquals(AccessCategory.BUILTIN, reference(result, module, "print", BindingRole.READ).category());
         assertEquals(AccessCategory.GLOBAL, reference(result, module, "value", BindingRole.READ).category());
-        assertFalse(symbol(result, module.id(), "print").declared());
-        assertFalse(BuiltinRegistry.defaults().contains("print"));
+        assertTrue(BuiltinRegistry.defaults().contains("print"));
         assertValid(result);
     }
 
