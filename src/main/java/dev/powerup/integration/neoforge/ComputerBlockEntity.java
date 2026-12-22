@@ -22,6 +22,8 @@ import dev.powerup.runtime.computer.ComputerRuntimeState;
 import dev.powerup.runtime.computer.ComputerShell;
 import dev.powerup.runtime.computer.SourceCompilationResult;
 import dev.powerup.runtime.computer.SourceProgramManager;
+import dev.powerup.runtime.computer.os.ComputerOperatingSystem;
+import dev.powerup.runtime.computer.os.OsState;
 import dev.powerup.runtime.pbc.PbcModule;
 import dev.powerup.runtime.pbc.PbcVerificationProfile;
 import dev.powerup.runtime.storage.CheckpointStore;
@@ -60,6 +62,7 @@ public final class ComputerBlockEntity extends BlockEntity {
     private static final String EDITOR_OWNER_KEY = "PowerUpEditorOwner";
     private static final String LIFECYCLE_KEY = "PowerUpLifecycleState";
     private static final String INTERRUPTED_KEY = "PowerUpExecutionInterrupted";
+    private static final String OS_APPLICATION_KEY = "PowerUpOsApplication";
     private static final int MAX_ENCODED_STORAGE_CHARS = 32_000_000;
 
     private DeviceId deviceId;
@@ -74,6 +77,7 @@ public final class ComputerBlockEntity extends BlockEntity {
     private ComputerDeviceAdapter adapter;
     private ComputerRuntime runtime;
     private ComputerLifecycle lifecycle;
+    private ComputerOperatingSystem operatingSystem;
     private BlueprintEditorService blueprintEditor;
     private UUID editorOwner;
     private boolean loaded;
@@ -81,6 +85,7 @@ public final class ComputerBlockEntity extends BlockEntity {
     private String persistenceDiagnostic = "";
     private String savedLifecycleState = "";
     private boolean executionInterrupted;
+    private boolean osApplication;
 
     public ComputerBlockEntity(BlockPos pos, BlockState state) {
         super(ComputerBlocks.computerBlockEntityType(), pos, state);
@@ -102,14 +107,17 @@ public final class ComputerBlockEntity extends BlockEntity {
         String previousState = executionInterrupted ? "RUNNING" : savedLifecycleState;
         if (!lifecycle.activate(hasPower(), previousState)) {
             loaded = false;
+            operatingSystem.deactivate();
             invalidateCapabilities();
             return;
         }
+        operatingSystem.activate(hasPower());
         savedLifecycleState = "";
         executionInterrupted = false;
         if (!ComputerServerRuntime.register(this)) {
             loaded = false;
             lifecycle.deactivate();
+            operatingSystem.deactivate();
             persistenceDiagnostic = "DUPLICATE_DEVICE_ID";
             invalidateCapabilities();
         }
@@ -124,6 +132,7 @@ public final class ComputerBlockEntity extends BlockEntity {
             BlueprintEditorSessions.removeComputer(getLevel().getServer(), deviceId.value());
             ComputerServerRuntime.unregister(this);
             lifecycle.deactivate();
+            operatingSystem.deactivate();
             invalidateCapabilities();
         }
     }
@@ -136,6 +145,7 @@ public final class ComputerBlockEntity extends BlockEntity {
         }
         ComputerServerRuntime.unregister(this);
         lifecycle.remove();
+        operatingSystem.deactivate();
         super.setRemoved();
     }
 
@@ -153,6 +163,7 @@ public final class ComputerBlockEntity extends BlockEntity {
         final UUID loadedEditorOwner;
         final String loadedLifecycleState;
         final boolean loadedInterrupted;
+        final boolean loadedOsApplication;
         try {
             loadedId = input.getString(ID_KEY).map(DeviceId::of).orElse(deviceId);
             loadedHardware = readHardware(input);
@@ -161,6 +172,7 @@ public final class ComputerBlockEntity extends BlockEntity {
             loadedEditorOwner = input.getString(EDITOR_OWNER_KEY).map(UUID::fromString).orElse(null);
             loadedLifecycleState = input.getStringOr(LIFECYCLE_KEY, "");
             loadedInterrupted = input.getBooleanOr(INTERRUPTED_KEY, false);
+            loadedOsApplication = input.getBooleanOr(OS_APPLICATION_KEY, false);
         } catch (RuntimeException error) {
             persistenceValid = false;
             persistenceDiagnostic = "PERSISTENCE_INVALID";
@@ -171,6 +183,7 @@ public final class ComputerBlockEntity extends BlockEntity {
         this.editorOwner = loadedEditorOwner;
         this.savedLifecycleState = loadedLifecycleState;
         this.executionInterrupted = loadedInterrupted;
+        this.osApplication = loadedOsApplication;
         initialize(loadedHardware, loadedStorage, loadedEnergy);
         loaded = false;
         try {
@@ -203,6 +216,7 @@ public final class ComputerBlockEntity extends BlockEntity {
         output.putString(STATE_KEY, deviceState().name());
         output.putString(LIFECYCLE_KEY, lifecycle.state().name());
         output.putBoolean(INTERRUPTED_KEY, executionInterrupted);
+        output.putBoolean(OS_APPLICATION_KEY, osApplication && runtime.programReference().isPresent());
         runtime.programReference().ifPresent(reference -> {
             output.putString(PROGRAM_KEY, reference.programId().value());
             output.putString(ENTRYPOINT_KEY, reference.entrypoint());
@@ -250,6 +264,7 @@ public final class ComputerBlockEntity extends BlockEntity {
             BlueprintEditorSessions.removeComputer(getLevel().getServer(), deviceId.value());
         }
         lifecycle.shutdown();
+        operatingSystem.deactivate();
         if (getLevel() != null) {
             invalidateCapabilities();
         }
@@ -265,6 +280,7 @@ public final class ComputerBlockEntity extends BlockEntity {
         if (!isDeviceLoaded()) {
             return;
         }
+        operatingSystem.tick(hasPower());
         ComputerLifecycleState state = lifecycle.state();
         if (state == ComputerLifecycleState.BOOTING) {
             lifecycle.tick(hasPower());
@@ -316,6 +332,7 @@ public final class ComputerBlockEntity extends BlockEntity {
             programs.store(id, module);
         }
         runtime.installProgram(reference, module);
+        osApplication = false;
         lifecycle.programInstalled(hasPower());
         persistenceDiagnostic = "";
         setChanged();
@@ -379,6 +396,18 @@ public final class ComputerBlockEntity extends BlockEntity {
         return lifecycle;
     }
 
+    public ComputerOperatingSystem operatingSystem() {
+        return operatingSystem;
+    }
+
+    public OsState osState() {
+        return operatingSystem.state();
+    }
+
+    public String osDiagnostic() {
+        return operatingSystem.diagnostic();
+    }
+
     public ComputerRuntimeResult requestRun() {
         return lifecycle.requestRun(hasPower());
     }
@@ -395,7 +424,9 @@ public final class ComputerBlockEntity extends BlockEntity {
         if (!persistenceValid || runtime.isRemoved()) {
             throw new IllegalStateException("Computer filesystem is unavailable");
         }
-        return shell.execute(command, workingDirectory);
+        ComputerShell.Result result = shell.execute(command, workingDirectory);
+        setChanged();
+        return result;
     }
 
     public SourceCompilationResult compileSource(String path, long expectedSourceRevision,
@@ -412,6 +443,7 @@ public final class ComputerBlockEntity extends BlockEntity {
             ComputerProgramReference reference = ComputerProgramReference.forModule(ProgramId.of(result.programId()),
                     loaded.module());
             runtime.installProgram(reference, loaded.module());
+            osApplication = false;
             lifecycle.programInstalled(hasPower());
             persistenceDiagnostic = "";
             setChanged();
@@ -434,6 +466,7 @@ public final class ComputerBlockEntity extends BlockEntity {
         ComputerProgramReference reference = ComputerProgramReference.forModule(ProgramId.of(loaded.id().path()),
                 loaded.module());
         runtime.installProgram(reference, loaded.module());
+        osApplication = false;
         lifecycle.programInstalled(hasPower());
         setChanged();
         return lifecycle.requestRun(hasPower());
@@ -463,6 +496,9 @@ public final class ComputerBlockEntity extends BlockEntity {
         if (runtime.programReference().isEmpty()) {
             return -1;
         }
+        if (osApplication) {
+            return operatingSystem.applicationRevision(runtime.programReference().orElseThrow().programId().value());
+        }
         return programs.metadata(StorageIdentifier.of("program", runtime.programReference().orElseThrow().programId().value()))
                 .generation();
     }
@@ -477,6 +513,7 @@ public final class ComputerBlockEntity extends BlockEntity {
         ProgramId selected = ProgramId.of(programId);
         LoadedProgram loadedProgram = programs.load(StorageIdentifier.of("program", selected.value()));
         runtime.installProgram(ComputerProgramReference.forModule(selected, loadedProgram.module()), loadedProgram.module());
+        osApplication = false;
         lifecycle.programInstalled(hasPower());
         persistenceDiagnostic = "";
         setChanged();
@@ -581,13 +618,15 @@ public final class ComputerBlockEntity extends BlockEntity {
         this.blueprintEditor = null;
         this.programs = new ProgramRepository(storage, PbcVerificationProfile.defaults());
         this.fileSystem = new ComputerFileSystem(storage, profile.toStorageProfile(), this.programs);
-        this.shell = new ComputerShell(this.fileSystem);
         this.sourcePrograms = new SourceProgramManager(this.fileSystem, profile);
         this.checkpoints = new CheckpointStore(storage, profile.toStorageProfile());
         this.energy = existingEnergy == null ? newEnergyHandler(profile, 0) : existingEnergy;
         this.adapter = new ComputerDeviceAdapter(this);
         this.runtime = new ComputerRuntime(deviceId, profile, adapter);
         this.lifecycle = new ComputerLifecycle(runtime);
+        this.operatingSystem = new ComputerOperatingSystem(this.fileSystem, profile, this.runtime, this.lifecycle,
+                value -> this.osApplication = value);
+        this.shell = new ComputerShell(this.fileSystem, this.operatingSystem);
         this.loaded = false;
     }
 
@@ -611,6 +650,7 @@ public final class ComputerBlockEntity extends BlockEntity {
                 + " | state=" + lifecycle.state() + " | energy=" + energy.getAmountAsLong() + "/" + energy.getCapacityAsLong()
                 + " | cpu=" + hardware.cpuInstructionBudget() + " | ram=" + hardware.ramCapacityBytes()
                 + " | storage=" + hardware.storageCapacityBytes() + " | program=" + program
+                + " | os=" + operatingSystem.state() + " (" + operatingSystem.diagnostic() + ")"
                 + " | diagnostic=" + diagnostic()), false);
     }
 
@@ -657,6 +697,12 @@ public final class ComputerBlockEntity extends BlockEntity {
         }
         ComputerProgramReference reference = new ComputerProgramReference(ProgramId.of(program.orElseThrow()),
                 entrypoint.orElseThrow());
+        if (osApplication) {
+            PbcModule module = operatingSystem.applicationModule(reference.programId().value()).orElseThrow(() ->
+                    new StorageException("OS_APPLICATION_NOT_FOUND", "OS application is not available"));
+            runtime.installProgram(reference, module);
+            return;
+        }
         LoadedProgram loadedProgram = programs.load(StorageIdentifier.of("program", reference.programId().value()));
         runtime.installProgram(reference, loadedProgram.module());
     }

@@ -1,5 +1,9 @@
 package dev.powerup.runtime.computer;
 
+import dev.powerup.runtime.computer.os.ComputerOperatingSystem;
+import dev.powerup.runtime.computer.os.OsPackage;
+import dev.powerup.runtime.computer.os.OsPackageCodec;
+import dev.powerup.runtime.computer.os.OsPackageStore;
 import dev.powerup.runtime.storage.ComputerFileSystem;
 import dev.powerup.runtime.storage.StorageException;
 import dev.powerup.runtime.storage.StorageQuota;
@@ -20,9 +24,15 @@ public final class ComputerShell {
     public static final int MAX_LINE_CHARS = 512;
 
     private final ComputerFileSystem files;
+    private final ComputerOperatingSystem operatingSystem;
 
     public ComputerShell(ComputerFileSystem files) {
+        this(files, null);
+    }
+
+    public ComputerShell(ComputerFileSystem files, ComputerOperatingSystem operatingSystem) {
         this.files = Objects.requireNonNull(files, "files");
+        this.operatingSystem = operatingSystem;
     }
 
     public Result execute(String command, String workingDirectory) {
@@ -56,6 +66,7 @@ public final class ComputerShell {
                 case "df" -> df(cwd, args);
                 case "stat" -> stat(cwd, args);
                 case "clear" -> clear(cwd, args);
+                case "os" -> os(cwd, args);
                 default -> throw new ShellException("UNKNOWN_COMMAND", "Unsupported shell command");
             };
         } catch (ShellException error) {
@@ -72,8 +83,8 @@ public final class ComputerShell {
     private Result help(VirtualPath cwd, List<String> args) throws ShellException {
         requireCount(args, 0);
         Output output = new Output();
-        output.add("help pwd ls cd mkdir touch cat write append rm rmdir mv cp df stat clear");
-        output.add("Paths are virtual and server-side. Quote paths containing spaces.");
+        output.add("help pwd ls cd mkdir touch cat write append rm rmdir mv cp df stat clear os");
+        output.add("Paths are virtual and server-side. Quote paths containing spaces. Use os help for OS commands.");
         return new Result(true, cwd.value(), output.lines(), false, "OK");
     }
 
@@ -182,6 +193,159 @@ public final class ComputerShell {
         VirtualEntry entry = files.stat(resolve(cwd, args.getFirst()).value());
         return new Result(true, cwd.value(), List.of((entry.directory() ? "directory" : "file") + " "
                 + entry.path().value() + " size=" + entry.size() + " generation=" + entry.generation()), false, "OK");
+    }
+
+    private Result os(VirtualPath cwd, List<String> args) throws ShellException {
+        if (operatingSystem == null) {
+            throw new ShellException("OS_UNAVAILABLE", "Operating system services are unavailable");
+        }
+        if (args.isEmpty()) {
+            return osResult(cwd, operatingSystem.services().status());
+        }
+        String action = args.getFirst();
+        List<String> rest = args.subList(1, args.size());
+        try {
+            return switch (action) {
+                case "help" -> {
+                    requireCount(rest, 0);
+                    yield osResult(cwd, List.of("os info version status inspect files programs storage validate install upgrade uninstall recover reboot shutdown restart launch"));
+                }
+                case "info" -> {
+                    requireCount(rest, 0);
+                    yield osResult(cwd, operatingSystem.services().systemInfo());
+                }
+                case "version" -> {
+                    requireCount(rest, 0);
+                    yield osResult(cwd, operatingSystem.services().version());
+                }
+                case "status" -> {
+                    requireCount(rest, 0);
+                    yield osResult(cwd, operatingSystem.services().status());
+                }
+                case "files" -> {
+                    requireCount(rest, 0);
+                    yield osResult(cwd, operatingSystem.services().fileInfo());
+                }
+                case "programs" -> {
+                    requireCount(rest, 0);
+                    yield osResult(cwd, operatingSystem.services().programInfo());
+                }
+                case "storage" -> {
+                    requireCount(rest, 0);
+                    yield osResult(cwd, operatingSystem.services().storageInfo());
+                }
+                case "inspect" -> {
+                    requireCount(rest, 0);
+                    yield osResult(cwd, inspectOs());
+                }
+                case "validate" -> {
+                    requireCount(rest, 1);
+                    OsPackage pkg = readPackage(cwd, rest.getFirst());
+                    operatingSystem.validate(pkg);
+                    yield osResult(cwd, List.of("valid=" + pkg.manifest().osId()));
+                }
+                case "install", "upgrade" -> {
+                    requireCount(rest, 1);
+                    OsPackage pkg = readPackage(cwd, rest.getFirst());
+                    OsPackage installed = action.equals("install") ? operatingSystem.install(pkg)
+                            : operatingSystem.upgrade(pkg);
+                    yield osResult(cwd, List.of("installed=" + installed.manifest().osId() + " version="
+                            + installed.manifest().version()));
+                }
+                case "uninstall" -> {
+                    requireCount(rest, 0);
+                    operatingSystem.uninstall();
+                    yield osResult(cwd, List.of("uninstalled"));
+                }
+                case "recover" -> {
+                    requireCount(rest, 0);
+                    OsPackage recovered = operatingSystem.recover();
+                    yield osResult(cwd, List.of("recovered=" + recovered.manifest().osId()));
+                }
+                case "reboot" -> {
+                    requireCount(rest, 0);
+                    operatingSystem.reboot();
+                    yield osResult(cwd, List.of("reboot=requested"));
+                }
+                case "shutdown" -> {
+                    requireCount(rest, 0);
+                    ComputerRuntimeResult result = operatingSystem.shutdown();
+                    if (!result.isSuccess()) {
+                        throw new ShellException(result.code(), "The OS shutdown request was rejected");
+                    }
+                    yield osResult(cwd, List.of("shutdown=requested"));
+                }
+                case "restart" -> {
+                    requireCount(rest, 0);
+                    ComputerRuntimeResult result = operatingSystem.restart();
+                    if (!result.isSuccess()) {
+                        throw new ShellException(result.code(), "The OS restart request was rejected");
+                    }
+                    yield osResult(cwd, List.of("restart=requested"));
+                }
+                case "launch" -> {
+                    requireCount(rest, 0);
+                    ComputerRuntimeResult result = operatingSystem.launchApplication();
+                    if (!result.isSuccess()) {
+                        throw new ShellException(result.code(), "The OS application launch was rejected");
+                    }
+                    yield osResult(cwd, List.of("launch=OK"));
+                }
+                default -> throw new ShellException("UNKNOWN_OS_COMMAND", "Unsupported OS shell command");
+            };
+        } catch (StorageException error) {
+            throw new ShellException(error.code(), "The OS request was rejected");
+        }
+    }
+
+    private List<String> inspectOs() {
+        OsPackageStore.Inspection inspection = operatingSystem.inspect();
+        List<String> result = new ArrayList<>();
+        result.add("active-error=" + (inspection.activeError() == null ? "none" : inspection.activeError()));
+        OsPackageStore.ActiveDescriptor active = inspection.active();
+        if (active == null || !active.present()) {
+            result.add("active=none");
+        } else if (!active.active()) {
+            result.add("active=inactive");
+        } else {
+            result.add("active=slot" + active.slot() + " sequence=" + active.sequence());
+        }
+        for (OsPackageStore.SlotInfo slot : inspection.slots()) {
+            StringBuilder line = new StringBuilder("slot").append(slot.slot()).append('=');
+            if (!slot.present()) {
+                line.append("missing");
+            } else if (!slot.valid()) {
+                line.append(slot.error());
+            } else {
+                line.append("valid");
+                if (slot.pkg() != null) {
+                    line.append(" id=").append(slot.pkg().manifest().osId())
+                            .append(" version=").append(slot.pkg().manifest().version());
+                }
+            }
+            result.add(line.toString());
+        }
+        return List.copyOf(result);
+    }
+
+    private OsPackage readPackage(VirtualPath cwd, String path) throws ShellException {
+        final VirtualPath virtual;
+        try {
+            virtual = OsPackageStore.validatePackagePath(resolve(cwd, path).value());
+        } catch (IllegalArgumentException error) {
+            throw new ShellException("INVALID_PATH", "Invalid OS package path");
+        }
+        try {
+            return OsPackageCodec.decode(files.read(virtual.value()));
+        } catch (StorageException error) {
+            throw error;
+        } catch (RuntimeException error) {
+            throw new ShellException("INVALID_OS_PACKAGE", "OS package decoding failed");
+        }
+    }
+
+    private static Result osResult(VirtualPath cwd, List<String> lines) {
+        return new Result(true, cwd.value(), lines, false, "OK");
     }
 
     private Result clear(VirtualPath cwd, List<String> args) throws ShellException {
