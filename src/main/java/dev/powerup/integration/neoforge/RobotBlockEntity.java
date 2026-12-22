@@ -5,12 +5,16 @@ import dev.powerup.runtime.device.Capability;
 import dev.powerup.runtime.robot.RobotHardware;
 import dev.powerup.runtime.robot.RobotHardwareDeviceAdapter;
 import dev.powerup.runtime.robot.RobotBehaviorController;
+import dev.powerup.runtime.robot.RobotBehaviorPlan;
+import dev.powerup.runtime.robot.RobotBehaviorStatus;
 import dev.powerup.runtime.robot.RobotHardwareSnapshot;
 import dev.powerup.runtime.robot.RobotHardwareSnapshotCodec;
 import dev.powerup.runtime.robot.RobotModuleRegistry;
 import dev.powerup.runtime.robot.RobotMovementController;
 import dev.powerup.runtime.robot.RobotMovementDirection;
 import dev.powerup.runtime.robot.RobotMovementPose;
+import dev.powerup.runtime.robot.RobotMovementPoseCodec;
+import dev.powerup.runtime.robot.RobotMovementResult;
 import dev.powerup.runtime.robot.RobotMovementWorld;
 import dev.powerup.runtime.robot.RobotProgramAssignment;
 import dev.powerup.runtime.robot.RobotProgramAssignmentCodec;
@@ -19,6 +23,7 @@ import dev.powerup.runtime.robot.RobotProgramExecutionState;
 import dev.powerup.runtime.robot.RobotProgramResult;
 import dev.powerup.runtime.robot.RobotProgramStateCodec;
 import java.util.Base64;
+import java.util.Optional;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
@@ -44,6 +49,7 @@ public final class RobotBlockEntity extends BlockEntity {
     private static final String PROGRAM_KEY = "PowerUpRobotProgram";
     private static final String PROGRAM_STATE_KEY = "PowerUpRobotProgramState";
     private static final String OWNER_KEY = "PowerUpRobotOwner";
+    private static final String POSE_KEY = "PowerUpRobotPose";
     private static final int MAX_ENCODED_STATE_CHARS = 5_500;
     private static final int MAX_ENCODED_PROGRAM_CHARS = 1_400_000;
     private static final int SYNC_INTERVAL_TICKS = 20;
@@ -96,6 +102,7 @@ public final class RobotBlockEntity extends BlockEntity {
             return;
         }
         registered = true;
+        syncFacingToBlockState();
         invalidateCapabilities();
     }
 
@@ -169,6 +176,13 @@ public final class RobotBlockEntity extends BlockEntity {
             behaviorController.tick();
         } else if (movementController != null) {
             movementController.tick();
+        }
+        if (movementController != null) {
+            movementController.applyPendingMove();
+            if (movementController.isRemoved()) {
+                return;
+            }
+            syncFacingToBlockState();
         }
         if (ticks % SYNC_INTERVAL_TICKS == 0) {
             setChanged();
@@ -352,6 +366,101 @@ public final class RobotBlockEntity extends BlockEntity {
         return owner == null;
     }
 
+    public UUID ownerId() {
+        return owner;
+    }
+
+    public RobotProgramAssignment programAssignment() {
+        return programController == null ? null : programController.assignment().orElse(null);
+    }
+
+    public RobotMovementPose movementPose() {
+        return movementController == null ? null : movementController.pose();
+    }
+
+    public int movementCooldownTicks() {
+        return movementController == null ? 0 : movementController.cooldownTicks();
+    }
+
+    public boolean movementStopped() {
+        return movementController != null && movementController.isStopped();
+    }
+
+    public RobotMovementResult movementLastResult() {
+        return movementController == null ? null : movementController.lastResult().orElse(null);
+    }
+
+    public boolean isProgramActive() {
+        return programController != null && (programController.isRunning() || programController.isPaused());
+    }
+
+    public boolean isProgramPaused() {
+        return programController != null && programController.isPaused();
+    }
+
+    public void syncFacingToBlockState() {
+        if (movementController == null || getLevel() == null || getLevel().isClientSide()) {
+            return;
+        }
+        BlockState state = getBlockState();
+        if (!(state.getBlock() instanceof RobotBlock)) {
+            return;
+        }
+        net.minecraft.core.Direction facing = switch (movementController.pose().direction()) {
+            case NORTH -> net.minecraft.core.Direction.NORTH;
+            case SOUTH -> net.minecraft.core.Direction.SOUTH;
+            case EAST -> net.minecraft.core.Direction.EAST;
+            case WEST -> net.minecraft.core.Direction.WEST;
+        };
+        if (state.getValue(RobotBlock.FACING) != facing) {
+            getLevel().setBlock(getBlockPos(), state.setValue(RobotBlock.FACING, facing), 3);
+        }
+    }
+
+    public RobotBehaviorPlan behaviorPlan() {
+        return behaviorController == null ? null : behaviorController.plan();
+    }
+
+    public RobotBehaviorStatus behaviorStatus() {
+        return behaviorController == null ? null : behaviorController.status();
+    }
+
+    public Optional<byte[]> checkpointExecution() {
+        return programController == null ? Optional.empty()
+                : programController.checkpointExecution(dev.powerup.runtime.vm.VmCheckpointProfile.defaults());
+    }
+
+    public boolean restoreExecution(byte[] record, boolean wasPaused) {
+        return programController != null && programController.restoreExecution(record, wasPaused,
+                dev.powerup.runtime.vm.VmCheckpointProfile.defaults());
+    }
+
+    public void markExecutionInterrupted() {
+        if (programController != null) {
+            programController.markExecutionInterrupted();
+        }
+    }
+
+    public void restoreMotionState(RobotMovementPose pose, int cooldownTicks, boolean stopped,
+                                   RobotMovementResult lastResult) {
+        if (movementController != null) {
+            movementController.restoreMotionState(pose, cooldownTicks, stopped, lastResult);
+        }
+    }
+
+    public void restoreFacing(RobotMovementDirection direction) {
+        if (movementController != null && direction != null) {
+            movementController.restorePose(movementController.pose().withDirection(direction));
+        }
+    }
+
+    public void restoreBehaviorState(RobotBehaviorPlan plan, int actionIndex, int completedRepetitions,
+                                     boolean running) {
+        if (behaviorController != null) {
+            behaviorController.restorePlan(plan, actionIndex, completedRepetitions, running);
+        }
+    }
+
     public boolean removeFromWorld() {
         if (getLevel() == null) {
             return false;
@@ -372,7 +481,7 @@ public final class RobotBlockEntity extends BlockEntity {
         try {
             RobotProgramAssignment assignment = programController == null ? null
                     : programController.assignment().orElse(null);
-            stack = RobotItems.createStack(hardware.snapshot(), assignment, owner);
+            stack = RobotItems.createStack(hardware.snapshot(), assignment, owner, currentDirection());
         } catch (RuntimeException error) {
             return;
         }
@@ -434,6 +543,11 @@ public final class RobotBlockEntity extends BlockEntity {
         if (owner != null) {
             output.putString(OWNER_KEY, owner.toString());
         }
+        if (valid && movementController != null) {
+            output.putString(POSE_KEY, RobotMovementPoseCodec.encode(movementController.pose()));
+        } else {
+            output.putString(POSE_KEY, "");
+        }
         if (valid && programController != null && programController.assignment().isPresent()) {
             output.putString(PROGRAM_KEY, RobotProgramAssignmentCodec.encodeBase64(
                     programController.assignment().orElseThrow()));
@@ -462,7 +576,7 @@ public final class RobotBlockEntity extends BlockEntity {
         try {
             RobotProgramAssignment assignment = programController == null ? null
                     : programController.assignment().orElse(null);
-            stack = RobotItems.createStack(hardware.snapshot(), assignment, owner);
+            stack = RobotItems.createStack(hardware.snapshot(), assignment, owner, currentDirection());
         } catch (RuntimeException error) {
             RobotServerRuntime.register(getLevel().getServer(), hardware.snapshot());
             return InteractionResult.FAIL;
@@ -479,7 +593,8 @@ public final class RobotBlockEntity extends BlockEntity {
     }
 
     private void initializeProgramming() {
-        movementController = new RobotMovementController(hardware, new LevelMovementWorld(), null, initialPose());
+        movementController = new RobotMovementController(hardware, new LevelMovementWorld(), new LevelMovementSink(this),
+                initialPose());
         adapter.setMovementController(movementController);
         behaviorController = new RobotBehaviorController(movementController);
         adapter.setBehaviorController(behaviorController);
@@ -496,6 +611,18 @@ public final class RobotBlockEntity extends BlockEntity {
             owner = input.getString(OWNER_KEY).map(UUID::fromString).orElse(null);
         } catch (RuntimeException error) {
             programmingDiagnostic = "OWNER_PERSISTENCE_INVALID";
+        }
+        String encodedPose = input.getStringOr(POSE_KEY, "");
+        if (!encodedPose.isEmpty() && movementController != null) {
+            try {
+                RobotMovementPose saved = RobotMovementPoseCodec.decode(encodedPose);
+                BlockPos pos = getBlockPos();
+                long dimension = getLevel() == null ? saved.dimension() : dimensionId(getLevel());
+                movementController.restorePose(new RobotMovementPose(dimension, pos.getX(), pos.getY(), pos.getZ(),
+                        saved.direction()));
+            } catch (RuntimeException error) {
+                programmingDiagnostic = "POSE_PERSISTENCE_INVALID";
+            }
         }
         String encoded = input.getStringOr(PROGRAM_KEY, "");
         if (encoded.isEmpty()) {
@@ -571,13 +698,17 @@ public final class RobotBlockEntity extends BlockEntity {
         return requestingOwner != null && owner != null && owner.equals(requestingOwner);
     }
 
+    private RobotMovementDirection currentDirection() {
+        return movementController == null ? null : movementController.pose().direction();
+    }
+
     private RobotMovementPose initialPose() {
         long dimension = getLevel() == null ? 0 : dimensionId(getLevel());
         return new RobotMovementPose(dimension, getBlockPos().getX(), getBlockPos().getY(), getBlockPos().getZ(),
                 RobotMovementDirection.NORTH);
     }
 
-    private static long dimensionId(Level level) {
+    static long dimensionId(Level level) {
         return level.dimension().identifier().toString().hashCode() & 0x7fffffffL;
     }
 
@@ -588,6 +719,7 @@ public final class RobotBlockEntity extends BlockEntity {
                 + " | energy=" + hardware.energy().stored() + "/" + hardware.energy().capacity()
                 + " | durability=" + hardware.durability() + "/" + hardware.maxDurability()
                 + " | operational=" + hardware.isOperational() + " | program=" + program
+                + (movementController == null ? "" : " | facing=" + movementController.pose().direction())
                 + (programController == null ? "" : " | state=" + programController.state())), false);
     }
 

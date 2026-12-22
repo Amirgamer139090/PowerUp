@@ -7,6 +7,7 @@ import dev.powerup.runtime.computer.ComputerRuntimeResult;
 import dev.powerup.runtime.computer.ComputerRuntimeState;
 import dev.powerup.runtime.device.DeviceId;
 import dev.powerup.runtime.scheduler.TaskSnapshot;
+import dev.powerup.runtime.vm.VmCheckpointProfile;
 import dev.powerup.runtime.vm.VmOutput;
 import java.util.Objects;
 import java.util.Optional;
@@ -232,6 +233,73 @@ public final class RobotProgramController {
 
     public Optional<TaskSnapshot> lastTask() {
         return runtime.lastTask();
+    }
+
+    /**
+     * Captures the live execution state of a running or paused program so it can
+     * be restored into another controller after a physical robot relocation.
+     * Returns empty when there is no checkpointable execution or the runtime
+     * cannot produce a bounded checkpoint; callers must then abort the
+     * relocation rather than silently losing execution.
+     */
+    public Optional<byte[]> checkpointExecution(VmCheckpointProfile profile) {
+        if (removed || (state != RobotExecutionState.RUNNING && state != RobotExecutionState.PAUSED)) {
+            return Optional.empty();
+        }
+        try {
+            var checkpoint = runtime.checkpoint(profile);
+            if (checkpoint.isSuccess()) {
+                return Optional.of(checkpoint.bytesOrThrow());
+            }
+            diagnostic = "CHECKPOINT_FAILED:" + checkpoint.errors().stream().map(error -> error.code())
+                    .reduce((left, right) -> left + "," + right).orElse("UNKNOWN");
+            return Optional.empty();
+        } catch (RuntimeException error) {
+            diagnostic = "CHECKPOINT_FAILED:EXCEPTION";
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * Restores a checkpoint captured by {@link #checkpointExecution} into this
+     * controller's runtime. The assigned program is installed first; a paused
+     * execution is restored in the paused state. Returns false when the restore
+     * is rejected, leaving the controller stopped so callers can degrade safely.
+     */
+    public boolean restoreExecution(byte[] record, boolean wasPaused,
+                                    VmCheckpointProfile profile) {
+        if (removed || assignment == null || record == null || record.length == 0) {
+            return false;
+        }
+        try {
+            var executionProfile = RobotHardwareProfile.from(hardware, adapter.metadata().supportedCapabilities());
+            runtime.installProgram(assignment.reference(), assignment.module());
+            installedFingerprint = assignment.fingerprint();
+            var restored = runtime.restore(record, assignment.module(), executionProfile.toVmExecutionProfile(), profile);
+            if (!restored.isSuccess()) {
+                diagnostic = "RESTORE_FAILED:" + restored.errors().stream().map(error -> error.code())
+                        .reduce((left, right) -> left + "," + right).orElse("UNKNOWN");
+                return false;
+            }
+            if (wasPaused) {
+                if (!runtime.pause().isSuccess()) {
+                    return false;
+                }
+                state = RobotExecutionState.PAUSED;
+                diagnostic = "PAUSED";
+            } else {
+                state = RobotExecutionState.RUNNING;
+                diagnostic = "RUNNING";
+            }
+            return true;
+        } catch (RuntimeException error) {
+            return false;
+        }
+    }
+
+    public void markExecutionInterrupted() {
+        stop();
+        diagnostic = "INTERRUPTED_EXECUTION";
     }
 
     public boolean isRunning() {

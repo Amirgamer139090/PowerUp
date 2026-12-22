@@ -7,6 +7,7 @@ import dev.powerup.runtime.robot.RobotHardwareSnapshot;
 import dev.powerup.runtime.robot.RobotHardwareSnapshotCodec;
 import dev.powerup.runtime.robot.RobotModuleDefinition;
 import dev.powerup.runtime.robot.RobotModuleRegistry;
+import dev.powerup.runtime.robot.RobotMovementDirection;
 import dev.powerup.runtime.robot.RobotProgramAssignment;
 import dev.powerup.runtime.robot.RobotProgramAssignmentCodec;
 import java.util.Optional;
@@ -28,6 +29,11 @@ public final class RobotItems {
     }
 
     public static ItemStack createStack(RobotHardwareSnapshot snapshot, RobotProgramAssignment assignment, UUID owner) {
+        return createStack(snapshot, assignment, owner, null);
+    }
+
+    public static ItemStack createStack(RobotHardwareSnapshot snapshot, RobotProgramAssignment assignment, UUID owner,
+                                        RobotMovementDirection direction) {
         ItemStack stack = new ItemStack(RobotBlocks.robotItem());
         stack.set(RobotComponents.HARDWARE, RobotHardwareSnapshotCodec.encodeBase64(snapshot));
         if (assignment != null) {
@@ -36,7 +42,25 @@ public final class RobotItems {
         if (owner != null) {
             stack.set(RobotComponents.OWNER, owner.toString());
         }
+        if (direction != null) {
+            stack.set(RobotComponents.DIRECTION, direction.name());
+        }
         return stack;
+    }
+
+    public static Optional<RobotMovementDirection> readDirection(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) {
+            return Optional.empty();
+        }
+        String encoded = stack.get(RobotComponents.DIRECTION);
+        if (encoded == null) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(RobotMovementDirection.fromId(encoded));
+        } catch (RuntimeException error) {
+            return Optional.empty();
+        }
     }
 
     public static ItemStack createComponentStack(String componentId) {

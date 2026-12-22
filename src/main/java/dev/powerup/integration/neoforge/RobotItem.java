@@ -36,6 +36,10 @@ public final class RobotItem extends BlockItem {
         if (context.getItemInHand().has(RobotComponents.OWNER) && owner.isEmpty()) {
             return InteractionResult.FAIL;
         }
+        var direction = RobotItems.readDirection(context.getItemInHand());
+        if (context.getItemInHand().has(RobotComponents.DIRECTION) && direction.isEmpty()) {
+            return InteractionResult.FAIL;
+        }
         MinecraftServer server = context.getLevel().getServer();
         if (server == null) {
             return InteractionResult.FAIL;
@@ -72,6 +76,7 @@ public final class RobotItem extends BlockItem {
             } else if (context.getPlayer() != null) {
                 robot.restoreOwner(context.getPlayer().getUUID());
             }
+            direction.ifPresent(d -> robot.restoreFacing(d));
             if (assignment.isPresent() && !robot.restoreProgram(assignment.get()).success()) {
                 throw new IllegalArgumentException("Robot program assignment could not be restored");
             }
@@ -87,6 +92,7 @@ public final class RobotItem extends BlockItem {
             return InteractionResult.FAIL;
         }
         robot.markRegistered();
+        robot.syncFacingToBlockState();
         return InteractionResult.SUCCESS_SERVER;
     }
 

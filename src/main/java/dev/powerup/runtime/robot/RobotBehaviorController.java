@@ -70,6 +70,27 @@ public final class RobotBehaviorController {
         return status();
     }
 
+    public RobotBehaviorPlan plan() {
+        return plan;
+    }
+
+    public void restorePlan(RobotBehaviorPlan restoredPlan, int restoredActionIndex, int restoredRepetitions,
+                            boolean restoredRunning) {
+        if (restoredPlan == null) {
+            plan = null;
+            actionIndex = 0;
+            completedRepetitions = 0;
+            running = false;
+            diagnostic = "STOPPED";
+            return;
+        }
+        plan = restoredPlan;
+        actionIndex = Math.max(0, Math.min(restoredActionIndex, restoredPlan.actions().size() - 1));
+        completedRepetitions = Math.max(0, Math.min(restoredRepetitions, restoredPlan.repetitions()));
+        running = restoredRunning;
+        diagnostic = running ? "RUNNING" : "STOPPED";
+    }
+
     public boolean isRunning() {
         return running;
     }

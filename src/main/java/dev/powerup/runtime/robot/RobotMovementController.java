@@ -17,6 +17,7 @@ public final class RobotMovementController {
     private boolean stopped;
     private boolean removed;
     private RobotMovementResult lastResult;
+    private PendingMove pendingMove;
 
     public RobotMovementController(RobotHardware hardware, RobotMovementWorld world, RobotMovementSink sink,
                                    RobotMovementPose initialPose) {
@@ -41,7 +42,7 @@ public final class RobotMovementController {
         if (stopped) {
             return record(RobotMovementResult.fail("ROBOT_STOPPED", pose));
         }
-        if (cooldownTicks > 0) {
+        if (cooldownTicks > 0 || pendingMove != null) {
             return record(RobotMovementResult.fail("MOVEMENT_COOLDOWN", pose));
         }
         if (!world.isLoaded(pose.dimension(), pose.x(), pose.y(), pose.z())) {
@@ -81,22 +82,41 @@ public final class RobotMovementController {
             return safeStop("INSUFFICIENT_ENERGY");
         }
         if (action == RobotMovementAction.FORWARD || action == RobotMovementAction.BACKWARD) {
-            final boolean moved;
-            try {
-                moved = sink.move(pose, target);
-            } catch (RuntimeException error) {
-                hardware.energy().setStored(hardware.energy().stored() + extracted);
-                return record(RobotMovementResult.fail("MOVEMENT_FAILED", pose));
-            }
-            if (!moved) {
-                hardware.energy().setStored(hardware.energy().stored() + extracted);
-                return record(RobotMovementResult.fail("MOVEMENT_REJECTED", pose));
-            }
+            pendingMove = new PendingMove(pose, target, cost);
         }
         pose = target;
         cooldownTicks = action == RobotMovementAction.TURN_LEFT || action == RobotMovementAction.TURN_RIGHT
                 ? TURN_COOLDOWN_TICKS : MOVE_COOLDOWN_TICKS;
         return record(RobotMovementResult.success(pose, cost));
+    }
+
+    /**
+     * Applies a queued physical translation through the movement sink. Must be
+     * called from the owning block entity at a point where removing and
+     * relocating the block entity is safe (after program and behavior ticks).
+     * A rejected or failed sink operation reverts the logical pose and refunds
+     * the energy so logical and physical state stay consistent.
+     */
+    public void applyPendingMove() {
+        if (removed || pendingMove == null) {
+            return;
+        }
+        PendingMove pending = pendingMove;
+        pendingMove = null;
+        final boolean moved;
+        try {
+            moved = sink != null && sink.move(pending.from(), pending.to());
+        } catch (RuntimeException error) {
+            revert(pending);
+            record(RobotMovementResult.fail("MOVEMENT_FAILED", pose));
+            return;
+        }
+        if (moved) {
+            record(RobotMovementResult.success(pose, pending.cost()));
+            return;
+        }
+        revert(pending);
+        record(RobotMovementResult.fail("MOVEMENT_REJECTED", pose));
     }
 
     public RobotMovementResult setOrientation(String direction) {
@@ -120,6 +140,7 @@ public final class RobotMovementController {
     public RobotMovementResult stop() {
         stopped = true;
         cooldownTicks = 0;
+        cancelPending();
         return record(RobotMovementResult.success(pose, 0, "STOPPED"));
     }
 
@@ -145,12 +166,14 @@ public final class RobotMovementController {
     public void deactivate() {
         stopped = true;
         cooldownTicks = 0;
+        cancelPending();
     }
 
     public void remove() {
         removed = true;
         stopped = true;
         cooldownTicks = 0;
+        cancelPending();
     }
 
     public RobotMovementPose pose() {
@@ -163,6 +186,35 @@ public final class RobotMovementController {
 
     public boolean isStopped() {
         return stopped;
+    }
+
+    public boolean isRemoved() {
+        return removed;
+    }
+
+    public boolean hasPendingMove() {
+        return pendingMove != null;
+    }
+
+    public void restorePose(RobotMovementPose restoredPose) {
+        if (restoredPose != null && !removed) {
+            this.pose = restoredPose;
+        }
+    }
+
+    public void restoreMotionState(RobotMovementPose restoredPose, int restoredCooldownTicks, boolean restoredStopped,
+                                   RobotMovementResult restoredLastResult) {
+        if (removed) {
+            return;
+        }
+        if (restoredPose != null) {
+            this.pose = restoredPose;
+        }
+        this.cooldownTicks = Math.max(0, restoredCooldownTicks);
+        this.stopped = restoredStopped;
+        if (restoredLastResult != null) {
+            this.lastResult = restoredLastResult;
+        }
     }
 
     public boolean hasMotor() {
@@ -181,11 +233,35 @@ public final class RobotMovementController {
     private RobotMovementResult safeStop(String code) {
         stopped = true;
         cooldownTicks = 0;
+        cancelPending();
         return record(RobotMovementResult.fail(code, pose));
+    }
+
+    private void cancelPending() {
+        if (pendingMove != null) {
+            refund(pendingMove.cost());
+            pose = pendingMove.from();
+            pendingMove = null;
+        }
+    }
+
+    private void revert(PendingMove pending) {
+        refund(pending.cost());
+        pose = pending.from();
+        cooldownTicks = 0;
+    }
+
+    private void refund(long cost) {
+        if (cost > 0) {
+            hardware.energy().setStored(hardware.energy().stored() + cost);
+        }
     }
 
     private RobotMovementResult record(RobotMovementResult result) {
         lastResult = result;
         return result;
+    }
+
+    private record PendingMove(RobotMovementPose from, RobotMovementPose to, long cost) {
     }
 }

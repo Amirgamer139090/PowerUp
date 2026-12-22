@@ -68,6 +68,7 @@ public final class RobotBlocks {
             event.register(Registries.DATA_COMPONENT_TYPE, RobotComponents.HARDWARE_ID, () -> RobotComponents.HARDWARE);
             event.register(Registries.DATA_COMPONENT_TYPE, RobotComponents.PROGRAM_ID, () -> RobotComponents.PROGRAM);
             event.register(Registries.DATA_COMPONENT_TYPE, RobotComponents.OWNER_ID, () -> RobotComponents.OWNER);
+            event.register(Registries.DATA_COMPONENT_TYPE, RobotComponents.DIRECTION_ID, () -> RobotComponents.DIRECTION);
         }
     }
 

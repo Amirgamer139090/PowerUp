@@ -1,6 +1,6 @@
 # Robot programming and deterministic behavior
 
-> **Status (M31):** implemented at the JDK-only runtime contract and NeoForge compilation level. Robot programs use the existing Power Up! compiler, PBC codec/verifier, `ComputerRuntime`, scheduler, Stack VM, capability bridge, and device API. No second interpreter, VM, compiler, scheduler, or robot-only source repository is introduced. No live Minecraft server or GameTest was run; block translation and the complete in-game workflow still require verification.
+> **Status (M31.3):** implemented at the JDK-only runtime contract, the NeoForge compilation level, and the live server level. Robot programs use the existing Power Up! compiler, PBC codec/verifier, `ComputerRuntime`, scheduler, Stack VM, capability bridge, and device API. No second interpreter, VM, compiler, scheduler, or robot-only source repository is introduced. Physical block translation is implemented through a deferred, server-authoritative block relocation and is verified by the server integration test (`POWERUP_ROBOT_IT`) on a real NeoForge server; the complete in-game player workflow still requires manual verification.
 
 ## 1. Architecture and program assignment
 
@@ -78,29 +78,26 @@ powerup.robot.lastOperationFor(robotId) -> dict
 
 The ordinary `ComputerHardwareProfile` deliberately remains unchanged and does **not** grant `ROBOT`; its existing validation test still rejects that capability. Robot programs receive robot capabilities through `RuntimeHardwareProfile`. The owner-checked shell is the standard computer-to-robot control path in M31. Targeted computer-to-robot guest calls require a separate runtime profile that explicitly grants `ROBOT`; no such grant is silently added to normal computer profiles.
 
-## 3. Movement contract and NeoForge blocker
+## 3. Movement contract and physical world integration
 
 `RobotMovementController` is the platform-independent movement boundary. `RobotMovementWorld` supplies loaded/collision checks and `RobotMovementSink` performs an authorized translation. The controller validates the current and target positions, motor presence, operational state, stopped state, cooldown, and energy before every operation.
 
 - Directions are `NORTH`, `SOUTH`, `EAST`, and `WEST`.
 - A move is exactly one horizontal block, either forward or backward relative to the current orientation. Vertical movement, diagonal movement, and arbitrary teleportation are rejected.
-- Forward/backward cost **5 FE** and have a **5-tick** cooldown. Left/right turns cost **1 FE** and have a **2-tick** cooldown.
-- Insufficient energy, an unloaded world, a collision, an unavailable sink, or a rejected sink operation produces a safe failure. Energy is refunded if a sink rejects or throws after extraction; insufficient-energy and unload failures stop further movement safely.
+- Forward/backward cost **5 FE** and have a **5-tick** cooldown. Left/right turns cost **1 FE** and have a **2-tick** cooldown. At most one translation is in flight per robot; further movement requests during the cooldown or while a translation is pending return `MOVEMENT_COOLDOWN`.
+- Insufficient energy, an unloaded world, a collision, an unavailable sink, or a rejected sink operation produces a safe failure. Energy is refunded if a sink rejects or throws after extraction; insufficient-energy and unload failures stop further movement safely. A rejected physical translation reverts the logical pose so logical and physical state never diverge.
 - Manual movement is rejected while a behavior plan is active. Starting a program is rejected while that plan is active.
 
-The NeoForge block entity currently supplies `LevelMovementWorld` for loaded/solid checks but a **null movement sink**. Consequently, forward/backward translation returns `WORLD_MOVEMENT_UNAVAILABLE`; bounded turns still update the robot's logical pose and consume energy/cooldown. This is an intentional architectural blocker, not a claim that the block moves in Minecraft. No unsafe teleport or block-relocation workaround is included.
+### Physical translation (M31.3)
 
-### Focused implementation plan for physical movement (next milestone)
+The NeoForge block entity supplies `LevelMovementWorld` for loaded/solid checks and `LevelMovementSink` for the physical translation. Movement is **deferred to a safe point**: `request` validates, charges energy, sets the cooldown, and queues at most one pending translation; `RobotBlockEntity.serverTick` applies the pending translation through the sink only after the program and behavior ticks have returned, when no robot runtime is on the stack. The sink then relocates the robot **block and its block entity** on the authoritative server:
 
-Physical forward/backward translation requires relocating the robot **block and its block entity** in the server world. The exact blockers and the planned approach:
+1. The destination is re-validated: same dimension, already-loaded target chunk (chunks are never force-loaded), world border and build height, a replaceable or air target block, and no block entity at the target. Solid blocks, other robots, and obstructing block entities reject the move. Entities are not blocked, matching vanilla block-movement semantics.
+2. All state is captured: hardware snapshot (identity, chassis, modules, battery charge, durability), owner, program assignment, pose, cooldown, last movement result, and behavior plan. A running or paused program is checkpointed through the existing `ComputerRuntime.checkpoint`/`DeviceCheckpointManager` pipeline; if a live execution cannot be checkpointed, the move is rejected instead of silently losing execution.
+3. The origin block is removed without dropping an item, the robot block is placed at the target, and the new block entity is restored with the captured state. The live execution is restored into the new runtime (`RESTORED` diagnostic) and continues after the move call; a failed restore degrades to a stopped program with `INTERRUPTED_EXECUTION` instead of corrupting state. The deployment registry entry keeps the same robot identity across the move.
+4. The new block entity persists its own NBT at the new position, the facing blockstate property is synchronized, and clients receive the updated block entity data. A best-effort rollback restores the robot at its origin if the relocation cannot be completed after the origin block was removed.
 
-1. **Deferred relocation.** Movement is requested from inside the robot's VM tick or behavior tick. The block entity must not be removed while its runtime is on the stack, so the sink must queue a relocation that is executed at the end of the robot's server tick, never during `RobotMovementController.request`.
-2. **Execution-state transfer.** A running program owns a live `ComputerRuntime` (VM frames, scheduler session) inside the old block entity. Relocation must checkpoint that runtime (`ComputerRuntime.checkpoint`) before removal and restore it into the new block entity's controller, or explicitly stop execution with an `INTERRUPTED_EXECUTION` diagnostic. Transferring live VM state is the major architectural decision of this milestone.
-3. **Atomic block relocation.** Capture hardware snapshot, owner, and assignment; suppress the normal item drop; remove the old block without drops; place the robot block at the target; restore snapshot/owner/assignment/energy into the new block entity; mark the deployment registry entry loaded without re-registering a duplicate identity. The target chunk must already be loaded, the target position must be replaceable, and collision is re-checked by `RobotMovementWorld` before the sink runs.
-4. **Registry and persistence.** The deployment registry entry keeps the same robot id across the move (no reserve/pickup cycle), and the new block entity persists its own NBT at the new position. A crash between removal and placement must not silently delete or duplicate the robot, so the relocation needs a journaled or recoverable sequence.
-5. **Verification.** GameTests covering same-chunk and cross-chunk moves, collision rejection, energy refund on rejection, chunk unload during a queued move, and restart between queued move and execution.
-
-The alternative design is an entity-backed robot (a moving entity that carries the block entity state), which avoids block relocation entirely but changes the block-based architecture and all adjacency/discovery rules.
+Turns update the logical pose immediately and are synchronized to the physical blockstate `facing` property and the persisted pose; they never relocate the block. `powerup.robot.move`, the targeted `moveFor` operations, the Blueprint movement nodes, and behavior plans all use this same physical path, so failures are visible to the running program through the device result and `powerup.robot.lastOperation()`.
 
 ## 4. Deterministic behavior
 
@@ -128,7 +125,7 @@ They use the same targeted `powerup.robot` operations as source programs. There 
 
 ## 6. Persistence, lifecycle, and recovery
 
-Robot NBT adds `PowerUpRobotProgram`, `PowerUpRobotProgramState`, and `PowerUpRobotOwner`; robot items add `powerup:robot_program` and `powerup:robot_owner`. Assignment and state codecs use bounded records, CRC checks, strict UTF-8/canonical encoding, PBC decode verification, canonical re-encoding, and fingerprint checks. Client block-entity update tags remove program, execution-state, and owner payloads.
+Robot NBT adds `PowerUpRobotProgram`, `PowerUpRobotProgramState`, `PowerUpRobotOwner`, and `PowerUpRobotPose`; robot items add `powerup:robot_program`, `powerup:robot_owner`, and `powerup:robot_direction`. The pose codec is a versioned, bounded text record (`RobotMovementPoseCodec`); on load the decoded position is validated against the block entity's own block position (self-healing) while the decoded facing is preserved, and the robot item's direction component restores orientation across pickup and redeployment. Assignment and state codecs use bounded records, CRC checks, strict UTF-8/canonical encoding, PBC decode verification, canonical re-encoding, and fingerprint checks. Client block-entity update tags remove program, execution-state, and owner payloads; the pose is synchronized with them and with the `facing` blockstate property.
 
 Chunk unload and server shutdown deactivate the program runtime, stop behavior, and mark movement unavailable. Removal stops execution and releases the robot runtime. Duplicate robot identities remain rejected by the existing deployment registry. Saved `RUNNING` or `PAUSED` state is treated as `INTERRUPTED_EXECUTION` and restores as stopped; no VM frame, scheduler session, adapter, or other live host object is serialized. An explicit start is required after reload.
 
