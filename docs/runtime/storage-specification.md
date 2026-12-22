@@ -25,6 +25,7 @@
 | Checkpoint storage | `CheckpointStore` stores opaque VM, scheduler, and device checkpoint records in the `checkpoint` namespace with size limits and restore delegation. |
 | Blueprint graphs | `BlueprintGraphCodec` implements the separate deterministic, bounded `BPG1` graph format with CRC checks and strict/editing validation paths; `BlueprintGraphRepository` stores records at `data/blueprint/<graphId>` with generation checks. |
 | Computer virtual filesystem | `ComputerFileSystem`, `VirtualPath`, and `VirtualEntry` implement isolated virtual directories/files over existing storage records; `/programs/*.pbc` reuse verified `ProgramRepository` records. |
+| Native source files | M25 `.pys` files use the same VFS records and revision-checked writes; verified `.pbc` artifacts continue to use `ProgramRepository`. |
 
 No Java native serialization, reflection-based object-graph traversal, arbitrary class loading, or Java class-name restoration instructions are used.
 

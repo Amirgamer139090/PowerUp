@@ -112,6 +112,56 @@ public final class ComputerFileSystem {
         }
     }
 
+    public void writeRevised(String path, byte[] payload, long expectedRevision) {
+        Objects.requireNonNull(payload, "payload");
+        if (expectedRevision < -1) {
+            throw failure("CONFLICT", "Invalid expected revision");
+        }
+        VirtualPath file = VirtualPath.parse(path);
+        requireWritable(file);
+        checkPayload(payload.length);
+        Location current = locate(file);
+        if (current.kind() == Kind.DIRECTORY) {
+            throw failure("IS_A_DIRECTORY", "Virtual path is a directory");
+        }
+        if (current.kind() == Kind.PROGRAM) {
+            throw failure("INVALID_PATH", "Use program publication for PBC records");
+        }
+        StorageIdentifier id = recordId(file, false);
+        if (expectedRevision == -1) {
+            if (current.kind() != Kind.MISSING) {
+                throw failure("CONFLICT", "Virtual file already exists");
+            }
+            storage.write(id, payload);
+            return;
+        }
+        if (current.kind() != Kind.FILE || storage.metadata(id).generation() != expectedRevision) {
+            throw failure("CONFLICT", "Virtual file revision does not match");
+        }
+        storage.atomicReplace(id, payload, expectedRevision);
+    }
+
+    public long publishProgram(String programId, byte[] payload, long expectedRevision) {
+        Objects.requireNonNull(payload, "payload");
+        if (expectedRevision < -1) {
+            throw failure("CONFLICT", "Invalid expected program revision");
+        }
+        StorageIdentifier id = StorageIdentifier.of("program", ProgramId.of(programId).value());
+        boolean exists = storage.exists(id);
+        if (expectedRevision == -1) {
+            if (exists) {
+                throw failure("CONFLICT", "Compiled program already exists", id);
+            }
+            programs.storeEncoded(id, payload);
+        } else {
+            if (!exists || storage.metadata(id).generation() != expectedRevision) {
+                throw failure("CONFLICT", "Compiled program revision does not match", id);
+            }
+            programs.replaceEncoded(id, payload, expectedRevision);
+        }
+        return storage.metadata(id).generation();
+    }
+
     public void append(String path, byte[] payload) {
         Objects.requireNonNull(payload, "payload");
         VirtualPath file = VirtualPath.parse(path);
@@ -493,6 +543,10 @@ public final class ComputerFileSystem {
 
     private static StorageException failure(String code, String message) {
         return new StorageException(code, message);
+    }
+
+    private static StorageException failure(String code, String message, StorageIdentifier identifier) {
+        return new StorageException(code, message, identifier);
     }
 
     private enum Kind {

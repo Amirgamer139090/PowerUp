@@ -3,6 +3,7 @@ package dev.powerup.integration.neoforge.client;
 import dev.powerup.PowerUpMod;
 import dev.powerup.integration.neoforge.ComputerShellSyncPayload;
 import dev.powerup.integration.neoforge.ComputerTerminalSyncPayload;
+import dev.powerup.integration.neoforge.SourceEditorSyncPayload;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.neoforged.api.distmarker.Dist;
@@ -20,6 +21,18 @@ public final class ComputerTerminalClient {
     public static void registerClientPayloads(RegisterClientPayloadHandlersEvent event) {
         event.register(ComputerTerminalSyncPayload.TYPE, ComputerTerminalClient::handleSync);
         event.register(ComputerShellSyncPayload.TYPE, ComputerTerminalClient::handleShellSync);
+        event.register(SourceEditorSyncPayload.TYPE, ComputerTerminalClient::handleSourceSync);
+    }
+
+    private static void handleSourceSync(SourceEditorSyncPayload payload, IPayloadContext context) {
+        Minecraft minecraft = Minecraft.getInstance();
+        minecraft.execute(() -> {
+            if (minecraft.screen instanceof ComputerTerminalScreen screen && screen.matches(payload)) {
+                screen.applySourceSync(payload);
+            } else if (minecraft.player != null && !payload.success()) {
+                minecraft.player.displayClientMessage(Component.literal("Power Up! Source: " + payload.code()), false);
+            }
+        });
     }
 
     private static void handleShellSync(ComputerShellSyncPayload payload, IPayloadContext context) {

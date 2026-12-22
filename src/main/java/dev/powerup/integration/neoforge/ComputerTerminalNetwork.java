@@ -16,6 +16,8 @@ import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 
 @EventBusSubscriber(modid = PowerUpMod.MOD_ID)
 public final class ComputerTerminalNetwork {
@@ -39,6 +41,7 @@ public final class ComputerTerminalNetwork {
 
     public static void open(ServerPlayer player, ComputerBlockEntity computer) {
         computer.claimEditorOwner(player);
+        SourceEditorNetwork.close(player.getUUID(), computer.deviceId().value());
         SessionKey key = new SessionKey(player.getUUID(), computer.deviceId().value());
         synchronized (WORKING_DIRECTORIES) {
             if (WORKING_DIRECTORIES.size() >= MAX_SESSIONS && !WORKING_DIRECTORIES.containsKey(key)) {
@@ -56,6 +59,7 @@ public final class ComputerTerminalNetwork {
         }
         if (payload.action() == ComputerTerminalRequestPayload.CLOSE) {
             WORKING_DIRECTORIES.remove(new SessionKey(player.getUUID(), payload.deviceId()));
+            SourceEditorNetwork.close(player.getUUID(), payload.deviceId());
             return;
         }
         ComputerBlockEntity computer = computer(player, payload.pos(), payload.deviceId());
@@ -140,7 +144,27 @@ public final class ComputerTerminalNetwork {
         }
     }
 
-    private static ComputerBlockEntity computer(ServerPlayer player, long pos, String deviceId) {
+    static boolean isTerminalOpen(ServerPlayer player, ComputerBlockEntity computer) {
+        return WORKING_DIRECTORIES.containsKey(new SessionKey(player.getUUID(), computer.deviceId().value()));
+    }
+
+    public static void removeComputer(String deviceId) {
+        WORKING_DIRECTORIES.keySet().removeIf(key -> key.deviceId().equals(deviceId));
+    }
+
+    @SubscribeEvent
+    public static void playerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) {
+            WORKING_DIRECTORIES.keySet().removeIf(key -> key.playerId().equals(player.getUUID()));
+        }
+    }
+
+    @SubscribeEvent
+    public static void serverStopping(ServerStoppingEvent event) {
+        WORKING_DIRECTORIES.clear();
+    }
+
+    static ComputerBlockEntity computer(ServerPlayer player, long pos, String deviceId) {
         if (player.level() == null || !(player.level().getBlockEntity(BlockPos.of(pos))
                 instanceof ComputerBlockEntity computer)
                 || !computer.isDeviceLoaded() || !computer.deviceId().value().equals(deviceId)

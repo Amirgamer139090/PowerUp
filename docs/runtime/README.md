@@ -12,6 +12,7 @@ Each document is the authoritative source for its contract. Other documents cros
 - [Memory management](memory-management.md) — implemented logical accounting, managed heap ownership, root discovery, bounded mark-and-sweep collection, safe points, scheduler root retention, and memory-pressure behavior.
 - [Storage specification](storage-specification.md) — implemented PBC/persistent-data/checkpoint formats, atomic writes, quotas, recovery, and the NeoForge computer NBT storage backend.
 - [Virtual filesystem and shell](virtual-filesystem.md) — implemented M24 computer-isolated virtual paths, records, quotas, PBC program files, server-authoritative shell commands, and terminal integration.
+- [In-game source editor](source-editor.md) — implemented M25 `.pys` source files, bounded editing, lexer-backed highlighting, staged diagnostics, verified PBC publication, secure networking, and terminal execution integration.
 - [Scheduler specification](scheduler-specification.md) — implemented task states, incremental sessions, round-robin execution, budgets, logical waiting, cancellation, checkpoint/restore, and bounded NeoForge server-tick integration.
 - [Device API contract](device-api-contract.md) — implemented host-side module/operation registry, default-deny capabilities, adapter interfaces, test adapter, quotas, device checkpoint/restore, and the NeoForge computer adapter; guest binding and other real devices are deferred.
 - [Security model](security-model.md) — sandbox invariants and host/Minecraft trust boundaries.

@@ -68,6 +68,8 @@ public final class ComputerServerRuntime {
             return;
         }
         BlueprintEditorSessions.removeComputer(computer.getLevel().getServer(), computer.deviceId().value());
+        ComputerTerminalNetwork.removeComputer(computer.deviceId().value());
+        SourceEditorNetwork.removeComputer(computer.deviceId().value());
         ServerComputers computers = SERVERS.get(computer.getLevel().getServer());
         if (computers != null) {
             computers.computers.removeIf(existing -> existing == computer);

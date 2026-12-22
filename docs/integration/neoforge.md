@@ -1,6 +1,6 @@
 # NeoForge integration
 
-> **Status (M16/M20/M22/M23/M24):** implemented and verified by JUnit tests at the contract level. The computer block, coal generator, energy cable, battery, block entities, registration, energy handlers, storage backend, tick scheduler, computer lifecycle/terminal, virtual filesystem/shell, and Blueprint editor payloads/screens compile against Minecraft Java Edition 1.21.11 / NeoForge 21.11.48. No Minecraft server launch or in-game/GameTest verification has been performed in this environment; see [Known limitations](#known-limitations-and-deferred-work).
+> **Status (M16/M20/M22/M23/M24/M25):** implemented and verified by JUnit tests at the contract level. The computer block, coal generator, energy cable, battery, block entities, registration, energy handlers, storage backend, tick scheduler, computer lifecycle/terminal, virtual filesystem/shell, native source editor, and Blueprint editor payloads/screens compile against Minecraft Java Edition 1.21.11 / NeoForge 21.11.48. No Minecraft server launch or in-game/GameTest verification has been performed in this environment; see [Known limitations](#known-limitations-and-deferred-work).
 
 ## 1. Layer boundaries
 
@@ -107,6 +107,7 @@ Recovery rules:
 - The first player to open the terminal or editor becomes its persistent owner. The owner can select a saved program, edit, save, reset, and explicitly compile; other players receive read-only program-selection controls. Nearby players retain the existing Run/Stop/Restart interaction behavior.
 - Terminal requests use bounded `computer_terminal_request` / `computer_terminal_sync` payloads. Every request is checked on the server for computer identity, loaded state, position, distance, action, program revision, and ownership where required. No client-provided PBC, capability grants, VM objects, or execution state is accepted.
 - M24 shell commands use separate bounded `computer_shell_request` / `computer_shell_sync` payloads, leaving the M23 terminal wire formats unchanged. Shell requests additionally require an active terminal session and editor ownership; the server holds the working directory and validates every virtual path, quota, and mutation.
+- M25 adds a source mode to the same terminal with `.pys` files under `/programs`, bounded editing/highlighting, staged diagnostics, revision-checked saves, and verified `.pbc` publication. Its separate `computer_source_request` / `computer_source_sync` payloads preserve the existing terminal and shell protocols. See [the source editor contract](../runtime/source-editor.md).
 - The terminal refreshes status every ten client ticks. Output contains lifecycle diagnostics and primitive return values; the language's existing builtin set is unchanged, so no new `print` builtin or source editor is introduced in M23. The M24 command input, bounded history, scrollback, working directory, and storage usage are presentation only.
 - The editor uses bounded custom request/sync payloads, not a container menu. Every editor request is checked against the active server session, computer identity, position, distance, owner, and storage generation. The server independently validates and compiles graphs; no client-provided PBC, capability grants, or runtime references are accepted.
 - See [the Blueprint editor guide](../blueprint-editor.md) for the screen, wire, persistence, and security contracts.
@@ -130,6 +131,8 @@ JUnit tests (no Minecraft launch required):
 - `ComputerTerminalProtocolTest` — bounded legacy terminal and shell request/sync codec round trips and invalid payload rejection.
 - `ComputerFileSystemTest` — virtual path normalization/traversal rejection, CRUD, copy/rename, quotas, isolation, PBC program records, and PCDS reload.
 - `ComputerShellTest` — quoted paths, supported commands, malformed/chaining rejection, and output bounds.
+- `SourceEditorDocumentTest`, `SourceHighlighterTest`, and `SourceCompilerTest` — Unicode editing/undo, lexer-backed highlighting, incomplete input, staged diagnostics, and verified compilation.
+- `SourceProgramManagerTest`, `SourceRuntimeIntegrationTest`, and `SourceEditorProtocolTest` — source CRUD/persistence, stale revisions, failed-compile preservation, hardware limits, real-VM execution, and payload bounds.
 - `ComputerStorageBackendTest` — storage round trips, generations, quotas, corruption, and listing.
 - `ComputerEnergyHandlerTest` — energy transactions, capacity limits, and zero-energy behavior.
 - `ComputerTickScheduleTest` — per-tick bound and round-robin fairness.
@@ -139,13 +142,13 @@ The test source set inherits the main output and NeoForge configurations so inte
 
 ## 12. Known limitations and deferred work
 
-Implemented: computer block/item/block entity, persistent identity and state, hardware profiles, transactional energy, bounded round-robin server-tick scheduling, in-memory/NBT storage, explicit checkpoints, the M23 lifecycle/terminal, saved-program selection, shared direct/Blueprint execution, server-authoritative run/stop/status interaction, and the M24 isolated virtual filesystem/shell.
+Implemented: computer block/item/block entity, persistent identity and state, hardware profiles, transactional energy, bounded round-robin server-tick scheduling, in-memory/NBT storage, explicit checkpoints, the M23 lifecycle/terminal, saved-program selection, shared direct/Blueprint execution, server-authoritative run/stop/status interaction, the M24 isolated virtual filesystem/shell, and the M25 native source editor.
 
 Deferred or unverified:
 
-- No actual Minecraft server launch or GameTest was run; in-game terminal/shell rendering, packet delivery, filesystem interaction, and computer interaction are unverified.
+- No actual Minecraft server launch or GameTest was run; in-game terminal/shell/source-editor rendering, packet delivery, filesystem interaction, clipboard behavior, and computer interaction are unverified.
 - Existing guest device calls remain subject to the language/PBC contracts and capability checks; M23 does not add a new device API or weaken those checks.
-- One installed program and one scheduler task per computer; no complete desktop OS or new source-code editor. Terminal output shows lifecycle diagnostics and primitive return values, not a new `print` builtin.
+- One installed program and one scheduler task per computer; no complete desktop OS. The M25 source editor requires saved source before compile/run and does not include drag selection or horizontal scrolling. Terminal output shows lifecycle diagnostics and primitive return values, not a new `print` builtin.
 - Blueprint graphs use a 16,000-byte network/persistence payload limit and a persistent single-owner/read-only model; there is no owner-transfer UI or general ACL.
 - Storage is in-memory plus NBT; there is no asynchronous or background disk persistence.
 - No real network transport, robots, machines, sensors, or energy networks.

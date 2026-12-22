@@ -20,6 +20,8 @@ import dev.powerup.runtime.computer.ComputerRuntime;
 import dev.powerup.runtime.computer.ComputerRuntimeResult;
 import dev.powerup.runtime.computer.ComputerRuntimeState;
 import dev.powerup.runtime.computer.ComputerShell;
+import dev.powerup.runtime.computer.SourceCompilationResult;
+import dev.powerup.runtime.computer.SourceProgramManager;
 import dev.powerup.runtime.pbc.PbcModule;
 import dev.powerup.runtime.pbc.PbcVerificationProfile;
 import dev.powerup.runtime.storage.CheckpointStore;
@@ -66,6 +68,7 @@ public final class ComputerBlockEntity extends BlockEntity {
     private ProgramRepository programs;
     private ComputerFileSystem fileSystem;
     private ComputerShell shell;
+    private SourceProgramManager sourcePrograms;
     private CheckpointStore checkpoints;
     private ComputerEnergyHandler energy;
     private ComputerDeviceAdapter adapter;
@@ -395,6 +398,51 @@ public final class ComputerBlockEntity extends BlockEntity {
         return shell.execute(command, workingDirectory);
     }
 
+    public SourceCompilationResult compileSource(String path, long expectedSourceRevision,
+                                                  long expectedProgramRevision) {
+        if (!persistenceValid || runtime.isRemoved()) {
+            throw new IllegalStateException("Computer source editor is unavailable");
+        }
+        if (lifecycle.isActive()) {
+            throw new IllegalStateException("EXECUTION_ACTIVE");
+        }
+        SourceCompilationResult result = sourcePrograms.compile(path, expectedSourceRevision, expectedProgramRevision);
+        if (result.success()) {
+            LoadedProgram loaded = fileSystem.loadProgram(result.programId());
+            ComputerProgramReference reference = ComputerProgramReference.forModule(ProgramId.of(result.programId()),
+                    loaded.module());
+            runtime.installProgram(reference, loaded.module());
+            lifecycle.programInstalled(hasPower());
+            persistenceDiagnostic = "";
+            setChanged();
+        }
+        return result;
+    }
+
+    public ComputerRuntimeResult runSource(String path, long expectedProgramRevision) {
+        if (!persistenceValid || runtime.isRemoved()) {
+            throw new IllegalStateException("Computer source editor is unavailable");
+        }
+        if (lifecycle.isActive()) {
+            return ComputerRuntimeResult.failure(ComputerRuntimeResult.Status.DENIED, "ALREADY_RUNNING",
+                    "Program is already active", -1);
+        }
+        LoadedProgram loaded = sourcePrograms.loadCompiled(path);
+        if (loaded.metadata().generation() != expectedProgramRevision) {
+            throw new StorageException("CONFLICT", "Compiled program revision does not match");
+        }
+        ComputerProgramReference reference = ComputerProgramReference.forModule(ProgramId.of(loaded.id().path()),
+                loaded.module());
+        runtime.installProgram(reference, loaded.module());
+        lifecycle.programInstalled(hasPower());
+        setChanged();
+        return lifecycle.requestRun(hasPower());
+    }
+
+    public SourceProgramManager sourcePrograms() {
+        return sourcePrograms;
+    }
+
     public long storageUsed() {
         return storage.quota().usedBytes();
     }
@@ -534,6 +582,7 @@ public final class ComputerBlockEntity extends BlockEntity {
         this.programs = new ProgramRepository(storage, PbcVerificationProfile.defaults());
         this.fileSystem = new ComputerFileSystem(storage, profile.toStorageProfile(), this.programs);
         this.shell = new ComputerShell(this.fileSystem);
+        this.sourcePrograms = new SourceProgramManager(this.fileSystem, profile);
         this.checkpoints = new CheckpointStore(storage, profile.toStorageProfile());
         this.energy = existingEnergy == null ? newEnergyHandler(profile, 0) : existingEnergy;
         this.adapter = new ComputerDeviceAdapter(this);
