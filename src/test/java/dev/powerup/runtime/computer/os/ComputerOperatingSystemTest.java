@@ -216,6 +216,66 @@ class ComputerOperatingSystemTest {
     }
 
     @Test
+    void pathBasedInstallAndUpgradeRemainAvailable() {
+        Fixture fixture = new Fixture(defaultProfile());
+        ComputerShell shell = new ComputerShell(fixture.files, fixture.os);
+        fixture.files.createDirectory(OsPackageStore.DIRECTORY);
+        fixture.files.write("/system/os/first.pkg", OsTestFixtures.pkg("path-first", "1.0.0").content());
+        fixture.files.write("/system/os/second.pkg", OsTestFixtures.pkg("path-second", "2.0.0").content());
+        assertTrue(shell.execute("os install /system/os/first.pkg", "/").success());
+        assertTrue(shell.execute("os upgrade /system/os/second.pkg", "/").success());
+        assertEquals("path-second", fixture.os.installed().orElseThrow().manifest().osId());
+    }
+
+    @Test
+    void builtInPackageInstallsBootsAndLaunchesThroughServerShell() {
+        Fixture fixture = new Fixture(defaultProfile());
+        ComputerShell shell = new ComputerShell(fixture.files, fixture.os);
+        assertTrue(shell.execute("os validate builtin:powerup-basic", "/").success());
+        ComputerShell.Result installed = shell.execute("os install builtin:powerup-basic", "/");
+        assertTrue(installed.success(), installed.toString());
+        assertEquals("installed=powerup-basic version=1.0.0", installed.output().getFirst());
+        fixture.boot();
+        assertEquals(OsState.READY, fixture.os.state());
+        ComputerShell.Result launched = shell.execute("os launch", "/");
+        assertTrue(launched.success(), launched.toString());
+        for (int index = 0; index < 30 && fixture.lifecycle.isActive(); index++) {
+            fixture.lifecycle.tick(true);
+        }
+        assertEquals(ComputerLifecycleState.READY, fixture.lifecycle.state());
+        assertTrue(fixture.lifecycle.output().entries().contains("return=0"));
+    }
+
+    @Test
+    void builtInInstallRejectsUnknownAndAlreadyInstalledPackages() {
+        Fixture fixture = new Fixture(defaultProfile());
+        ComputerShell shell = new ComputerShell(fixture.files, fixture.os);
+        ComputerShell.Result unknown = shell.execute("os install builtin:unknown", "/");
+        assertFalse(unknown.success());
+        assertEquals("OS_BUILTIN_NOT_FOUND", unknown.code());
+        assertTrue(shell.execute("os install builtin:powerup-basic", "/").success());
+        ComputerShell.Result duplicate = shell.execute("os install builtin:powerup-basic", "/");
+        assertFalse(duplicate.success());
+        assertEquals("OS_ALREADY_INSTALLED", duplicate.code());
+        assertEquals("powerup-basic", fixture.os.installed().orElseThrow().manifest().osId());
+    }
+
+    @Test
+    void builtInUpgradeAndComputerIsolationUseIndependentStores() {
+        Fixture first = new Fixture(defaultProfile());
+        Fixture second = new Fixture(defaultProfile());
+        first.os.install(OsTestFixtures.pkg("old", "1.0.0"));
+        first.boot();
+        ComputerShell shell = new ComputerShell(first.files, first.os);
+        assertTrue(shell.execute("os upgrade builtin:powerup-basic", "/").success());
+        assertEquals("powerup-basic", first.os.installed().orElseThrow().manifest().osId());
+        assertTrue(second.os.installed().isEmpty());
+        second.os.install(OsTestFixtures.pkg("second", "1.0.0"));
+        assertEquals("second", second.os.installed().orElseThrow().manifest().osId());
+        assertEquals("powerup-basic", first.os.installed().orElseThrow().manifest().osId());
+    }
+
+    @Test
     void osApplicationLaunchUsesExistingVmAndScheduler() {
         Fixture fixture = new Fixture(defaultProfile());
         fixture.os.install(OsTestFixtures.pkg("application", "1.0.0"));

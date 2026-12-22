@@ -1,6 +1,7 @@
 package dev.powerup.runtime.computer;
 
 import dev.powerup.runtime.computer.os.ComputerOperatingSystem;
+import dev.powerup.runtime.computer.os.OsBuiltinPackageProvider;
 import dev.powerup.runtime.computer.os.OsPackage;
 import dev.powerup.runtime.computer.os.OsPackageCodec;
 import dev.powerup.runtime.computer.os.OsPackageStore;
@@ -208,7 +209,8 @@ public final class ComputerShell {
             return switch (action) {
                 case "help" -> {
                     requireCount(rest, 0);
-                    yield osResult(cwd, List.of("os info version status inspect files programs storage validate install upgrade uninstall recover reboot shutdown restart launch"));
+                    yield osResult(cwd, List.of("os info version status inspect files programs storage validate install upgrade uninstall recover reboot shutdown restart launch",
+                            "builtin package: os install builtin:powerup-basic"));
                 }
                 case "info" -> {
                     requireCount(rest, 0);
@@ -246,9 +248,16 @@ public final class ComputerShell {
                 }
                 case "install", "upgrade" -> {
                     requireCount(rest, 1);
-                    OsPackage pkg = readPackage(cwd, rest.getFirst());
-                    OsPackage installed = action.equals("install") ? operatingSystem.install(pkg)
-                            : operatingSystem.upgrade(pkg);
+                    String reference = rest.getFirst();
+                    final OsPackage installed;
+                    if (OsBuiltinPackageProvider.isBuiltinReference(reference)) {
+                        installed = action.equals("install") ? operatingSystem.installBuiltin(reference)
+                                : operatingSystem.upgradeBuiltin(reference);
+                    } else {
+                        OsPackage pkg = readPackage(cwd, reference);
+                        installed = action.equals("install") ? operatingSystem.install(pkg)
+                                : operatingSystem.upgrade(pkg);
+                    }
                     yield osResult(cwd, List.of("installed=" + installed.manifest().osId() + " version="
                             + installed.manifest().version()));
                 }
@@ -329,6 +338,9 @@ public final class ComputerShell {
     }
 
     private OsPackage readPackage(VirtualPath cwd, String path) throws ShellException {
+        if (OsBuiltinPackageProvider.isBuiltinReference(path)) {
+            return operatingSystem.loadBuiltin(path);
+        }
         final VirtualPath virtual;
         try {
             virtual = OsPackageStore.validatePackagePath(resolve(cwd, path).value());

@@ -55,6 +55,20 @@ class ComputerTerminalProtocolTest {
     }
 
     @Test
+    void builtinInstallRequestContainsOnlyBoundedCommandText() {
+        ComputerShellRequestPayload request = new ComputerShellRequestPayload(42L, "computer-test",
+                "os install builtin:powerup-basic");
+        FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
+        ComputerShellRequestPayload.STREAM_CODEC.encode(buffer, request);
+        ComputerShellRequestPayload decoded = ComputerShellRequestPayload.STREAM_CODEC.decode(buffer);
+        assertEquals(request, decoded);
+        assertEquals("os install builtin:powerup-basic", decoded.command());
+        assertEquals(0, buffer.readableBytes());
+        assertThrows(IllegalArgumentException.class, () -> new ComputerShellRequestPayload(42L, "computer-test",
+                "os install builtin:powerup-basic " + "x".repeat(1_024)));
+    }
+
+    @Test
     void terminalPayloadsRejectInvalidActionsAndUnboundedLists() {
         assertThrows(IllegalArgumentException.class, () -> new ComputerTerminalRequestPayload(0, "computer-test",
                 (byte) 99, "", 0));

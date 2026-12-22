@@ -19,6 +19,7 @@ public final class ComputerOperatingSystem {
     private final OsSystemServices services;
     private final ComputerLifecycle lifecycle;
     private final ComputerHardwareProfile hardware;
+    private final OsBuiltinPackageProvider builtinPackages = new OsBuiltinPackageProvider();
     private boolean powered;
     private boolean shutdownRequested;
 
@@ -133,6 +134,18 @@ public final class ComputerOperatingSystem {
 
     public OsPackage validate(OsPackage pkg) {
         return installations.validate(pkg);
+    }
+
+    public OsPackage loadBuiltin(String identifier) {
+        return builtinPackages.load(identifier);
+    }
+
+    public OsPackage installBuiltin(String identifier) {
+        return install(loadBuiltin(identifier));
+    }
+
+    public OsPackage upgradeBuiltin(String identifier) {
+        return upgrade(loadBuiltin(identifier));
     }
 
     public OsPackage install(OsPackage pkg) {

@@ -9,6 +9,7 @@ The OS layer is in `dev.powerup.runtime.computer.os` and has no Minecraft or Neo
 - `OsBootloader` owns the deterministic OS state machine.
 - `OsManifest`, `OsVersion`, `OsPackage`, and `OsPackageCodec` define the versioned package model and canonical encoding.
 - `OsPackageValidator` checks API compatibility, hardware capabilities, PBC verification, and the declared entry point.
+- `OsBuiltinPackageProvider` loads the single fixed built-in resource with exact-ID, size, hash, and identity checks.
 - `OsPackageStore` owns bounded package slots and the active-slot descriptor in the existing VFS.
 - `OsInstallationManager` implements validation, install, upgrade, uninstall, query, inspection, and recovery.
 - `OsSystemServices` exposes bounded information, file/program/storage status, controlled application launching, and stop/restart requests.
@@ -69,10 +70,25 @@ The existing server-authoritative shell accepts these additional commands while 
 - `os info`, `os version`, `os status`, and `os inspect`;
 - `os files`, `os programs`, and `os storage`;
 - `os validate <path>`, `os install <path>`, and `os upgrade <path>`;
+- `os validate builtin:powerup-basic`, `os install builtin:powerup-basic`, and `os upgrade builtin:powerup-basic`;
 - `os uninstall` and `os recover`;
 - `os reboot`, `os shutdown`, `os restart`, and `os launch`.
 
 Package input paths must be normalized direct children of `/system/os` with a `.pkg` suffix. Shell requests retain the existing terminal-session, ownership, distance, payload, path-traversal, and server-thread checks. OS installation and execution are never performed by the client.
+
+### Built-in package distribution
+
+M26.1 includes one deterministic built-in package, `builtin:powerup-basic`, backed by the fixed mod-JAR resource `/data/powerup/os/powerup-basic.pkg`. The resource is 396 bytes and has SHA-256 `54dfdcdaa2b725132b4a16150235f40cc0e8e70ea0b4823d2abd514aa92e71cc`. It was generated once with the existing lexer, parser, compiler, and PBC encoder; the runtime provider does not invoke a compiler or interpreter. It contains OS ID `powerup-basic`, display name `Power Up! Basic OS`, version `1.0.0`, API minimum `1.0`, entry point `main`, and no required device capabilities. Its entry point returns `0` and does not use `print()`.
+
+`OsBuiltinPackageProvider` accepts only the exact identifier `builtin:powerup-basic`. Unknown identifiers, traversal-like identifiers, missing resources, oversized resources, hash mismatches, decoding failures, and identity mismatches are rejected before installation. Reads are capped by the existing package content limit. The provider verifies the pinned hash and decodes through `OsPackageCodec`; installation and validation then use the existing `OsPackageValidator` and `OsInstallationManager`. No client-supplied package bytes, arbitrary resource paths, or host filesystem paths are accepted by this mechanism. Existing `/system/os/*.pkg` path-based validate, install, and upgrade commands remain available.
+
+The player-facing installation command is:
+
+```text
+os install builtin:powerup-basic
+```
+
+Expected shell output is `installed=powerup-basic version=1.0.0`. After `os reboot`, the OS reaches `READY`; `os launch` returns `launch=OK`, and the existing VM emits `return=0`. These are contract-level expectations, not a claim of live Minecraft verification.
 
 `os launch` decodes the installed package's verified PBC and installs it through `ComputerRuntime` with the declared entry point. It then uses the existing lifecycle and scheduler. Launching an OS application uses the existing single selected-program runtime slot; it does not delete or overwrite the user's stored `.pys`, `.pbc`, or Blueprint records. An optional backward-compatible `PowerUpOsApplication` NBT marker distinguishes an OS application reference from a user repository reference during reload; OS application revisions come from the validated package slot rather than the user repository. Stop, restart, and shutdown requests use the existing lifecycle and release scheduler resources safely.
 
@@ -87,6 +103,6 @@ Package input paths must be normalized direct children of `/system/os` with a `.
 
 ## 7. Verification and limitations
 
-JDK-only tests cover codec/hash validation, missing and valid boot, invalid and incompatible packages, atomic upgrade failure, descriptor-write failure, recovery, quotas, uninstall, isolation, persistence, path handling, shell commands, real VM application launch, and existing source-program execution after OS installation.
+JDK-only tests cover codec/hash validation, deterministic built-in resource regeneration, built-in lookup and unknown-ID rejection, corrupt/missing/oversized resources, compatibility validation, missing and valid boot, invalid and incompatible packages, atomic upgrade failure, descriptor-write failure, recovery, quotas, uninstall, isolation, persistence, path handling, path-based and built-in shell commands, real VM application launch, and existing source-program execution after OS installation.
 
 Still requiring live Minecraft testing: block-entity tick integration, terminal packet delivery, GUI status presentation, world/chunk reload, and the complete in-game OS installation/recovery workflow. No complete desktop OS or graphical OS application manager is included in M26.
