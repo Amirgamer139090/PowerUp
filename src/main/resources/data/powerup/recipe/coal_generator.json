@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "C C",
+    "IRI",
+    "C C"
+  ],
+  "key": {
+    "C": "minecraft:coal",
+    "I": "minecraft:iron_ingot",
+    "R": "minecraft:redstone"
+  },
+  "result": {
+    "id": "powerup:coal_generator",
+    "count": 1
+  }
+}

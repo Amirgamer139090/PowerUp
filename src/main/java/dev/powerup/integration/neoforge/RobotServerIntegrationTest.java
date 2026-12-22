@@ -13,6 +13,8 @@ import dev.powerup.runtime.device.DeviceCall;
 import dev.powerup.runtime.device.DeviceId;
 import dev.powerup.runtime.device.DeviceOperationResult;
 import dev.powerup.runtime.device.ProgramId;
+import dev.powerup.runtime.machine.MachineKind;
+import dev.powerup.runtime.machine.ProgrammableMachine;
 import dev.powerup.runtime.pbc.PbcModule;
 import dev.powerup.runtime.pbc.PbcVerifier;
 import dev.powerup.runtime.robot.RobotComputerService;
@@ -109,6 +111,8 @@ public final class RobotServerIntegrationTest {
             try {
                 passed &= sensorChecks(server, level, base, lines);
                 passed &= wirelessChecks(server, level, base, lines);
+                passed &= recipeChecks(server, lines);
+                passed &= automationChecks(server, level, base, lines);
             } catch (RuntimeException error) {
                 lines.add("FAIL harness checks: " + error);
                 passed = false;
@@ -143,6 +147,8 @@ public final class RobotServerIntegrationTest {
             return false;
         }
         boolean passed = true;
+        passed &= check(lines, ComputerBlocks.computerBlock().getTicker(level, level.getBlockState(base),
+                ComputerBlocks.computerBlockEntityType()) != null, "computer block registers a server ticker");
         List<String> ownedIds = new ArrayList<>();
         String unownedId = null;
         for (Direction direction : Direction.values()) {
@@ -447,7 +453,8 @@ public final class RobotServerIntegrationTest {
             passed = false;
         }
         wirelessRobotA = placeWirelessRobot(server, level, base.above(10).east(3), "robot-it-wireless-a", 1_000);
-        wirelessRobotB = placeWirelessRobot(server, level, base.above(10).west(3), "robot-it-wireless-b", 1_000);
+        wirelessRobotB = placeWirelessRobot(server, level, base.above(10).west(3), "robot-it-wireless-b", 1_000,
+                List.of("advanced_sensor_module"));
         wirelessRobotC = placeWirelessRobot(server, level, base.above(10).east(3).north(40), "robot-it-wireless-c",
                 1_000);
         if (wirelessRobotA == null || wirelessRobotB == null || wirelessRobotC == null) {
@@ -469,13 +476,20 @@ public final class RobotServerIntegrationTest {
 
     private static RobotBlockEntity placeWirelessRobot(MinecraftServer server, ServerLevel level, BlockPos pos,
                                                        String id, long energy) {
+        return placeWirelessRobot(server, level, pos, id, energy, List.of());
+    }
+
+    private static RobotBlockEntity placeWirelessRobot(MinecraftServer server, ServerLevel level, BlockPos pos,
+                                                       String id, long energy, List<String> extraModules) {
         level.setBlock(pos, RobotBlocks.robotBlock().defaultBlockState(), 3);
         if (!(level.getBlockEntity(pos) instanceof RobotBlockEntity robot)) {
             return null;
         }
+        List<String> modules = new ArrayList<>(List.of("advanced_processor", "advanced_battery", "advanced_motor",
+                "basic_wireless_module"));
+        modules.addAll(extraModules);
         RobotHardwareSnapshot snapshot = RobotHardware.create(id, "advanced_chassis",
-                List.of("advanced_processor", "advanced_battery", "advanced_motor", "basic_wireless_module"),
-                RobotModuleRegistry.withDefaults(), energy).snapshot();
+                modules, RobotModuleRegistry.withDefaults(), energy).snapshot();
         if (!RobotServerRuntime.reserve(server, snapshot).reserved()) {
             return null;
         }
@@ -698,6 +712,239 @@ public final class RobotServerIntegrationTest {
         passed &= check(lines, wirelessRobotA.movementPose() != null
                 && wirelessRobotA.movementPose().direction() == RobotMovementDirection.WEST,
                 "sensor-style scalar pending reading drives robot program behavior");
+        return passed;
+    }
+
+    private static boolean recipeChecks(MinecraftServer server, List<String> lines) {
+        boolean passed = true;
+        String[] names = {"computer", "coal_generator", "solar_panel", "wind_turbine", "hydroelectric_generator",
+                "battery", "energy_cable", "transformer", "network_cable", "programmable_processor",
+                "programmable_sorter", "programmable_fabricator", "robot_assembly_station", "basic_chassis",
+                "advanced_chassis", "basic_processor", "advanced_processor", "basic_battery", "advanced_battery",
+                "basic_motor", "advanced_motor", "generic_tool_module", "advanced_tool_module",
+                "basic_sensor_module", "advanced_sensor_module", "basic_wireless_module",
+                "advanced_wireless_module"};
+        for (String name : names) {
+            boolean loaded = server.getRecipeManager()
+                    .byKey(net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.RECIPE,
+                            net.minecraft.resources.Identifier.fromNamespaceAndPath("powerup", name)))
+                    .isPresent();
+            passed &= check(lines, loaded, "survival recipe loaded: powerup:" + name);
+        }
+        return passed;
+    }
+
+    private static boolean automationChecks(MinecraftServer server, ServerLevel level, BlockPos base,
+                                            List<String> lines) {
+        boolean passed = true;
+        ValueRuntime values = new ValueRuntime();
+
+        BlockPos sorterPos = base.above(4).west(3);
+        level.setBlock(sorterPos, MachineBlocks.block(MachineKind.SORTER).defaultBlockState(), 3);
+        if (level.getBlockEntity(sorterPos) instanceof ProgrammableMachineBlockEntity sorterBlock) {
+            sorterBlock.onLoad();
+            ProgrammableMachine sorter = sorterBlock.machine();
+            passed &= check(lines, sorter.configure("route", "minecraft:stone=output-0").success(),
+                    "sorter stone route configured");
+            passed &= check(lines, sorter.configure("route", "minecraft:dirt=output-1").success(),
+                    "sorter dirt route configured");
+            passed &= check(lines, sorter.configure("default", "hold").success(), "sorter default destination holds");
+            sorter.energy().insert(1_000);
+            sorter.insertInput("minecraft:stone", 2);
+            sorter.insertInput("minecraft:dirt", 2);
+            passed &= check(lines, sorter.start().success(), "sorter started");
+            for (int tick = 0; tick < 20; tick++) {
+                sorterBlock.serverTick();
+            }
+            passed &= check(lines, sorter.destinations().get(0).get("minecraft:stone") == 2,
+                    "sorter routed stone to first output");
+            passed &= check(lines, sorter.destinations().get(1).get("minecraft:dirt") == 2,
+                    "sorter routed dirt to second output");
+            passed &= check(lines, sorter.input().get("minecraft:stone") == 0
+                    && sorter.input().get("minecraft:dirt") == 0, "sorter input inventory drained");
+        } else {
+            lines.add("FAIL could not place programmable sorter");
+            passed = false;
+        }
+
+        BlockPos fabricatorPos = base.above(4).east(3);
+        level.setBlock(fabricatorPos, MachineBlocks.block(MachineKind.FABRICATOR).defaultBlockState(), 3);
+        if (level.getBlockEntity(fabricatorPos) instanceof ProgrammableMachineBlockEntity fabricatorBlock) {
+            fabricatorBlock.onLoad();
+            ProgrammableMachine fabricator = fabricatorBlock.machine();
+            passed &= check(lines, fabricator.configure("recipe", "fabricate_torch").success(),
+                    "fabricator recipe configured");
+            fabricator.insertInput("minecraft:coal", 1);
+            fabricator.insertInput("minecraft:stick", 1);
+            fabricator.energy().insert(4);
+            passed &= check(lines, fabricator.start().success(), "fabricator started with partial energy");
+            for (int tick = 0; tick < 10; tick++) {
+                fabricatorBlock.serverTick();
+            }
+            passed &= check(lines, fabricator.output().get("minecraft:torch") == 0
+                    && "INSUFFICIENT_ENERGY".equals(fabricator.diagnostic()),
+                    "fabricator withholds output while energy is insufficient");
+            fabricator.energy().insert(1_000);
+            passed &= check(lines, fabricator.start().success(), "fabricator resumed after recharge");
+            for (int tick = 0; tick < 20; tick++) {
+                fabricatorBlock.serverTick();
+            }
+            passed &= check(lines, fabricator.output().get("minecraft:torch") == 4,
+                    "fabricator produced torches once energy was restored");
+        } else {
+            lines.add("FAIL could not place programmable fabricator");
+            passed = false;
+        }
+
+        if (wirelessComputer != null && wirelessRobotB != null) {
+            final PbcModule monitorModule;
+            try {
+                monitorModule = compile("def main():\n    if powerup.sensor.energyPercent() < 90:\n"
+                        + "        powerup.network.send(\"wireless:robot-it-wireless-b\", \"LOW_ENERGY\")\n"
+                        + "    return 0\n");
+            } catch (RuntimeException error) {
+                lines.add("FAIL energy monitor program compilation: " + error);
+                return false;
+            }
+            wirelessComputer.onLoad();
+            wirelessComputer.installProgram(
+                    ComputerProgramReference.forModule(ProgramId.of("it-energy-monitor"), monitorModule),
+                    monitorModule);
+            wirelessComputer.requestRun();
+            RobotHardwareDeviceAdapter robotB = wirelessRobotB.deviceAdapter();
+            for (int tick = 0; tick < 200; tick++) {
+                wirelessComputer.serverTick();
+                DeviceOperationResult pendingNow = robotB.networkPending(
+                        networkCall(DeviceId.of("robot-it-wireless-b"), "pending", List.of()));
+                if (pendingNow.isSuccess() && ((dev.powerup.runtime.IntValue) pendingNow.valueOrThrow()).value() > 0) {
+                    break;
+                }
+            }
+            DeviceOperationResult monitorPending = robotB.networkPending(
+                    networkCall(DeviceId.of("robot-it-wireless-b"), "pending", List.of()));
+            passed &= check(lines, monitorPending.isSuccess() && ((dev.powerup.runtime.IntValue) monitorPending
+                    .valueOrThrow()).value() == 1, "energy monitor message queued at robot");
+            DeviceOperationResult monitorMessage = robotB.networkReceive(
+                    networkCall(DeviceId.of("robot-it-wireless-b"), "receive", List.of()));
+            passed &= check(lines, monitorMessage.isSuccess()
+                    && monitorMessage.valueOrThrow() instanceof dev.powerup.runtime.DictValue monitorDict
+                    && "LOW_ENERGY".equals(((dev.powerup.runtime.StringValue) monitorDict.get(values.string("payload")))
+                            .value()),
+                    "computer energy monitor warned the robot wirelessly");
+        } else {
+            lines.add("FAIL energy monitor devices missing");
+            passed = false;
+        }
+
+        if (wirelessRobotB != null) {
+            BlockPos robotBPos = wirelessRobotB.getBlockPos();
+            level.setBlock(robotBPos.north(2), Blocks.STONE.defaultBlockState(), 3);
+            final PbcModule avoidModule;
+            try {
+                avoidModule = compile("def main():\n    powerup.robot.move(0, 0, -1)\n    powerup.time.wait(6)\n"
+                        + "    if powerup.sensor.blockSolid(0, 0, -1):\n        powerup.robot.turnLeft()\n"
+                        + "    return 0\n");
+            } catch (RuntimeException error) {
+                lines.add("FAIL obstacle avoidance program compilation: " + error);
+                return false;
+            }
+            RobotHardwareDeviceAdapter robotBAdapter = wirelessRobotB.deviceAdapter();
+            final RobotProgramAssignment avoidAssignment;
+            try {
+                avoidAssignment = RobotProgramAssignment.create(
+                        ComputerProgramReference.main(ProgramId.of("it-obstacle-avoid")), avoidModule,
+                        robotBAdapter.metadata().supportedCapabilities());
+            } catch (RuntimeException error) {
+                lines.add("FAIL obstacle avoidance program assignment: " + error);
+                return false;
+            }
+            passed &= check(lines, wirelessRobotB.assignProgram(avoidAssignment, OWNER).success(),
+                    "obstacle avoidance program assigned");
+            passed &= check(lines, wirelessRobotB.startProgram(OWNER).success(),
+                    "obstacle avoidance program started");
+            RobotBlockEntity current = wirelessRobotB;
+            for (int tick = 0; tick < 200 && current.isProgramActive(); tick++) {
+                current.serverTick();
+                if (current.movementPose() != null) {
+                    RobotBlockEntity atPose = robotAt(level, new BlockPos(current.movementPose().x(),
+                            current.movementPose().y(), current.movementPose().z()));
+                    if (atPose != null && atPose != current) {
+                        current = atPose;
+                    }
+                }
+            }
+            passed &= check(lines, !current.isProgramActive(), "obstacle avoidance program completed");
+            passed &= check(lines, robotAt(level, robotBPos.north()) != null,
+                    "robot physically advanced toward the obstacle");
+            passed &= check(lines, current.movementPose() != null
+                    && current.movementPose().direction() == RobotMovementDirection.WEST,
+                    "robot turned after detecting the obstacle");
+            level.setBlock(robotBPos.north(2), Blocks.AIR.defaultBlockState(), 3);
+        } else {
+            lines.add("FAIL obstacle avoidance robot missing");
+            passed = false;
+        }
+
+        if (wirelessComputer != null && wirelessRobotA != null) {
+            RobotHardwareDeviceAdapter robotAAdapter = wirelessRobotA.deviceAdapter();
+            for (int settle = 0; settle < 10; settle++) {
+                wirelessRobotA.serverTick();
+            }
+            for (int drain = 0; drain < 8; drain++) {
+                DeviceOperationResult pendingResult = robotAAdapter.networkPending(
+                        networkCall(DeviceId.of("robot-it-wireless-a"), "pending", List.of()));
+                int pending = pendingResult.isSuccess()
+                        ? (int) ((dev.powerup.runtime.IntValue) pendingResult.valueOrThrow()).value() : 0;
+                if (pending <= 0) {
+                    break;
+                }
+                robotAAdapter.networkReceive(networkCall(DeviceId.of("robot-it-wireless-a"), "receive", List.of()));
+            }
+            String robotAAddress = "wireless:" + wirelessRobotA.hardware().id();
+            passed &= check(lines, wirelessComputer.deviceAdapter().networkSend(networkCall(
+                    wirelessComputer.deviceId(), "send",
+                    List.of(values.string(robotAAddress), values.string("GO")))).isSuccess(),
+                    "computer sent wireless movement command");
+            final PbcModule controlModule;
+            try {
+                controlModule = compile("def main():\n    if powerup.network.pending() > 0:\n"
+                        + "        powerup.robot.move(-1, 0, 0)\n    return 0\n");
+            } catch (RuntimeException error) {
+                lines.add("FAIL wireless control program compilation: " + error);
+                return false;
+            }
+            final RobotProgramAssignment controlAssignment;
+            try {
+                controlAssignment = RobotProgramAssignment.create(
+                        ComputerProgramReference.main(ProgramId.of("it-wireless-control")), controlModule,
+                        robotAAdapter.metadata().supportedCapabilities());
+            } catch (RuntimeException error) {
+                lines.add("FAIL wireless control program assignment: " + error);
+                return false;
+            }
+            passed &= check(lines, wirelessRobotA.assignProgram(controlAssignment, OWNER).success(),
+                    "wireless control program assigned");
+            passed &= check(lines, wirelessRobotA.startProgram(OWNER).success(),
+                    "wireless control program started");
+            BlockPos robotAPos = wirelessRobotA.getBlockPos();
+            RobotBlockEntity current = wirelessRobotA;
+            for (int tick = 0; tick < 200 && current.isProgramActive(); tick++) {
+                current.serverTick();
+                if (current.movementPose() != null) {
+                    RobotBlockEntity atPose = robotAt(level, new BlockPos(current.movementPose().x(),
+                            current.movementPose().y(), current.movementPose().z()));
+                    if (atPose != null && atPose != current) {
+                        current = atPose;
+                    }
+                }
+            }
+            passed &= check(lines, !current.isProgramActive(), "wireless control program completed");
+            passed &= check(lines, robotAt(level, robotAPos.west()) != null,
+                    "robot physically moved after the wireless command");
+        } else {
+            lines.add("FAIL wireless control devices missing");
+            passed = false;
+        }
         return passed;
     }
 
