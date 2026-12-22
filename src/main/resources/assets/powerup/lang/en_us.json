@@ -22,5 +22,19 @@
   "block.powerup.programmable_sorter": "Programmable Sorter",
   "item.powerup.programmable_sorter": "Programmable Sorter",
   "block.powerup.programmable_fabricator": "Programmable Fabricator",
-  "item.powerup.programmable_fabricator": "Programmable Fabricator"
+  "item.powerup.programmable_fabricator": "Programmable Fabricator",
+  "block.powerup.robot_assembly_station": "Robot Assembly Station",
+  "item.powerup.robot_assembly_station": "Robot Assembly Station",
+  "block.powerup.robot": "Power Up! Robot",
+  "item.powerup.robot": "Power Up! Robot",
+  "item.powerup.basic_chassis": "Basic Robot Chassis",
+  "item.powerup.advanced_chassis": "Advanced Robot Chassis",
+  "item.powerup.basic_processor": "Basic Robot Processor",
+  "item.powerup.advanced_processor": "Advanced Robot Processor",
+  "item.powerup.basic_battery": "Basic Robot Battery",
+  "item.powerup.advanced_battery": "Advanced Robot Battery",
+  "item.powerup.basic_motor": "Basic Robot Motor",
+  "item.powerup.advanced_motor": "Advanced Robot Motor",
+  "item.powerup.generic_tool_module": "Generic Robot Tool Module",
+  "item.powerup.advanced_tool_module": "Advanced Robot Tool Module"
 }

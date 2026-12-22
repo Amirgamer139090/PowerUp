@@ -1,0 +1,74 @@
+package dev.powerup.integration.neoforge;
+
+import dev.powerup.runtime.robot.RobotDeploymentRegistry;
+import dev.powerup.runtime.robot.RobotHardwareSnapshot;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.context.BlockPlaceContext;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
+
+public final class RobotItem extends BlockItem {
+    private BlockPos placedPos;
+
+    public RobotItem(Block block, Item.Properties properties) {
+        super(block, properties);
+    }
+
+    @Override
+    public InteractionResult place(BlockPlaceContext context) {
+        if (context.getLevel().isClientSide()) {
+            return super.place(context);
+        }
+        RobotHardwareSnapshot snapshot = RobotItems.readSnapshot(context.getItemInHand()).orElse(null);
+        if (snapshot == null) {
+            return InteractionResult.FAIL;
+        }
+        MinecraftServer server = context.getLevel().getServer();
+        if (server == null) {
+            return InteractionResult.FAIL;
+        }
+        RobotDeploymentRegistry.Reservation reservation = RobotServerRuntime.reserve(server, snapshot);
+        if (!reservation.reserved()) {
+            return InteractionResult.FAIL;
+        }
+        int originalCount = context.getItemInHand().getCount();
+        placedPos = null;
+        InteractionResult result = super.place(context);
+        if (!result.consumesAction()) {
+            RobotServerRuntime.rollback(server, snapshot.id());
+            return result;
+        }
+        BlockPos pos = placedPos == null ? context.getClickedPos() : placedPos;
+        if (!(context.getLevel().getBlockEntity(pos) instanceof RobotBlockEntity robot)) {
+            RobotServerRuntime.rollback(server, snapshot.id());
+            context.getItemInHand().setCount(originalCount);
+            context.getLevel().removeBlock(pos, false);
+            return InteractionResult.FAIL;
+        }
+        try {
+            robot.restore(snapshot);
+        } catch (RuntimeException error) {
+            RobotServerRuntime.rollback(server, snapshot.id());
+            context.getItemInHand().setCount(originalCount);
+            context.getLevel().removeBlock(pos, false);
+            return InteractionResult.FAIL;
+        }
+        if (!RobotServerRuntime.loaded(server, snapshot.id())) {
+            context.getItemInHand().setCount(originalCount);
+            context.getLevel().removeBlock(pos, false);
+            return InteractionResult.FAIL;
+        }
+        robot.markRegistered();
+        return InteractionResult.SUCCESS_SERVER;
+    }
+
+    @Override
+    protected boolean placeBlock(BlockPlaceContext context, BlockState state) {
+        placedPos = context.getClickedPos();
+        return super.placeBlock(context, state);
+    }
+}

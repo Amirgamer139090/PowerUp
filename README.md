@@ -21,6 +21,7 @@ A modular technology and automation mod for Minecraft Java Edition, featuring a 
 - Host-side unified device API and default-deny capability layer with deterministic test adapters and per-task quotas
 - NeoForge computer integration: placeable `powerup:computer` block with persistent identity, validated hardware profiles, transactional energy, bounded round-robin server-tick scheduling, NBT persistence, explicit checkpoints, explicit OFF/BOOTING/READY/RUNNING/WAITING/ERROR lifecycle, and a server-authoritative in-game terminal for saved programs
 - Advanced energy system: solar, wind, and hydroelectric generators, shared cable distribution, transformer-connected bounded planning, local diagnostics, and CRC-checked renewable persistence while retaining NeoForge FE capabilities
+- Robot construction: modular chassis/processor/battery/motor/tool definitions, centralized compatibility validation, bounded assembly station, versioned robot snapshots, persistent duplicate prevention, deployment/pickup, and a controlled M31-facing hardware interface
 - Visual Blueprint editor: immutable editing and undo/redo, searchable node palette and canvas, bounded `BPG1` persistence, persistent computer ownership, read-only sessions, validated network requests, and server-side compile/PBC verification
 - JUnit lexer, parser, location, validator, name-resolver, compiler, codec, storage, device API, exception-runtime, VM, scheduler, checkpoint, runtime-value, managed-heap, verifier, computer-runtime, Blueprint editor/protocol, and NeoForge integration contract tests and architecture documentation
 
@@ -46,6 +47,7 @@ CI=true ./gradlew test
 - [Runtime design index](docs/runtime/README.md) — implemented value foundation, supported-subset compiler, PBC codec/verifier, bounded VM, incremental sessions, cooperative scheduler, managed heap, persistent storage, and checkpoint/restore, plus implemented host-side device contracts and deferred real device/guest integrations
 - [NeoForge integration](docs/integration/neoforge.md) — layer boundaries, computer lifecycle, hardware model, tick/scheduler mapping, energy, persistence, security, and known limitations
 - [Energy system](docs/energy-system.md) — M22/M28 blocks, renewable formulas, transformer/FE semantics, distribution bounds, diagnostics, persistence, and in-game testing
+- [Robot construction](docs/runtime/robot-construction.md) — M30 module compatibility, assembly workflow, registry IDs, persistence, security, and in-game testing
 - [Blueprint editor](docs/blueprint-editor.md) — visual editing, ownership, network trust, `BPG1` persistence, draft/compile behavior, and verification limits
 
 The runtime documents distinguish implemented foundations from design specifications. Guest device calls use the existing capability-checked `powerup` APIs. The Blueprint editor and computer terminal are implemented at the contract and compilation level; no in-game UI verification has been performed.
