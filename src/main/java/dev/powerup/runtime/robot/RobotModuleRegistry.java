@@ -42,6 +42,11 @@ public final class RobotModuleRegistry {
                 RobotModuleCategory.TOOL, 1, 1, 0, 0, 0, 0, java.util.Set.of(Capability.SENSOR)));
         registry.registerModule(new RobotModuleDefinition("advanced_sensor_module", "powerup:advanced_sensor_module",
                 RobotModuleCategory.TOOL, 2, 2, 0, 0, 0, 0, java.util.Set.of(Capability.SENSOR)));
+        registry.registerModule(new RobotModuleDefinition("basic_wireless_module", "powerup:basic_wireless_module",
+                RobotModuleCategory.TOOL, 1, 1, 0, 0, 0, 0, java.util.Set.of(Capability.NETWORK)));
+        registry.registerModule(new RobotModuleDefinition("advanced_wireless_module",
+                "powerup:advanced_wireless_module", RobotModuleCategory.TOOL, 2, 2, 0, 0, 0, 0,
+                java.util.Set.of(Capability.NETWORK)));
         return registry;
     }
 

@@ -13,9 +13,14 @@ import dev.powerup.runtime.device.DeviceOperationResult;
 import dev.powerup.runtime.device.DeviceResourceProfile;
 import dev.powerup.runtime.device.DeviceState;
 import dev.powerup.runtime.device.EnergyDeviceAdapter;
+import dev.powerup.runtime.device.NetworkDeviceAdapter;
 import dev.powerup.runtime.device.RobotDeviceAdapter;
 import dev.powerup.runtime.device.TimeDeviceAdapter;
 import dev.powerup.runtime.device.SensorDeviceAdapter;
+import dev.powerup.runtime.device.WirelessNetworkDeviceSupport;
+import dev.powerup.runtime.network.NetworkAddress;
+import dev.powerup.runtime.network.Transport;
+import dev.powerup.runtime.network.WirelessNetworkService;
 import dev.powerup.runtime.sensor.SensorBlockState;
 import dev.powerup.runtime.sensor.SensorDeviceSupport;
 import dev.powerup.runtime.sensor.SensorException;
@@ -29,7 +34,7 @@ import java.util.Set;
 import java.util.TreeSet;
 
 public final class RobotHardwareDeviceAdapter implements RobotDeviceAdapter, EnergyDeviceAdapter, TimeDeviceAdapter,
-        SensorDeviceAdapter {
+        SensorDeviceAdapter, NetworkDeviceAdapter {
     private final RobotHardware hardware;
     private final DeviceMetadata metadata;
     private final Runnable changeListener;
@@ -38,6 +43,7 @@ public final class RobotHardwareDeviceAdapter implements RobotDeviceAdapter, Ene
     private RobotMovementController movementController;
     private RobotBehaviorController behaviorController;
     private SensorWorld sensorWorld;
+    private WirelessNetworkService wirelessService;
 
     public RobotHardwareDeviceAdapter(RobotHardware hardware) {
         this(hardware, () -> {
@@ -68,6 +74,21 @@ public final class RobotHardwareDeviceAdapter implements RobotDeviceAdapter, Ene
     public void setSensorWorld(SensorWorld sensorWorld) {
         this.sensorWorld = sensorWorld;
         clearSensorCache();
+    }
+
+    public void setWirelessService(WirelessNetworkService wirelessService) {
+        this.wirelessService = wirelessService;
+    }
+
+    public int wirelessTier() {
+        int tier = 0;
+        for (String moduleId : hardware.moduleIds()) {
+            RobotModuleDefinition module = hardware.registry().findModule(moduleId).orElseThrow();
+            if (module.category() == RobotModuleCategory.TOOL && module.capabilities().contains(Capability.NETWORK)) {
+                tier = Math.max(tier, module.tier());
+            }
+        }
+        return tier;
     }
 
     public void clearSensorCache() {
@@ -272,6 +293,121 @@ public final class RobotHardwareDeviceAdapter implements RobotDeviceAdapter, Ene
         }
         return SensorDeviceSupport.isRaining(call, sensorWorld, pose.dimension(), pose.x(), pose.y(), pose.z(),
                 sensorTier());
+    }
+
+    @Override
+    public boolean networkAddressBased() {
+        return true;
+    }
+
+    @Override
+    public DeviceOperationResult networkSend(DeviceCall call) {
+        if (!wirelessReady()) {
+            return wirelessUnavailable();
+        }
+        final NetworkAddress destination;
+        try {
+            destination = NetworkAddress.parse(stringArgument(call, 0));
+        } catch (IllegalArgumentException error) {
+            return invalid("DEVICE_NETWORK_TARGET", "Invalid network destination");
+        }
+        if (destination.transport() != Transport.WIRELESS) {
+            return DeviceOperationResult.failure(DeviceOperationResult.Status.DEVICE_UNAVAILABLE,
+                    "DEVICE_NETWORK_DISCONNECTED", "Robots communicate over the wireless transport only", false);
+        }
+        return WirelessNetworkDeviceSupport.send(call, wirelessService);
+    }
+
+    @Override
+    public DeviceOperationResult networkReceive(DeviceCall call) {
+        if (!wirelessReady()) {
+            return wirelessUnavailable();
+        }
+        return WirelessNetworkDeviceSupport.receive(call, wirelessService);
+    }
+
+    @Override
+    public DeviceOperationResult networkAddress(DeviceCall call) {
+        return DeviceOperationResult.success(call.values().string(""));
+    }
+
+    @Override
+    public DeviceOperationResult networkScan(DeviceCall call) {
+        return DeviceOperationResult.success(call.values().list());
+    }
+
+    @Override
+    public DeviceOperationResult networkPending(DeviceCall call) {
+        if (!wirelessReady()) {
+            return wirelessUnavailable();
+        }
+        return WirelessNetworkDeviceSupport.pending(call, wirelessService);
+    }
+
+    @Override
+    public DeviceOperationResult networkConnected(DeviceCall call) {
+        return DeviceOperationResult.success(call.values().bool(false));
+    }
+
+    @Override
+    public DeviceOperationResult networkWirelessAvailable(DeviceCall call) {
+        if (!wirelessReady()) {
+            return DeviceOperationResult.success(call.values().bool(false));
+        }
+        return WirelessNetworkDeviceSupport.wirelessAvailable(call, wirelessService);
+    }
+
+    @Override
+    public DeviceOperationResult networkWirelessAddress(DeviceCall call) {
+        if (!wirelessReady()) {
+            return DeviceOperationResult.success(call.values().string(""));
+        }
+        return WirelessNetworkDeviceSupport.wirelessAddress(call, wirelessService);
+    }
+
+    @Override
+    public DeviceOperationResult networkWirelessScan(DeviceCall call) {
+        if (!wirelessReady()) {
+            return DeviceOperationResult.success(call.values().list());
+        }
+        return WirelessNetworkDeviceSupport.wirelessScan(call, wirelessService);
+    }
+
+    @Override
+    public DeviceOperationResult networkSignal(DeviceCall call) {
+        if (!wirelessReady()) {
+            return DeviceOperationResult.success(call.values().integer(0));
+        }
+        return WirelessNetworkDeviceSupport.signal(call, wirelessService);
+    }
+
+    @Override
+    public DeviceOperationResult networkChannel(DeviceCall call) {
+        if (!wirelessReady()) {
+            return DeviceOperationResult.success(call.values().string(""));
+        }
+        return WirelessNetworkDeviceSupport.channel(call, wirelessService);
+    }
+
+    @Override
+    public DeviceOperationResult networkSetChannel(DeviceCall call) {
+        if (!wirelessReady()) {
+            return wirelessUnavailable();
+        }
+        DeviceOperationResult result = WirelessNetworkDeviceSupport.setChannel(call, wirelessService);
+        if (result.isSuccess()) {
+            changeListener.run();
+        }
+        return result;
+    }
+
+    private boolean wirelessReady() {
+        return wirelessService != null && wirelessTier() > 0;
+    }
+
+    private static DeviceOperationResult wirelessUnavailable() {
+        return DeviceOperationResult.failure(DeviceOperationResult.Status.DEVICE_UNAVAILABLE, "DEVICE_NETWORK_ENDPOINT",
+                "No wireless hardware is installed on this robot", false);
     }
 
     @Override

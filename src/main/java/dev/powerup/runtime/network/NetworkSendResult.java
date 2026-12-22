@@ -6,7 +6,8 @@ import java.util.Optional;
 public record NetworkSendResult(Status status, Optional<NetworkPacket> packet) {
     public enum Status {
         SENT, QUEUED, QUEUE_FULL, INVALID_DESTINATION, NOT_CONNECTED, NODE_UNAVAILABLE,
-        PAYLOAD_TOO_LARGE, CAPABILITY_DENIED, SEQUENCE_EXHAUSTED
+        PAYLOAD_TOO_LARGE, CAPABILITY_DENIED, SEQUENCE_EXHAUSTED, OUT_OF_RANGE, CHANNEL_MISMATCH,
+        DIMENSION_MISMATCH, INSUFFICIENT_ENERGY
     }
 
     public NetworkSendResult {

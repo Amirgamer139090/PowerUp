@@ -1,6 +1,6 @@
 # Wired computer networking
 
-> **Status (M27):** implemented as a server-authoritative wired-network contract and tested with deterministic JDK tests and real `ComputerRuntime`/VM integration. It uses the existing device API, capability checks, scheduler, VM, values, hardware profiles, and computer identity persistence. It does not add another VM, interpreter, compiler, scheduler, or capability system. No live Minecraft server or in-game cable test has been performed in this environment.
+> **Status (M27):** implemented as a server-authoritative wired-network contract and tested with deterministic JDK tests and real `ComputerRuntime`/VM integration. It uses the existing device API, capability checks, scheduler, VM, values, hardware profiles, and computer identity persistence. It does not add another VM, interpreter, compiler, scheduler, or capability system. No live Minecraft server or in-game cable test has been performed in this environment. M33 extends this document into one unified transport system: see [wireless and hybrid networking](wireless-networking.md) for the wireless transport, unified `powerup.network` routing, and hybrid wired-to-wireless communication.
 
 ## 1. Architecture and trust boundaries
 

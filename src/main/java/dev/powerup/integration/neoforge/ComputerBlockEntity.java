@@ -8,6 +8,8 @@ import dev.powerup.runtime.device.DeviceMetadata;
 import dev.powerup.runtime.device.DeviceState;
 import dev.powerup.runtime.device.ProgramId;
 import dev.powerup.runtime.device.Capability;
+import dev.powerup.runtime.network.WirelessLimits;
+import dev.powerup.runtime.network.WirelessNetworkService;
 import dev.powerup.runtime.device.DeviceCheckpointResult;
 import dev.powerup.runtime.device.DeviceError;
 import dev.powerup.runtime.device.DeviceRestoreResult;
@@ -69,10 +71,12 @@ public final class ComputerBlockEntity extends BlockEntity {
     private static final String LIFECYCLE_KEY = "PowerUpLifecycleState";
     private static final String INTERRUPTED_KEY = "PowerUpExecutionInterrupted";
     private static final String OS_APPLICATION_KEY = "PowerUpOsApplication";
+    private static final String CHANNEL_KEY = "PowerUpComputerChannel";
     private static final int MAX_ENCODED_STORAGE_CHARS = 32_000_000;
 
     private DeviceId deviceId;
     private ComputerHardwareProfile hardware;
+    private String wirelessChannel = WirelessLimits.DEFAULT_CHANNEL;
     private ComputerStorageBackend storage;
     private ProgramRepository programs;
     private ComputerFileSystem fileSystem;
@@ -183,6 +187,10 @@ public final class ComputerBlockEntity extends BlockEntity {
             loadedLifecycleState = input.getStringOr(LIFECYCLE_KEY, "");
             loadedInterrupted = input.getBooleanOr(INTERRUPTED_KEY, false);
             loadedOsApplication = input.getBooleanOr(OS_APPLICATION_KEY, false);
+            String loadedChannel = input.getStringOr(CHANNEL_KEY, "");
+            if (WirelessLimits.validChannel(loadedChannel)) {
+                wirelessChannel = loadedChannel;
+            }
         } catch (RuntimeException error) {
             persistenceValid = false;
             persistenceDiagnostic = "PERSISTENCE_INVALID";
@@ -227,6 +235,7 @@ public final class ComputerBlockEntity extends BlockEntity {
         output.putString(LIFECYCLE_KEY, lifecycle.state().name());
         output.putBoolean(INTERRUPTED_KEY, executionInterrupted);
         output.putBoolean(OS_APPLICATION_KEY, osApplication && runtime.programReference().isPresent());
+        output.putString(CHANNEL_KEY, wirelessChannel);
         runtime.programReference().ifPresent(reference -> {
             output.putString(PROGRAM_KEY, reference.programId().value());
             output.putString(ENTRYPOINT_KEY, reference.entrypoint());
@@ -642,6 +651,34 @@ public final class ComputerBlockEntity extends BlockEntity {
 
     public ComputerNetworkService networkService() {
         return ComputerServerRuntime.networkService(this);
+    }
+
+    public ComputerDeviceAdapter deviceAdapter() {
+        return adapter;
+    }
+
+    public String wirelessChannel() {
+        return wirelessChannel;
+    }
+
+    public void setWirelessChannel(String channel) {
+        if (!WirelessLimits.validChannel(channel)) {
+            return;
+        }
+        this.wirelessChannel = channel;
+        setChanged();
+    }
+
+    public WirelessNetworkService wirelessService() {
+        if (getLevel() == null || getLevel().isClientSide() || getLevel().getServer() == null
+                || !hardware.supportedCapabilities().contains(Capability.NETWORK)) {
+            return null;
+        }
+        return WirelessServerRuntime.service(getLevel(), deviceId, this::chargeWireless);
+    }
+
+    private boolean chargeWireless(long amount) {
+        return energyStored() >= amount && extractEnergy(amount) == amount;
     }
 
     public void refreshMachineAttachments() {

@@ -181,6 +181,12 @@ final class DeviceOperationDispatcher {
             case "scan" -> network.networkScan(call);
             case "pending" -> network.networkPending(call);
             case "connected" -> network.networkConnected(call);
+            case "wirelessAvailable" -> network.networkWirelessAvailable(call);
+            case "wirelessAddress" -> network.networkWirelessAddress(call);
+            case "wirelessScan" -> network.networkWirelessScan(call);
+            case "signal" -> network.networkSignal(call);
+            case "channel" -> network.networkChannel(call);
+            case "setChannel" -> network.networkSetChannel(call);
             default -> DeviceOperationResult.unsupported();
         };
     }

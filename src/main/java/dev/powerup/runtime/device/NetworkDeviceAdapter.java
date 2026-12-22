@@ -28,4 +28,28 @@ public interface NetworkDeviceAdapter extends DeviceAdapter {
     default DeviceOperationResult networkConnected(DeviceCall call) {
         return DeviceOperationResult.unsupported();
     }
+
+    default DeviceOperationResult networkWirelessAvailable(DeviceCall call) {
+        return DeviceOperationResult.unsupported();
+    }
+
+    default DeviceOperationResult networkWirelessAddress(DeviceCall call) {
+        return DeviceOperationResult.unsupported();
+    }
+
+    default DeviceOperationResult networkWirelessScan(DeviceCall call) {
+        return DeviceOperationResult.unsupported();
+    }
+
+    default DeviceOperationResult networkSignal(DeviceCall call) {
+        return DeviceOperationResult.unsupported();
+    }
+
+    default DeviceOperationResult networkChannel(DeviceCall call) {
+        return DeviceOperationResult.unsupported();
+    }
+
+    default DeviceOperationResult networkSetChannel(DeviceCall call) {
+        return DeviceOperationResult.unsupported();
+    }
 }

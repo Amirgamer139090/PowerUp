@@ -84,6 +84,7 @@ public final class ComputerServerRuntime {
         ServerComputers computers = SERVERS.get(computer.getLevel().getServer());
         if (computers != null) {
             computers.networks.removeNode(scope(computer.getLevel()), computer.deviceId());
+            WirelessServerRuntime.removeEndpoint(computer.getLevel(), computer.deviceId());
             computers.computers.removeIf(existing -> existing == computer);
             if (computers.computers.isEmpty()) {
                 computers.schedule.reset();
@@ -113,11 +114,14 @@ public final class ComputerServerRuntime {
             computers.networks.registerNode(scope, computer.deviceId(), position(computer.getBlockPos()),
                     computer.hardware().toDeviceResourceProfile(), true);
             computers.networks.setNodeAvailable(scope, computer.deviceId(), computer.networkAvailable());
+            WirelessServerRuntime.registerEndpoint(computer.getLevel(), computer.deviceId(), 1,
+                    computer.wirelessChannel(), computer.getBlockPos());
             return true;
         } catch (RuntimeException error) {
             if (scope != null) {
                 computers.networks.removeNode(scope, computer.deviceId());
             }
+            WirelessServerRuntime.removeEndpoint(computer.getLevel(), computer.deviceId());
             return false;
         }
     }
@@ -131,6 +135,8 @@ public final class ComputerServerRuntime {
             computer.refreshMachineAttachments();
             if (computer.getLevel() != null) {
                 computers.networks.setNodeAvailable(scope(computer.getLevel()), computer.deviceId(),
+                        computer.networkAvailable());
+                WirelessServerRuntime.setEndpointAvailable(computer.getLevel(), computer.deviceId(),
                         computer.networkAvailable());
             }
         }

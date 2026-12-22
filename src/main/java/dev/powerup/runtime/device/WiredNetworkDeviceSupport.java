@@ -45,6 +45,11 @@ public final class WiredNetworkDeviceSupport {
             case CAPABILITY_DENIED -> DeviceOperationResult.failure(DeviceOperationResult.Status.PERMISSION_DENIED,
                     "DEVICE_NETWORK_ENDPOINT_DENIED", "Wired network capability is not granted", false);
             case SEQUENCE_EXHAUSTED -> resource("DEVICE_NETWORK_SEQUENCE", "Wired network sequence is exhausted");
+            case OUT_OF_RANGE -> unavailable("DEVICE_NETWORK_DISCONNECTED", "Wired network destination is not reachable");
+            case CHANNEL_MISMATCH -> unavailable("DEVICE_NETWORK_CHANNEL", "Wired network channel does not match");
+            case DIMENSION_MISMATCH -> unavailable("DEVICE_NETWORK_DIMENSION",
+                    "Wired network devices are in different dimensions");
+            case INSUFFICIENT_ENERGY -> resource("DEVICE_INSUFFICIENT_ENERGY", "Insufficient energy for transmission");
             case SENT, QUEUED -> throw new IllegalStateException("Accepted network result was not handled");
         };
     }
@@ -56,6 +61,10 @@ public final class WiredNetworkDeviceSupport {
         if (packet == null) {
             return DeviceOperationResult.success(NoneValue.INSTANCE);
         }
+        return DeviceOperationResult.success(packetDict(call, packet));
+    }
+
+    public static DictValue packetDict(DeviceCall call, NetworkPacket packet) {
         DictValue result = call.values().dictionary();
         put(call, result, "source", call.values().string(packet.sourceAddress().value()));
         put(call, result, "sourceId", call.values().string(packet.source().value()));
@@ -67,7 +76,7 @@ public final class WiredNetworkDeviceSupport {
         put(call, result, "correlation", call.values().integer(packet.correlationId()));
         put(call, result, "sentAt", call.values().integer(packet.sentAt()));
         put(call, result, "ttl", call.values().integer(packet.ttlTicks()));
-        return DeviceOperationResult.success(result);
+        return result;
     }
 
     public static DeviceOperationResult address(DeviceCall call, WiredNetworkManager networks, NetworkScope scope) {

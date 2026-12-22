@@ -66,6 +66,11 @@ public final class RobotServerIntegrationTest {
     private static BlockPos sensorOrigin;
     private static net.minecraft.world.entity.Entity sensorCow;
     private static net.minecraft.world.entity.Entity sensorZombie;
+    private static ComputerBlockEntity wirelessComputer;
+    private static ComputerBlockEntity wirelessComputer2;
+    private static RobotBlockEntity wirelessRobotA;
+    private static RobotBlockEntity wirelessRobotB;
+    private static RobotBlockEntity wirelessRobotC;
 
     private RobotServerIntegrationTest() {
     }
@@ -90,12 +95,24 @@ public final class RobotServerIntegrationTest {
         }
         ticks++;
         if (ticks == 10) {
-            passed &= discoveryChecks(server, level, base, lines);
-            passed &= movementChecks(server, level, base, lines);
-            passed &= programMovementChecks(server, level, base, lines);
-            sensorSetup(server, level, base, lines);
+            try {
+                passed &= discoveryChecks(server, level, base, lines);
+                passed &= movementChecks(server, level, base, lines);
+                passed &= programMovementChecks(server, level, base, lines);
+                sensorSetup(server, level, base, lines);
+                wirelessSetup(server, level, base, lines);
+            } catch (RuntimeException error) {
+                lines.add("FAIL harness setup: " + error);
+                passed = false;
+            }
         } else if (ticks == 30) {
-            passed &= sensorChecks(server, level, base, lines);
+            try {
+                passed &= sensorChecks(server, level, base, lines);
+                passed &= wirelessChecks(server, level, base, lines);
+            } catch (RuntimeException error) {
+                lines.add("FAIL harness checks: " + error);
+                passed = false;
+            }
             clearArea(level, base);
             lines.add(passed ? "PASS robot integration checks" : "FAIL robot integration checks");
             lines.add("ROBOT_IT_RESULT=" + (passed ? "PASS" : "FAIL"));
@@ -407,6 +424,286 @@ public final class RobotServerIntegrationTest {
         level.setBlock(origin.north(), Blocks.AIR.defaultBlockState(), 3);
         level.setBlock(origin.east(), Blocks.AIR.defaultBlockState(), 3);
         return passed;
+    }
+
+    private static void wirelessSetup(MinecraftServer server, ServerLevel level, BlockPos base, List<String> lines) {
+        BlockPos computerPos = base.above(8).east(3);
+        BlockPos computer2Pos = computerPos.south(2);
+        level.setBlock(computerPos, ComputerBlocks.computerBlock().defaultBlockState(), 3);
+        level.setBlock(computer2Pos, ComputerBlocks.computerBlock().defaultBlockState(), 3);
+        level.setBlock(computerPos.south(), NetworkBlocks.cableBlock().defaultBlockState(), 3);
+        if (level.getBlockEntity(computerPos) instanceof ComputerBlockEntity computer) {
+            chargeComputer(computer);
+            wirelessComputer = computer;
+        } else {
+            lines.add("FAIL could not place wireless computer");
+            passed = false;
+        }
+        if (level.getBlockEntity(computer2Pos) instanceof ComputerBlockEntity computer) {
+            chargeComputer(computer);
+            wirelessComputer2 = computer;
+        } else {
+            lines.add("FAIL could not place second wireless computer");
+            passed = false;
+        }
+        wirelessRobotA = placeWirelessRobot(server, level, base.above(10).east(3), "robot-it-wireless-a", 1_000);
+        wirelessRobotB = placeWirelessRobot(server, level, base.above(10).west(3), "robot-it-wireless-b", 1_000);
+        wirelessRobotC = placeWirelessRobot(server, level, base.above(10).east(3).north(40), "robot-it-wireless-c",
+                1_000);
+        if (wirelessRobotA == null || wirelessRobotB == null || wirelessRobotC == null) {
+            lines.add("FAIL could not place wireless test robots");
+            passed = false;
+        }
+    }
+
+    private static void chargeComputer(ComputerBlockEntity computer) {
+        long remaining = 5_000;
+        while (remaining > 0) {
+            long inserted = computer.insertEnergy(Math.min(remaining, computer.maxEnergyTransfer()));
+            if (inserted <= 0) {
+                return;
+            }
+            remaining -= inserted;
+        }
+    }
+
+    private static RobotBlockEntity placeWirelessRobot(MinecraftServer server, ServerLevel level, BlockPos pos,
+                                                       String id, long energy) {
+        level.setBlock(pos, RobotBlocks.robotBlock().defaultBlockState(), 3);
+        if (!(level.getBlockEntity(pos) instanceof RobotBlockEntity robot)) {
+            return null;
+        }
+        RobotHardwareSnapshot snapshot = RobotHardware.create(id, "advanced_chassis",
+                List.of("advanced_processor", "advanced_battery", "advanced_motor", "basic_wireless_module"),
+                RobotModuleRegistry.withDefaults(), energy).snapshot();
+        if (!RobotServerRuntime.reserve(server, snapshot).reserved()) {
+            return null;
+        }
+        robot.restore(snapshot);
+        robot.restoreOwner(OWNER);
+        if (!RobotServerRuntime.loaded(server, snapshot.id())) {
+            return null;
+        }
+        robot.markRegistered();
+        return robot;
+    }
+
+    private static boolean wirelessChecks(MinecraftServer server, ServerLevel level, BlockPos base,
+                                          List<String> lines) {
+        boolean passed = true;
+        if (wirelessComputer == null || wirelessComputer2 == null || wirelessRobotA == null || wirelessRobotB == null
+                || wirelessRobotC == null) {
+            lines.add("FAIL wireless test devices missing");
+            return false;
+        }
+        ComputerDeviceAdapter computer = wirelessComputer.deviceAdapter();
+        ComputerDeviceAdapter computer2 = wirelessComputer2.deviceAdapter();
+        RobotHardwareDeviceAdapter robotA = wirelessRobotA.deviceAdapter();
+        RobotHardwareDeviceAdapter robotB = wirelessRobotB.deviceAdapter();
+        ValueRuntime values = new ValueRuntime();
+        String computerAddress = "wireless:" + wirelessComputer.deviceId().value();
+        String computer2Address = "wireless:" + wirelessComputer2.deviceId().value();
+        String robotAAddress = "wireless:" + wirelessRobotA.hardware().id();
+        String robotBAddress = "wireless:" + wirelessRobotB.hardware().id();
+        String robotCAddress = "wireless:" + wirelessRobotC.hardware().id();
+
+        DeviceOperationResult available = computer.networkWirelessAvailable(networkCall(wirelessComputer.deviceId(),
+                "wirelessAvailable", List.of()));
+        passed &= check(lines, available.isSuccess()
+                && ((dev.powerup.runtime.BooleanValue) available.valueOrThrow()).value(),
+                "wireless computer reports availability");
+        DeviceOperationResult address = computer.networkWirelessAddress(networkCall(wirelessComputer.deviceId(),
+                "wirelessAddress", List.of()));
+        passed &= check(lines, address.isSuccess()
+                && computerAddress.equals(((dev.powerup.runtime.StringValue) address.valueOrThrow()).value()),
+                "wireless computer address uses the wireless transport");
+
+        DeviceOperationResult scan = computer.networkWirelessScan(networkCall(wirelessComputer.deviceId(),
+                "wirelessScan", List.of()));
+        boolean scanHasA = false;
+        boolean scanHasB = false;
+        boolean scanHasC = false;
+        if (scan.isSuccess()) {
+            dev.powerup.runtime.ListValue entries = (dev.powerup.runtime.ListValue) scan.valueOrThrow();
+            for (int index = 0; index < entries.size(); index++) {
+                String nodeId = ((dev.powerup.runtime.StringValue) ((dev.powerup.runtime.DictValue) entries.get(index))
+                        .get(values.string("nodeId"))).value();
+                scanHasA |= nodeId.equals(wirelessRobotA.hardware().id());
+                scanHasB |= nodeId.equals(wirelessRobotB.hardware().id());
+                scanHasC |= nodeId.equals(wirelessRobotC.hardware().id());
+            }
+        }
+        passed &= check(lines, scanHasA && scanHasB && !scanHasC,
+                "wireless discovery finds in-range robots and rejects the distant robot");
+
+        DeviceOperationResult signal = computer.networkSignal(networkCall(wirelessComputer.deviceId(), "signal",
+                List.of(values.string(robotAAddress))));
+        passed &= check(lines, signal.isSuccess() && ((dev.powerup.runtime.IntValue) signal.valueOrThrow())
+                .value() > 0, "wireless signal is positive in range");
+        DeviceOperationResult noSignal = computer.networkSignal(networkCall(wirelessComputer.deviceId(), "signal",
+                List.of(values.string(robotCAddress))));
+        passed &= check(lines, noSignal.isSuccess()
+                && ((dev.powerup.runtime.IntValue) noSignal.valueOrThrow()).value() == 0,
+                "wireless signal is zero out of range");
+
+        DeviceOperationResult channel = computer.networkChannel(networkCall(wirelessComputer.deviceId(), "channel",
+                List.of()));
+        passed &= check(lines, channel.isSuccess() && "default".equals(
+                ((dev.powerup.runtime.StringValue) channel.valueOrThrow()).value()),
+                "wireless channel defaults to default");
+        DeviceOperationResult setChannel = computer.networkSetChannel(networkCall(wirelessComputer.deviceId(),
+                "setChannel", List.of(values.string("w33"))));
+        passed &= check(lines, setChannel.isSuccess(), "wireless channel can be configured");
+        DeviceOperationResult rescan = computer.networkWirelessScan(networkCall(wirelessComputer.deviceId(),
+                "wirelessScan", List.of()));
+        passed &= check(lines, rescan.isSuccess()
+                && ((dev.powerup.runtime.ListValue) rescan.valueOrThrow()).size() == 0,
+                "channel mismatch hides discovered devices");
+        passed &= check(lines, computer.networkSetChannel(networkCall(wirelessComputer.deviceId(), "setChannel",
+                List.of(values.string("default")))).isSuccess(), "wireless channel can be restored");
+
+        long computerEnergyBefore = wirelessComputer.energyStored();
+        DeviceOperationResult sent = computer.networkSend(networkCall(wirelessComputer.deviceId(), "send",
+                List.of(values.string(robotAAddress), values.string("PING"))));
+        passed &= check(lines, sent.isSuccess(), "wireless computer sends to robot");
+        passed &= check(lines, wirelessComputer.energyStored() == computerEnergyBefore - 2,
+                "wireless transmission charges the computer energy");
+        DeviceOperationResult robotPending = robotA.networkPending(networkCall(DeviceId.of("robot-it-wireless-a"),
+                "pending", List.of()));
+        passed &= check(lines, robotPending.isSuccess()
+                && ((dev.powerup.runtime.IntValue) robotPending.valueOrThrow()).value() == 1,
+                "robot receives the pending wireless message");
+        DeviceOperationResult robotMessage = robotA.networkReceive(networkCall(DeviceId.of("robot-it-wireless-a"),
+                "receive", List.of()));
+        passed &= check(lines, robotMessage.isSuccess()
+                && robotMessage.valueOrThrow() instanceof dev.powerup.runtime.DictValue robotDict
+                && "PING".equals(((dev.powerup.runtime.StringValue) robotDict.get(values.string("payload")))
+                        .value())
+                && computerAddress.equals(((dev.powerup.runtime.StringValue) robotDict.get(values.string("source")))
+                        .value()),
+                "robot receives the computer message with source address");
+
+        long robotEnergyBefore = wirelessRobotA.hardware().energy().stored();
+        DeviceOperationResult robotSent = robotA.networkSend(networkCall(DeviceId.of("robot-it-wireless-a"), "send",
+                List.of(values.string(computerAddress), values.string("PONG"))));
+        passed &= check(lines, robotSent.isSuccess(), "wireless robot sends to computer");
+        passed &= check(lines, wirelessRobotA.hardware().energy().stored() < robotEnergyBefore,
+                "robot transmission charges the robot battery");
+        DeviceOperationResult computerMessage = computer.networkReceive(networkCall(wirelessComputer.deviceId(),
+                "receive", List.of()));
+        passed &= check(lines, computerMessage.isSuccess()
+                && computerMessage.valueOrThrow() instanceof dev.powerup.runtime.DictValue computerDict
+                && "PONG".equals(((dev.powerup.runtime.StringValue) computerDict.get(values.string("payload")))
+                        .value()),
+                "computer receives the robot message");
+
+        DeviceOperationResult outOfRange = robotA.networkSend(networkCall(DeviceId.of("robot-it-wireless-a"), "send",
+                List.of(values.string(robotCAddress), values.string("X"))));
+        passed &= check(lines, !outOfRange.isSuccess() && "DEVICE_NETWORK_DISCONNECTED".equals(
+                outOfRange.error().orElseThrow().code()), "out-of-range wireless send is rejected");
+
+        passed &= check(lines, robotB.networkSetChannel(networkCall(DeviceId.of("robot-it-wireless-b"),
+                "setChannel", List.of(values.string("other")))).isSuccess(), "robot channel can be configured");
+        DeviceOperationResult wrongChannel = robotA.networkSend(networkCall(DeviceId.of("robot-it-wireless-a"),
+                "send", List.of(values.string(robotBAddress), values.string("X"))));
+        passed &= check(lines, !wrongChannel.isSuccess() && "DEVICE_NETWORK_CHANNEL".equals(
+                wrongChannel.error().orElseThrow().code()), "channel mismatch rejects the message");
+        passed &= check(lines, robotB.networkSetChannel(networkCall(DeviceId.of("robot-it-wireless-b"),
+                "setChannel", List.of(values.string("default")))).isSuccess(), "robot channel restored");
+
+        wirelessRobotA.hardware().energy().setStored(0);
+        DeviceOperationResult pendingBeforeResult = computer.networkPending(
+                networkCall(wirelessComputer.deviceId(), "pending", List.of()));
+        int computerPendingBefore = pendingBeforeResult.isSuccess()
+                ? (int) ((dev.powerup.runtime.IntValue) pendingBeforeResult.valueOrThrow()).value() : -1;
+        DeviceOperationResult noEnergy = robotA.networkSend(networkCall(DeviceId.of("robot-it-wireless-a"), "send",
+                List.of(values.string(computerAddress), values.string("X"))));
+        passed &= check(lines, !noEnergy.isSuccess() && "DEVICE_INSUFFICIENT_ENERGY".equals(
+                noEnergy.error().orElseThrow().code()), "insufficient energy rejects transmission");
+        int computerPendingAfter = (int) ((dev.powerup.runtime.IntValue) computer.networkPending(
+                networkCall(wirelessComputer.deviceId(), "pending", List.of())).valueOrThrow()).value();
+        passed &= check(lines, computerPendingAfter == computerPendingBefore,
+                "rejected transmission does not deliver or charge");
+        wirelessRobotA.hardware().energy().setStored(1_000);
+
+        DeviceOperationResult wiredSend = computer.networkSend(networkCall(wirelessComputer.deviceId(), "send",
+                List.of(values.string("wired:" + wirelessComputer2.deviceId().value()), values.string("WIRED"))));
+        passed &= check(lines, wiredSend.isSuccess(), "wired computer sends over the cable network");
+        DeviceOperationResult wiredMessage = computer2.networkReceive(networkCall(wirelessComputer2.deviceId(),
+                "receive", List.of()));
+        passed &= check(lines, wiredMessage.isSuccess()
+                && wiredMessage.valueOrThrow() instanceof dev.powerup.runtime.DictValue wiredDict
+                && "WIRED".equals(((dev.powerup.runtime.StringValue) wiredDict.get(values.string("payload")))
+                        .value()),
+                "second computer receives the wired message");
+
+        final PbcModule sendModule;
+        try {
+            sendModule = compile("def main():\n    powerup.network.send(\"" + computerAddress + "\", \"FROM_ROBOT\")\n"
+                    + "    return 0\n");
+        } catch (RuntimeException error) {
+            lines.add("FAIL wireless program compilation: " + error);
+            return false;
+        }
+        RobotProgramAssignment sendAssignment;
+        try {
+            sendAssignment = RobotProgramAssignment.create(
+                    ComputerProgramReference.main(ProgramId.of("it-wireless-send")), sendModule,
+                    robotA.metadata().supportedCapabilities());
+        } catch (RuntimeException error) {
+            lines.add("FAIL wireless program assignment: " + error);
+            return false;
+        }
+        passed &= check(lines, wirelessRobotA.assignProgram(sendAssignment, OWNER).success(),
+                "wireless send program assigned to robot");
+        passed &= check(lines, wirelessRobotA.startProgram(OWNER).success(), "wireless send program started");
+        for (int tick = 0; tick < 100 && wirelessRobotA.isProgramActive(); tick++) {
+            wirelessRobotA.serverTick();
+        }
+        lines.add("INFO wireless send program status: " + wirelessRobotA.programStatus(OWNER).diagnostic());
+        DeviceOperationResult programMessage = computer.networkReceive(networkCall(wirelessComputer.deviceId(),
+                "receive", List.of()));
+        passed &= check(lines, programMessage.isSuccess()
+                && programMessage.valueOrThrow() instanceof dev.powerup.runtime.DictValue programDict
+                && "FROM_ROBOT".equals(((dev.powerup.runtime.StringValue) programDict.get(values.string("payload")))
+                        .value()),
+                "compiled robot program transmits wirelessly to the computer");
+
+        passed &= check(lines, computer.networkSend(networkCall(wirelessComputer.deviceId(), "send",
+                List.of(values.string(robotAAddress), values.string("WAKE")))).isSuccess(),
+                "computer wakes the robot with a wireless message");
+        final PbcModule pendingModule;
+        try {
+            pendingModule = compile("def main():\n    if powerup.network.pending() > 0:\n"
+                    + "        powerup.robot.turnLeft()\n    return 0\n");
+        } catch (RuntimeException error) {
+            lines.add("FAIL wireless pending program compilation: " + error);
+            return false;
+        }
+        RobotProgramAssignment pendingAssignment;
+        try {
+            pendingAssignment = RobotProgramAssignment.create(
+                    ComputerProgramReference.main(ProgramId.of("it-wireless-pending")), pendingModule,
+                    robotA.metadata().supportedCapabilities());
+        } catch (RuntimeException error) {
+            lines.add("FAIL wireless pending program assignment: " + error);
+            return false;
+        }
+        passed &= check(lines, wirelessRobotA.assignProgram(pendingAssignment, OWNER).success(),
+                "wireless pending program assigned to robot");
+        passed &= check(lines, wirelessRobotA.startProgram(OWNER).success(), "wireless pending program started");
+        for (int tick = 0; tick < 100 && wirelessRobotA.isProgramActive(); tick++) {
+            wirelessRobotA.serverTick();
+        }
+        passed &= check(lines, wirelessRobotA.movementPose() != null
+                && wirelessRobotA.movementPose().direction() == RobotMovementDirection.WEST,
+                "sensor-style scalar pending reading drives robot program behavior");
+        return passed;
+    }
+
+    private static DeviceCall networkCall(DeviceId device, String function, List<dev.powerup.runtime.Value> arguments) {
+        return new DeviceCall(device, ProgramId.of("it-network"), "powerup.network", function, arguments, 0,
+                new ValueRuntime());
     }
 
     private static boolean movementChecks(MinecraftServer server, ServerLevel level, BlockPos base,

@@ -1,6 +1,7 @@
 package dev.powerup.integration.neoforge;
 
 import dev.powerup.runtime.DictValue;
+import dev.powerup.runtime.NoneValue;
 import dev.powerup.runtime.IntValue;
 import dev.powerup.runtime.ListValue;
 import dev.powerup.runtime.ResourceAccounting;
@@ -14,6 +15,7 @@ import dev.powerup.runtime.device.DeviceOperationResult;
 import dev.powerup.runtime.device.DeviceState;
 import dev.powerup.runtime.device.EnergyDeviceAdapter;
 import dev.powerup.runtime.device.MachineDeviceAdapter;
+import dev.powerup.runtime.device.WirelessNetworkDeviceSupport;
 import dev.powerup.runtime.device.NetworkDeviceAdapter;
 import dev.powerup.runtime.device.SensorDeviceAdapter;
 import dev.powerup.runtime.device.StorageDeviceAdapter;
@@ -24,6 +26,9 @@ import dev.powerup.runtime.machine.ProgrammableMachineDeviceAdapter;
 import dev.powerup.runtime.computer.ComputerHardwareProfile;
 import dev.powerup.runtime.computer.ComputerNetworkService;
 import dev.powerup.runtime.computer.ComputerProgramReference;
+import dev.powerup.runtime.network.NetworkAddress;
+import dev.powerup.runtime.network.Transport;
+import dev.powerup.runtime.network.WirelessNetworkService;
 import dev.powerup.runtime.sensor.SensorDeviceSupport;
 import dev.powerup.runtime.sensor.SensorWorld;
 import dev.powerup.runtime.storage.PersistentDataCodec;
@@ -249,6 +254,18 @@ public final class ComputerDeviceAdapter implements SystemDeviceAdapter, TimeDev
 
     @Override
     public DeviceOperationResult networkSend(DeviceCall call) {
+        final NetworkAddress destination;
+        try {
+            destination = NetworkAddress.parse(stringArgument(call, 0));
+        } catch (IllegalArgumentException error) {
+            return DeviceOperationResult.failure(DeviceOperationResult.Status.INVALID_ARGUMENT,
+                    "DEVICE_NETWORK_TARGET", "Invalid network destination", true);
+        }
+        if (destination.transport() == Transport.WIRELESS) {
+            WirelessNetworkService wireless = computer.wirelessService();
+            return wireless == null ? DeviceOperationResult.unsupported()
+                    : WirelessNetworkDeviceSupport.send(call, wireless);
+        }
         ComputerNetworkService service = computer.networkService();
         return service == null ? DeviceOperationResult.unsupported()
                 : WiredNetworkDeviceSupport.send(call, service.manager(), service.scope());
@@ -257,8 +274,18 @@ public final class ComputerDeviceAdapter implements SystemDeviceAdapter, TimeDev
     @Override
     public DeviceOperationResult networkReceive(DeviceCall call) {
         ComputerNetworkService service = computer.networkService();
-        return service == null ? DeviceOperationResult.unsupported()
+        DeviceOperationResult wired = service == null ? DeviceOperationResult.unsupported()
                 : WiredNetworkDeviceSupport.receive(call, service.manager(), service.scope());
+        if (wired.isSuccess() && wired.valueOrThrow() instanceof NoneValue) {
+            WirelessNetworkService wireless = computer.wirelessService();
+            if (wireless != null) {
+                DeviceOperationResult wirelessResult = WirelessNetworkDeviceSupport.receive(call, wireless);
+                if (wirelessResult.isSuccess()) {
+                    return wirelessResult;
+                }
+            }
+        }
+        return wired;
     }
 
     @Override
@@ -278,8 +305,20 @@ public final class ComputerDeviceAdapter implements SystemDeviceAdapter, TimeDev
     @Override
     public DeviceOperationResult networkPending(DeviceCall call) {
         ComputerNetworkService service = computer.networkService();
-        return service == null ? DeviceOperationResult.unsupported()
-                : WiredNetworkDeviceSupport.pending(call, service.manager(), service.scope());
+        if (service == null) {
+            return DeviceOperationResult.unsupported();
+        }
+        DeviceOperationResult wired = WiredNetworkDeviceSupport.pending(call, service.manager(), service.scope());
+        WirelessNetworkService wireless = computer.wirelessService();
+        if (!wired.isSuccess() || wireless == null) {
+            return wired;
+        }
+        DeviceOperationResult wirelessPending = WirelessNetworkDeviceSupport.pending(call, wireless);
+        if (!wirelessPending.isSuccess()) {
+            return wired;
+        }
+        long total = ((IntValue) wired.valueOrThrow()).value() + ((IntValue) wirelessPending.valueOrThrow()).value();
+        return DeviceOperationResult.success(call.values().integer(total));
     }
 
     @Override
@@ -287,6 +326,55 @@ public final class ComputerDeviceAdapter implements SystemDeviceAdapter, TimeDev
         ComputerNetworkService service = computer.networkService();
         return service == null ? DeviceOperationResult.unsupported()
                 : WiredNetworkDeviceSupport.connected(call, service.manager(), service.scope());
+    }
+
+    @Override
+    public DeviceOperationResult networkWirelessAvailable(DeviceCall call) {
+        WirelessNetworkService wireless = computer.wirelessService();
+        return wireless == null ? DeviceOperationResult.success(call.values().bool(false))
+                : WirelessNetworkDeviceSupport.wirelessAvailable(call, wireless);
+    }
+
+    @Override
+    public DeviceOperationResult networkWirelessAddress(DeviceCall call) {
+        WirelessNetworkService wireless = computer.wirelessService();
+        return wireless == null ? DeviceOperationResult.success(call.values().string(""))
+                : WirelessNetworkDeviceSupport.wirelessAddress(call, wireless);
+    }
+
+    @Override
+    public DeviceOperationResult networkWirelessScan(DeviceCall call) {
+        WirelessNetworkService wireless = computer.wirelessService();
+        return wireless == null ? DeviceOperationResult.success(call.values().list())
+                : WirelessNetworkDeviceSupport.wirelessScan(call, wireless);
+    }
+
+    @Override
+    public DeviceOperationResult networkSignal(DeviceCall call) {
+        WirelessNetworkService wireless = computer.wirelessService();
+        return wireless == null ? DeviceOperationResult.success(call.values().integer(0))
+                : WirelessNetworkDeviceSupport.signal(call, wireless);
+    }
+
+    @Override
+    public DeviceOperationResult networkChannel(DeviceCall call) {
+        return DeviceOperationResult.success(call.values().string(computer.wirelessChannel()));
+    }
+
+    @Override
+    public DeviceOperationResult networkSetChannel(DeviceCall call) {
+        WirelessNetworkService wireless = computer.wirelessService();
+        if (wireless == null) {
+            return DeviceOperationResult.failure(DeviceOperationResult.Status.DEVICE_UNAVAILABLE,
+                    "DEVICE_NETWORK_ENDPOINT", "No wireless transceiver is available on this computer", false);
+        }
+        String channel = stringArgument(call, 0);
+        if (!wireless.setChannel(channel)) {
+            return DeviceOperationResult.failure(DeviceOperationResult.Status.INVALID_ARGUMENT,
+                    "DEVICE_NETWORK_CHANNEL", "Invalid or unavailable wireless channel", true);
+        }
+        computer.setWirelessChannel(channel);
+        return DeviceOperationResult.success(call.values().bool(true));
     }
 
     @Override

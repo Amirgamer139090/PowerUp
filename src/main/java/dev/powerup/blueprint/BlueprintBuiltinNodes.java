@@ -149,6 +149,29 @@ public final class BlueprintBuiltinNodes {
                 "Check whether it is day time.", "sensor", "isDay", List.of(), "bool"));
         definitions.add(deviceOperation("powerup:device/sensor/isRaining", "Raining check",
                 "Check whether it is raining.", "sensor", "isRaining", List.of(), "bool"));
+        definitions.add(deviceOperation("powerup:device/network/wirelessAvailable", "Wireless availability",
+                "Check whether a wireless link is available.", "network", "wirelessAvailable", List.of(), "bool"));
+        definitions.add(deviceOperation("powerup:device/network/wirelessAddress", "Wireless address",
+                "Read the device wireless address.", "network", "wirelessAddress", List.of(), "str"));
+        definitions.add(deviceOperation("powerup:device/network/wirelessScan", "Wireless discovery",
+                "Discover nearby wireless devices.", "network", "wirelessScan", List.of(), "list"));
+        definitions.add(deviceOperation("powerup:device/network/signal", "Signal strength",
+                "Read signal quality to a wireless address.", "network", "signal",
+                List.of(dataInput("address", "str", true)), "int"));
+        definitions.add(deviceOperation("powerup:device/network/send", "Network send",
+                "Send a text message to a network address.", "network", "send",
+                List.of(dataInput("address", "str", true), dataInput("message", "str", true)), "int"));
+        definitions.add(deviceOperation("powerup:device/network/receive", "Network receive",
+                "Receive a pending network message.", "network", "receive", List.of(), "dict"));
+        definitions.add(deviceOperation("powerup:device/network/pending", "Pending message count",
+                "Read the pending network message count.", "network", "pending", List.of(), "int"));
+        definitions.add(deviceOperation("powerup:device/network/connected", "Transport status",
+                "Check whether a wired network connection exists.", "network", "connected", List.of(), "bool"));
+        definitions.add(deviceOperation("powerup:device/network/channel", "Channel configuration",
+                "Read the wireless channel.", "network", "channel", List.of(), "str"));
+        definitions.add(deviceOperation("powerup:device/network/setChannel", "Set channel",
+                "Set the wireless channel.", "network", "setChannel",
+                List.of(dataInput("channel", "str", true)), "bool"));
         definitions.add(definition("powerup:control/branch", "Branch", "Branch execution flow on a boolean.",
                 BlueprintNodeCategory.CONTROL_FLOW, BlueprintNodeBehavior.CONTROL_FLOW,
                 List.of(flowInput("exec-in"), dataInput("condition", "bool", true),

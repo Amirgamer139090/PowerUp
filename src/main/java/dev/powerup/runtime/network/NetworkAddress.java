@@ -3,19 +3,32 @@ package dev.powerup.runtime.network;
 import dev.powerup.runtime.device.DeviceId;
 import java.util.Objects;
 
-public record NetworkAddress(DeviceId nodeId) {
-    public static final String PREFIX = "wired:";
-
+/**
+ * Unified network address for every transport. {@code NetworkAddress.of(id)}
+ * keeps the M27 wired semantics; wireless peers use
+ * {@code NetworkAddress.of(Transport.WIRELESS, id)}. Parsing accepts both
+ * prefixes so existing wired address strings remain valid.
+ */
+public record NetworkAddress(Transport transport, DeviceId nodeId) {
     public NetworkAddress {
+        Objects.requireNonNull(transport, "transport");
         Objects.requireNonNull(nodeId, "nodeId");
     }
 
+    public NetworkAddress(DeviceId nodeId) {
+        this(Transport.WIRED, nodeId);
+    }
+
     public NetworkAddress(String value) {
-        this(parseNode(value));
+        this(parseTransport(value), parseNode(value));
     }
 
     public static NetworkAddress of(DeviceId nodeId) {
-        return new NetworkAddress(nodeId);
+        return new NetworkAddress(Transport.WIRED, nodeId);
+    }
+
+    public static NetworkAddress of(Transport transport, DeviceId nodeId) {
+        return new NetworkAddress(transport, nodeId);
     }
 
     public static NetworkAddress parse(String value) {
@@ -23,7 +36,7 @@ public record NetworkAddress(DeviceId nodeId) {
     }
 
     public String value() {
-        return PREFIX + nodeId.value();
+        return transport.prefix() + nodeId.value();
     }
 
     @Override
@@ -31,11 +44,20 @@ public record NetworkAddress(DeviceId nodeId) {
         return value();
     }
 
-    private static DeviceId parseNode(String value) {
+    private static Transport parseTransport(String value) {
         Objects.requireNonNull(value, "value");
-        if (!value.startsWith(PREFIX) || value.length() == PREFIX.length()) {
-            throw new IllegalArgumentException("Invalid wired network address");
+        Transport transport = Transport.fromPrefix(value);
+        if (transport == null) {
+            throw new IllegalArgumentException("Unknown network address transport");
         }
-        return DeviceId.of(value.substring(PREFIX.length()));
+        return transport;
+    }
+
+    private static DeviceId parseNode(String value) {
+        Transport transport = Transport.fromPrefix(value);
+        if (transport == null || value.length() == transport.prefix().length()) {
+            throw new IllegalArgumentException("Invalid network address");
+        }
+        return DeviceId.of(value.substring(transport.prefix().length()));
     }
 }

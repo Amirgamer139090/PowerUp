@@ -2,6 +2,9 @@ package dev.powerup.integration.neoforge;
 
 import dev.powerup.runtime.computer.ComputerOutputBuffer;
 import dev.powerup.runtime.device.Capability;
+import dev.powerup.runtime.device.DeviceId;
+import dev.powerup.runtime.network.WirelessLimits;
+import dev.powerup.runtime.network.WirelessNetworkService;
 import dev.powerup.runtime.robot.RobotHardware;
 import dev.powerup.runtime.robot.RobotHardwareDeviceAdapter;
 import dev.powerup.runtime.robot.RobotBehaviorController;
@@ -50,6 +53,7 @@ public final class RobotBlockEntity extends BlockEntity {
     private static final String PROGRAM_STATE_KEY = "PowerUpRobotProgramState";
     private static final String OWNER_KEY = "PowerUpRobotOwner";
     private static final String POSE_KEY = "PowerUpRobotPose";
+    private static final String CHANNEL_KEY = "PowerUpRobotChannel";
     private static final int MAX_ENCODED_STATE_CHARS = 5_500;
     private static final int MAX_ENCODED_PROGRAM_CHARS = 1_400_000;
     private static final int SYNC_INTERVAL_TICKS = 20;
@@ -58,7 +62,8 @@ public final class RobotBlockEntity extends BlockEntity {
     private SimpleEnergyHandler energyHandler;
     private SimpleEnergyHandlerMachineEnergy robotEnergy;
     private RobotHardwareDeviceAdapter adapter;
-    private RobotProgramController programController;
+    private WirelessNetworkService wirelessService;
+    private String loadedChannel;    private RobotProgramController programController;
     private RobotMovementController movementController;
     private RobotBehaviorController behaviorController;
     private final ComputerOutputBuffer output = new ComputerOutputBuffer();
@@ -103,6 +108,7 @@ public final class RobotBlockEntity extends BlockEntity {
         }
         registered = true;
         syncFacingToBlockState();
+        refreshWirelessService();
         invalidateCapabilities();
     }
 
@@ -110,6 +116,9 @@ public final class RobotBlockEntity extends BlockEntity {
     public void onChunkUnloaded() {
         if (adapter != null) {
             adapter.clearSensorCache();
+        }
+        if (hardware != null) {
+            WirelessServerRuntime.removeEndpoint(getLevel(), DeviceId.of(hardware.id()));
         }
         if (programController != null) {
             programController.deactivate();
@@ -130,6 +139,9 @@ public final class RobotBlockEntity extends BlockEntity {
 
     @Override
     public void setRemoved() {
+        if (hardware != null) {
+            WirelessServerRuntime.removeEndpoint(getLevel(), DeviceId.of(hardware.id()));
+        }
         if (programController != null) {
             programController.remove();
         }
@@ -172,6 +184,10 @@ public final class RobotBlockEntity extends BlockEntity {
             return;
         }
         ticks++;
+        if (hardware != null && getLevel() != null && !getLevel().isClientSide()) {
+            WirelessServerRuntime.setEndpointAvailable(getLevel(), DeviceId.of(hardware.id()),
+                    hardware.isOperational());
+        }
         if (programController != null) {
             programController.tick();
         }
@@ -277,6 +293,7 @@ public final class RobotBlockEntity extends BlockEntity {
         this.hardware = restored;
         this.adapter = new RobotHardwareDeviceAdapter(restored, this::setChanged);
         initializeProgramming();
+        refreshWirelessService();
         this.persistenceValid = true;
         this.persistenceDiagnostic = "";
         this.pickupClaimed = false;
@@ -525,6 +542,7 @@ public final class RobotBlockEntity extends BlockEntity {
             invalidatePersistence("HARDWARE_MISSING");
             return;
         }
+        loadedChannel = input.getStringOr(CHANNEL_KEY, "");
         try {
             if (encoded.length() > MAX_ENCODED_STATE_CHARS) {
                 throw new IllegalArgumentException("Robot hardware state is too large");
@@ -545,6 +563,11 @@ public final class RobotBlockEntity extends BlockEntity {
                 RobotHardwareSnapshotCodec.encode(hardware.snapshot())) : "");
         if (owner != null) {
             output.putString(OWNER_KEY, owner.toString());
+        }
+        if (valid && wirelessService != null) {
+            output.putString(CHANNEL_KEY, wirelessService.channel());
+        } else {
+            output.putString(CHANNEL_KEY, "");
         }
         if (valid && movementController != null) {
             output.putString(POSE_KEY, RobotMovementPoseCodec.encode(movementController.pose()));
@@ -593,6 +616,38 @@ public final class RobotBlockEntity extends BlockEntity {
         }
         giveOrDrop(player, stack);
         return InteractionResult.SUCCESS_SERVER;
+    }
+
+    private void refreshWirelessService() {
+        if (adapter == null || hardware == null || getLevel() == null || getLevel().isClientSide()) {
+            return;
+        }
+        int tier = adapter.wirelessTier();
+        String channel = loadedChannel != null && WirelessLimits.validChannel(loadedChannel)
+                ? loadedChannel : WirelessLimits.DEFAULT_CHANNEL;
+        loadedChannel = null;
+        if (tier <= 0) {
+            adapter.setWirelessService(null);
+            wirelessService = null;
+            WirelessServerRuntime.removeEndpoint(getLevel(), DeviceId.of(hardware.id()));
+            return;
+        }
+        if (!WirelessServerRuntime.registerEndpoint(getLevel(), DeviceId.of(hardware.id()), tier, channel, getBlockPos())) {
+            adapter.setWirelessService(null);
+            wirelessService = null;
+            return;
+        }
+        WirelessNetworkService service = WirelessServerRuntime.service(getLevel(),
+                DeviceId.of(hardware.id()), this::chargeWireless);
+        if (service == null) {
+            return;
+        }
+        adapter.setWirelessService(service);
+        wirelessService = service;
+    }
+
+    private boolean chargeWireless(long amount) {
+        return hardware != null && hardware.energy().stored() >= amount && hardware.energy().extract(amount) == amount;
     }
 
     private void initializeProgramming() {
@@ -659,6 +714,7 @@ public final class RobotBlockEntity extends BlockEntity {
         robotEnergy = new SimpleEnergyHandlerMachineEnergy(energyHandler, 0, 0);
         hardware = null;
         adapter = null;
+        wirelessService = null;
         programController = null;
         movementController = null;
         behaviorController = null;
