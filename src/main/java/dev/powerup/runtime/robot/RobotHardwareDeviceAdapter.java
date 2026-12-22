@@ -4,6 +4,7 @@ import dev.powerup.runtime.DictValue;
 import dev.powerup.runtime.IntValue;
 import dev.powerup.runtime.ListValue;
 import dev.powerup.runtime.Value;
+import dev.powerup.runtime.ValueRuntime;
 import dev.powerup.runtime.device.ApiVersion;
 import dev.powerup.runtime.device.Capability;
 import dev.powerup.runtime.device.DeviceCall;
@@ -14,18 +15,29 @@ import dev.powerup.runtime.device.DeviceState;
 import dev.powerup.runtime.device.EnergyDeviceAdapter;
 import dev.powerup.runtime.device.RobotDeviceAdapter;
 import dev.powerup.runtime.device.TimeDeviceAdapter;
+import dev.powerup.runtime.device.SensorDeviceAdapter;
+import dev.powerup.runtime.sensor.SensorBlockState;
+import dev.powerup.runtime.sensor.SensorDeviceSupport;
+import dev.powerup.runtime.sensor.SensorException;
+import dev.powerup.runtime.sensor.SensorSupport;
+import dev.powerup.runtime.sensor.SensorWorld;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Objects;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 
-public final class RobotHardwareDeviceAdapter implements RobotDeviceAdapter, EnergyDeviceAdapter, TimeDeviceAdapter {
+public final class RobotHardwareDeviceAdapter implements RobotDeviceAdapter, EnergyDeviceAdapter, TimeDeviceAdapter,
+        SensorDeviceAdapter {
     private final RobotHardware hardware;
     private final DeviceMetadata metadata;
     private final Runnable changeListener;
+    private final Map<Long, String> sensorScanCache = new HashMap<>();
     private RobotProgramController programController;
     private RobotMovementController movementController;
     private RobotBehaviorController behaviorController;
+    private SensorWorld sensorWorld;
 
     public RobotHardwareDeviceAdapter(RobotHardware hardware) {
         this(hardware, () -> {
@@ -51,6 +63,215 @@ public final class RobotHardwareDeviceAdapter implements RobotDeviceAdapter, Ene
 
     public void setBehaviorController(RobotBehaviorController behaviorController) {
         this.behaviorController = behaviorController;
+    }
+
+    public void setSensorWorld(SensorWorld sensorWorld) {
+        this.sensorWorld = sensorWorld;
+        clearSensorCache();
+    }
+
+    public void clearSensorCache() {
+        sensorScanCache.clear();
+    }
+
+    public int sensorTier() {
+        int tier = 0;
+        for (String moduleId : hardware.moduleIds()) {
+            RobotModuleDefinition module = hardware.registry().findModule(moduleId).orElseThrow();
+            if (module.category() == RobotModuleCategory.TOOL && module.capabilities().contains(Capability.SENSOR)) {
+                tier = Math.max(tier, module.tier());
+            }
+        }
+        return tier;
+    }
+
+    @Override
+    public DeviceOperationResult sensorAvailable(DeviceCall call) {
+        RobotMovementPose pose = movementController == null ? null : movementController.pose();
+        if (pose == null || sensorWorld == null) {
+            return invalid("SENSOR_UNAVAILABLE", "Sensor world is unavailable on this robot");
+        }
+        return SensorDeviceSupport.available(call, sensorWorld, pose.dimension(), pose.x(), pose.y(), pose.z(),
+                sensorTier());
+    }
+
+    @Override
+    public DeviceOperationResult sensorBlock(DeviceCall call) {
+        RobotMovementPose pose = movementController == null ? null : movementController.pose();
+        if (pose == null || sensorWorld == null) {
+            return invalid("SENSOR_UNAVAILABLE", "Sensor world is unavailable on this robot");
+        }
+        return SensorDeviceSupport.block(call, sensorWorld, pose.dimension(), pose.x(), pose.y(), pose.z(),
+                sensorTier());
+    }
+
+    @Override
+    public DeviceOperationResult sensorScan(DeviceCall call) {
+        RobotMovementPose pose = movementController == null ? null : movementController.pose();
+        if (pose == null || sensorWorld == null) {
+            return invalid("SENSOR_UNAVAILABLE", "Sensor world is unavailable on this robot");
+        }
+        return SensorDeviceSupport.scan(call, sensorWorld, pose.dimension(), pose.x(), pose.y(), pose.z(),
+                sensorTier(), sensorScanCache);
+    }
+
+    @Override
+    public DeviceOperationResult sensorEntities(DeviceCall call) {
+        RobotMovementPose pose = movementController == null ? null : movementController.pose();
+        if (pose == null || sensorWorld == null) {
+            return invalid("SENSOR_UNAVAILABLE", "Sensor world is unavailable on this robot");
+        }
+        return SensorDeviceSupport.entities(call, sensorWorld, pose.dimension(), pose.x(), pose.y(), pose.z(),
+                sensorTier());
+    }
+
+    @Override
+    public DeviceOperationResult sensorDistance(DeviceCall call) {
+        return SensorDeviceSupport.distance(call);
+    }
+
+    @Override
+    public DeviceOperationResult sensorEnergy(DeviceCall call) {
+        if (!hardware.capabilities().contains(Capability.ENERGY)) {
+            return DeviceOperationResult.unsupported();
+        }
+        return SensorDeviceSupport.energy(call, hardware.energy().stored(), hardware.energy().capacity());
+    }
+
+    @Override
+    public DeviceOperationResult sensorEnvironment(DeviceCall call) {
+        RobotMovementPose pose = movementController == null ? null : movementController.pose();
+        if (pose == null || sensorWorld == null) {
+            return invalid("SENSOR_UNAVAILABLE", "Sensor world is unavailable on this robot");
+        }
+        return SensorDeviceSupport.environment(call, sensorWorld, pose.dimension(), pose.x(), pose.y(), pose.z(),
+                sensorTier());
+    }
+
+    @Override
+    public DeviceOperationResult sensorRead(DeviceCall call) {
+        RobotMovementPose pose = movementController == null ? null : movementController.pose();
+        if (pose == null || sensorWorld == null || sensorTier() <= 0) {
+            return invalid("SENSOR_UNAVAILABLE", "No sensor hardware is installed on this robot");
+        }
+        RobotMovementDirection direction = pose.direction();
+        boolean hasEnergy = hardware.capabilities().contains(Capability.ENERGY);
+        return SensorDeviceSupport.read(call, sensorWorld, pose.dimension(), pose.x(), pose.y(), pose.z(),
+                sensorTier(), direction.dx(), 0, direction.dz(), hasEnergy ? hardware.energy().stored() : null,
+                hasEnergy ? hardware.energy().capacity() : null);
+    }
+
+    @Override
+    public DeviceOperationResult sensorRobotState(DeviceCall call) {
+        RobotMovementPose pose = movementController == null ? null : movementController.pose();
+        if (pose == null || sensorWorld == null || sensorTier() <= 0) {
+            return invalid("SENSOR_UNAVAILABLE", "No sensor hardware is installed on this robot");
+        }
+        ValueRuntime values = call.values();
+        DictValue result = values.dictionary();
+        put(call, result, "operational", values.bool(hardware.isOperational()));
+        put(call, result, "direction", values.string(pose.direction().name()));
+        ListValue position = values.list();
+        position.add(values.integer(pose.x()));
+        position.add(values.integer(pose.y()));
+        position.add(values.integer(pose.z()));
+        put(call, result, "position", position);
+        ListValue capabilities = values.list();
+        for (Capability capability : hardware.capabilities()) {
+            capabilities.add(values.string(capability.id()));
+        }
+        put(call, result, "capabilities", capabilities);
+        if (hardware.capabilities().contains(Capability.ENERGY)) {
+            put(call, result, "energy",
+                    SensorDeviceSupport.energyValue(values, hardware.energy().stored(), hardware.energy().capacity()));
+        }
+        put(call, result, "durability", values.integer(hardware.durability()));
+        put(call, result, "maxDurability", values.integer(hardware.maxDurability()));
+        boolean hasMotor = movementController.hasMotor();
+        put(call, result, "movementAvailable", values.bool(hasMotor && !movementController.isStopped()));
+        boolean obstacleAhead = false;
+        try {
+            SensorBlockState ahead = SensorSupport.block(sensorWorld, pose.dimension(), pose.x(), pose.y(), pose.z(),
+                    pose.direction().dx(), 0, pose.direction().dz(),
+                    SensorDeviceSupport.maxBlockOffset(sensorTier()));
+            obstacleAhead = ahead.solid() && !ahead.replaceable();
+        } catch (SensorException error) {
+            obstacleAhead = true;
+        }
+        put(call, result, "obstacleAhead", values.bool(obstacleAhead));
+        String program = programController == null || programController.assignment().isEmpty() ? ""
+                : programController.assignment().orElseThrow().programId().value();
+        put(call, result, "program", values.string(program));
+        put(call, result, "programState", values.string(programController == null ? "UNASSIGNED"
+                : programController.state().name()));
+        put(call, result, "behaviorRunning", values.bool(behaviorController != null && behaviorController.isRunning()));
+        return DeviceOperationResult.success(result);
+    }
+
+    @Override
+    public DeviceOperationResult sensorBlockId(DeviceCall call) {
+        RobotMovementPose pose = movementController == null ? null : movementController.pose();
+        if (pose == null || sensorWorld == null) {
+            return invalid("SENSOR_UNAVAILABLE", "Sensor world is unavailable on this robot");
+        }
+        return SensorDeviceSupport.blockId(call, sensorWorld, pose.dimension(), pose.x(), pose.y(), pose.z(),
+                sensorTier());
+    }
+
+    @Override
+    public DeviceOperationResult sensorBlockSolid(DeviceCall call) {
+        RobotMovementPose pose = movementController == null ? null : movementController.pose();
+        if (pose == null || sensorWorld == null) {
+            return invalid("SENSOR_UNAVAILABLE", "Sensor world is unavailable on this robot");
+        }
+        return SensorDeviceSupport.blockSolid(call, sensorWorld, pose.dimension(), pose.x(), pose.y(), pose.z(),
+                sensorTier());
+    }
+
+    @Override
+    public DeviceOperationResult sensorEntityCount(DeviceCall call) {
+        RobotMovementPose pose = movementController == null ? null : movementController.pose();
+        if (pose == null || sensorWorld == null) {
+            return invalid("SENSOR_UNAVAILABLE", "Sensor world is unavailable on this robot");
+        }
+        return SensorDeviceSupport.entityCount(call, sensorWorld, pose.dimension(), pose.x(), pose.y(), pose.z(),
+                sensorTier());
+    }
+
+    @Override
+    public DeviceOperationResult sensorEnergyPercent(DeviceCall call) {
+        if (!hardware.capabilities().contains(Capability.ENERGY)) {
+            return DeviceOperationResult.unsupported();
+        }
+        return SensorDeviceSupport.energyPercent(call, hardware.energy().stored(), hardware.energy().capacity());
+    }
+
+    @Override
+    public DeviceOperationResult sensorEnergyLow(DeviceCall call) {
+        if (!hardware.capabilities().contains(Capability.ENERGY)) {
+            return DeviceOperationResult.unsupported();
+        }
+        return SensorDeviceSupport.energyLow(call, hardware.energy().stored(), hardware.energy().capacity());
+    }
+
+    @Override
+    public DeviceOperationResult sensorIsDay(DeviceCall call) {
+        RobotMovementPose pose = movementController == null ? null : movementController.pose();
+        if (pose == null || sensorWorld == null) {
+            return invalid("SENSOR_UNAVAILABLE", "Sensor world is unavailable on this robot");
+        }
+        return SensorDeviceSupport.isDay(call, sensorWorld, pose.dimension(), pose.x(), pose.y(), pose.z(),
+                sensorTier());
+    }
+
+    @Override
+    public DeviceOperationResult sensorIsRaining(DeviceCall call) {
+        RobotMovementPose pose = movementController == null ? null : movementController.pose();
+        if (pose == null || sensorWorld == null) {
+            return invalid("SENSOR_UNAVAILABLE", "Sensor world is unavailable on this robot");
+        }
+        return SensorDeviceSupport.isRaining(call, sensorWorld, pose.dimension(), pose.x(), pose.y(), pose.z(),
+                sensorTier());
     }
 
     @Override

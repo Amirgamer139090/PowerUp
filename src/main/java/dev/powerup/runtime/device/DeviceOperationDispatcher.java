@@ -110,7 +110,25 @@ final class DeviceOperationDispatcher {
         if (!(adapter instanceof SensorDeviceAdapter sensor)) {
             return DeviceOperationResult.unsupported();
         }
-        return call.function().equals("read") ? sensor.sensorRead(call) : DeviceOperationResult.unsupported();
+        return switch (call.function()) {
+            case "read" -> sensor.sensorRead(call);
+            case "available" -> sensor.sensorAvailable(call);
+            case "block" -> sensor.sensorBlock(call);
+            case "scan" -> sensor.sensorScan(call);
+            case "entities" -> sensor.sensorEntities(call);
+            case "distance" -> sensor.sensorDistance(call);
+            case "energy" -> sensor.sensorEnergy(call);
+            case "environment" -> sensor.sensorEnvironment(call);
+            case "robotState" -> sensor.sensorRobotState(call);
+            case "blockId" -> sensor.sensorBlockId(call);
+            case "blockSolid" -> sensor.sensorBlockSolid(call);
+            case "entityCount" -> sensor.sensorEntityCount(call);
+            case "energyPercent" -> sensor.sensorEnergyPercent(call);
+            case "energyLow" -> sensor.sensorEnergyLow(call);
+            case "isDay" -> sensor.sensorIsDay(call);
+            case "isRaining" -> sensor.sensorIsRaining(call);
+            default -> DeviceOperationResult.unsupported();
+        };
     }
 
     private static DeviceOperationResult dispatchRobot(DeviceCall call, DeviceAdapter adapter) {

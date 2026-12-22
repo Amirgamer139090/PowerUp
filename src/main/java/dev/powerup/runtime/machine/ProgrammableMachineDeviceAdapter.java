@@ -13,14 +13,26 @@ import dev.powerup.runtime.device.DeviceResourceProfile;
 import dev.powerup.runtime.device.DeviceState;
 import dev.powerup.runtime.device.EnergyDeviceAdapter;
 import dev.powerup.runtime.device.MachineDeviceAdapter;
+import dev.powerup.runtime.device.SensorDeviceAdapter;
+import dev.powerup.runtime.sensor.SensorDeviceSupport;
+import dev.powerup.runtime.sensor.SensorWorld;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
-public final class ProgrammableMachineDeviceAdapter implements MachineDeviceAdapter, EnergyDeviceAdapter {
+public final class ProgrammableMachineDeviceAdapter implements MachineDeviceAdapter, EnergyDeviceAdapter,
+        SensorDeviceAdapter {
+    private static final int SENSOR_TIER = 2;
     private final ProgrammableMachine machine;
     private final DeviceMetadata metadata;
     private final Runnable changeListener;
+    private final Map<Long, String> sensorScanCache = new HashMap<>();
+    private SensorWorld sensorWorld;
+    private long sensorDimension;
+    private int sensorX;
+    private int sensorY;
+    private int sensorZ;
 
     public ProgrammableMachineDeviceAdapter(ProgrammableMachine machine) {
         this(machine, () -> {
@@ -31,8 +43,8 @@ public final class ProgrammableMachineDeviceAdapter implements MachineDeviceAdap
         this.machine = Objects.requireNonNull(machine, "machine");
         this.changeListener = Objects.requireNonNull(changeListener, "changeListener");
         this.metadata = new DeviceMetadata(machine.id(), "powerup.machine." + machine.kind().id(), displayName(machine),
-                Set.of(Capability.MACHINE, Capability.ENERGY), DeviceState.AVAILABLE, DeviceResourceProfile.defaults(),
-                ApiVersion.V1_0);
+                Set.of(Capability.MACHINE, Capability.ENERGY, Capability.SENSOR), DeviceState.AVAILABLE,
+                DeviceResourceProfile.defaults(), ApiVersion.V1_0);
     }
 
     public ProgrammableMachine machine() {
@@ -169,6 +181,139 @@ public final class ProgrammableMachineDeviceAdapter implements MachineDeviceAdap
             default -> DeviceOperationResult.Status.INVALID_ARGUMENT;
         };
         return DeviceOperationResult.failure(status, result.code(), result.message(), status == DeviceOperationResult.Status.INVALID_ARGUMENT);
+    }
+
+    public void setSensorContext(SensorWorld world, long dimension, int x, int y, int z) {
+        this.sensorWorld = world;
+        this.sensorDimension = dimension;
+        this.sensorX = x;
+        this.sensorY = y;
+        this.sensorZ = z;
+        clearSensorCache();
+    }
+
+    public void clearSensorCache() {
+        sensorScanCache.clear();
+    }
+
+    private boolean sensorReady() {
+        return sensorWorld != null;
+    }
+
+    @Override
+    public DeviceOperationResult sensorAvailable(DeviceCall call) {
+        if (!sensorReady()) {
+            return invalid("SENSOR_UNAVAILABLE", "Sensor world is unavailable on this machine");
+        }
+        return SensorDeviceSupport.available(call, sensorWorld, sensorDimension, sensorX, sensorY, sensorZ,
+                SENSOR_TIER);
+    }
+
+    @Override
+    public DeviceOperationResult sensorBlock(DeviceCall call) {
+        if (!sensorReady()) {
+            return invalid("SENSOR_UNAVAILABLE", "Sensor world is unavailable on this machine");
+        }
+        return SensorDeviceSupport.block(call, sensorWorld, sensorDimension, sensorX, sensorY, sensorZ, SENSOR_TIER);
+    }
+
+    @Override
+    public DeviceOperationResult sensorScan(DeviceCall call) {
+        if (!sensorReady()) {
+            return invalid("SENSOR_UNAVAILABLE", "Sensor world is unavailable on this machine");
+        }
+        return SensorDeviceSupport.scan(call, sensorWorld, sensorDimension, sensorX, sensorY, sensorZ, SENSOR_TIER,
+                sensorScanCache);
+    }
+
+    @Override
+    public DeviceOperationResult sensorEntities(DeviceCall call) {
+        if (!sensorReady()) {
+            return invalid("SENSOR_UNAVAILABLE", "Sensor world is unavailable on this machine");
+        }
+        return SensorDeviceSupport.entities(call, sensorWorld, sensorDimension, sensorX, sensorY, sensorZ,
+                SENSOR_TIER);
+    }
+
+    @Override
+    public DeviceOperationResult sensorDistance(DeviceCall call) {
+        return SensorDeviceSupport.distance(call);
+    }
+
+    @Override
+    public DeviceOperationResult sensorEnergy(DeviceCall call) {
+        return SensorDeviceSupport.energy(call, machine.energy().stored(), machine.energy().capacity());
+    }
+
+    @Override
+    public DeviceOperationResult sensorEnvironment(DeviceCall call) {
+        if (!sensorReady()) {
+            return invalid("SENSOR_UNAVAILABLE", "Sensor world is unavailable on this machine");
+        }
+        return SensorDeviceSupport.environment(call, sensorWorld, sensorDimension, sensorX, sensorY, sensorZ,
+                SENSOR_TIER);
+    }
+
+    @Override
+    public DeviceOperationResult sensorRead(DeviceCall call) {
+        if (!sensorReady()) {
+            return invalid("SENSOR_UNAVAILABLE", "Sensor world is unavailable on this machine");
+        }
+        return SensorDeviceSupport.read(call, sensorWorld, sensorDimension, sensorX, sensorY, sensorZ, SENSOR_TIER, 0,
+                1, 0, machine.energy().stored(), machine.energy().capacity());
+    }
+
+    @Override
+    public DeviceOperationResult sensorBlockId(DeviceCall call) {
+        if (!sensorReady()) {
+            return invalid("SENSOR_UNAVAILABLE", "Sensor world is unavailable on this machine");
+        }
+        return SensorDeviceSupport.blockId(call, sensorWorld, sensorDimension, sensorX, sensorY, sensorZ, SENSOR_TIER);
+    }
+
+    @Override
+    public DeviceOperationResult sensorBlockSolid(DeviceCall call) {
+        if (!sensorReady()) {
+            return invalid("SENSOR_UNAVAILABLE", "Sensor world is unavailable on this machine");
+        }
+        return SensorDeviceSupport.blockSolid(call, sensorWorld, sensorDimension, sensorX, sensorY, sensorZ,
+                SENSOR_TIER);
+    }
+
+    @Override
+    public DeviceOperationResult sensorEntityCount(DeviceCall call) {
+        if (!sensorReady()) {
+            return invalid("SENSOR_UNAVAILABLE", "Sensor world is unavailable on this machine");
+        }
+        return SensorDeviceSupport.entityCount(call, sensorWorld, sensorDimension, sensorX, sensorY, sensorZ,
+                SENSOR_TIER);
+    }
+
+    @Override
+    public DeviceOperationResult sensorEnergyPercent(DeviceCall call) {
+        return SensorDeviceSupport.energyPercent(call, machine.energy().stored(), machine.energy().capacity());
+    }
+
+    @Override
+    public DeviceOperationResult sensorEnergyLow(DeviceCall call) {
+        return SensorDeviceSupport.energyLow(call, machine.energy().stored(), machine.energy().capacity());
+    }
+
+    @Override
+    public DeviceOperationResult sensorIsDay(DeviceCall call) {
+        if (!sensorReady()) {
+            return invalid("SENSOR_UNAVAILABLE", "Sensor world is unavailable on this machine");
+        }
+        return SensorDeviceSupport.isDay(call, sensorWorld, sensorDimension, sensorX, sensorY, sensorZ, SENSOR_TIER);
+    }
+
+    @Override
+    public DeviceOperationResult sensorIsRaining(DeviceCall call) {
+        if (!sensorReady()) {
+            return invalid("SENSOR_UNAVAILABLE", "Sensor world is unavailable on this machine");
+        }
+        return SensorDeviceSupport.isRaining(call, sensorWorld, sensorDimension, sensorX, sensorY, sensorZ,
+                SENSOR_TIER);
     }
 
     private static DeviceOperationResult invalid(String code, String message) {

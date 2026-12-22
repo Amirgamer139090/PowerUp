@@ -15,6 +15,7 @@ import dev.powerup.runtime.device.DeviceState;
 import dev.powerup.runtime.device.EnergyDeviceAdapter;
 import dev.powerup.runtime.device.MachineDeviceAdapter;
 import dev.powerup.runtime.device.NetworkDeviceAdapter;
+import dev.powerup.runtime.device.SensorDeviceAdapter;
 import dev.powerup.runtime.device.StorageDeviceAdapter;
 import dev.powerup.runtime.device.WiredNetworkDeviceSupport;
 import dev.powerup.runtime.device.SystemDeviceAdapter;
@@ -23,18 +24,25 @@ import dev.powerup.runtime.machine.ProgrammableMachineDeviceAdapter;
 import dev.powerup.runtime.computer.ComputerHardwareProfile;
 import dev.powerup.runtime.computer.ComputerNetworkService;
 import dev.powerup.runtime.computer.ComputerProgramReference;
+import dev.powerup.runtime.sensor.SensorDeviceSupport;
+import dev.powerup.runtime.sensor.SensorWorld;
 import dev.powerup.runtime.storage.PersistentDataCodec;
 import dev.powerup.runtime.storage.StorageException;
 import dev.powerup.runtime.storage.StorageIdentifier;
 import dev.powerup.runtime.storage.StorageMetadata;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
 public final class ComputerDeviceAdapter implements SystemDeviceAdapter, TimeDeviceAdapter, EnergyDeviceAdapter,
-        StorageDeviceAdapter, NetworkDeviceAdapter, MachineDeviceAdapter {
+        StorageDeviceAdapter, NetworkDeviceAdapter, MachineDeviceAdapter, SensorDeviceAdapter {
+    private static final int SENSOR_TIER = 2;
     private final ComputerBlockEntity computer;
     private final DeviceMetadata metadata;
+    private final SensorWorld sensorWorld;
+    private final Map<Long, String> sensorScanCache = new HashMap<>();
 
     public ComputerDeviceAdapter(ComputerBlockEntity computer) {
         this.computer = Objects.requireNonNull(computer, "computer");
@@ -42,6 +50,7 @@ public final class ComputerDeviceAdapter implements SystemDeviceAdapter, TimeDev
         this.metadata = new DeviceMetadata(computer.deviceId(), "powerup.computer", "Power Up! Computer",
                 hardware.supportedCapabilities(), DeviceState.AVAILABLE, hardware.toDeviceResourceProfile(),
                 ApiVersion.V1_0);
+        this.sensorWorld = new LevelSensorWorld(computer);
     }
 
     @Override
@@ -332,6 +341,147 @@ public final class ComputerDeviceAdapter implements SystemDeviceAdapter, TimeDev
     public DeviceOperationResult machineEnergy(DeviceCall call) {
         ProgrammableMachineDeviceAdapter machine = defaultMachine();
         return machine == null ? machineRequired() : machine.machineEnergy(call);
+    }
+
+    @Override
+    public DeviceOperationResult sensorAvailable(DeviceCall call) {
+        SensorContext context = sensorContext();
+        return context == null ? sensorUnavailable()
+                : SensorDeviceSupport.available(call, sensorWorld, context.dimension(), context.x(), context.y(),
+                        context.z(), SENSOR_TIER);
+    }
+
+    @Override
+    public DeviceOperationResult sensorBlock(DeviceCall call) {
+        SensorContext context = sensorContext();
+        return context == null ? sensorUnavailable()
+                : SensorDeviceSupport.block(call, sensorWorld, context.dimension(), context.x(), context.y(),
+                        context.z(), SENSOR_TIER);
+    }
+
+    @Override
+    public DeviceOperationResult sensorScan(DeviceCall call) {
+        SensorContext context = sensorContext();
+        return context == null ? sensorUnavailable()
+                : SensorDeviceSupport.scan(call, sensorWorld, context.dimension(), context.x(), context.y(),
+                        context.z(), SENSOR_TIER, sensorScanCache);
+    }
+
+    @Override
+    public DeviceOperationResult sensorEntities(DeviceCall call) {
+        SensorContext context = sensorContext();
+        return context == null ? sensorUnavailable()
+                : SensorDeviceSupport.entities(call, sensorWorld, context.dimension(), context.x(), context.y(),
+                        context.z(), SENSOR_TIER);
+    }
+
+    @Override
+    public DeviceOperationResult sensorDistance(DeviceCall call) {
+        return SensorDeviceSupport.distance(call);
+    }
+
+    @Override
+    public DeviceOperationResult sensorEnergy(DeviceCall call) {
+        if (!hasEnergyCapability()) {
+            return sensorUnavailable();
+        }
+        return SensorDeviceSupport.energy(call, computer.energyStored(), computer.energyCapacity());
+    }
+
+    @Override
+    public DeviceOperationResult sensorEnvironment(DeviceCall call) {
+        SensorContext context = sensorContext();
+        return context == null ? sensorUnavailable()
+                : SensorDeviceSupport.environment(call, sensorWorld, context.dimension(), context.x(), context.y(),
+                        context.z(), SENSOR_TIER);
+    }
+
+    @Override
+    public DeviceOperationResult sensorRead(DeviceCall call) {
+        SensorContext context = sensorContext();
+        if (context == null) {
+            return sensorUnavailable();
+        }
+        return SensorDeviceSupport.read(call, sensorWorld, context.dimension(), context.x(), context.y(),
+                context.z(), SENSOR_TIER, 0, 1, 0, hasEnergyCapability() ? computer.energyStored() : null,
+                hasEnergyCapability() ? computer.energyCapacity() : null);
+    }
+
+    @Override
+    public DeviceOperationResult sensorBlockId(DeviceCall call) {
+        SensorContext context = sensorContext();
+        return context == null ? sensorUnavailable()
+                : SensorDeviceSupport.blockId(call, sensorWorld, context.dimension(), context.x(), context.y(),
+                        context.z(), SENSOR_TIER);
+    }
+
+    @Override
+    public DeviceOperationResult sensorBlockSolid(DeviceCall call) {
+        SensorContext context = sensorContext();
+        return context == null ? sensorUnavailable()
+                : SensorDeviceSupport.blockSolid(call, sensorWorld, context.dimension(), context.x(), context.y(),
+                        context.z(), SENSOR_TIER);
+    }
+
+    @Override
+    public DeviceOperationResult sensorEntityCount(DeviceCall call) {
+        SensorContext context = sensorContext();
+        return context == null ? sensorUnavailable()
+                : SensorDeviceSupport.entityCount(call, sensorWorld, context.dimension(), context.x(), context.y(),
+                        context.z(), SENSOR_TIER);
+    }
+
+    @Override
+    public DeviceOperationResult sensorEnergyPercent(DeviceCall call) {
+        if (!hasEnergyCapability()) {
+            return sensorUnavailable();
+        }
+        return SensorDeviceSupport.energyPercent(call, computer.energyStored(), computer.energyCapacity());
+    }
+
+    @Override
+    public DeviceOperationResult sensorEnergyLow(DeviceCall call) {
+        if (!hasEnergyCapability()) {
+            return sensorUnavailable();
+        }
+        return SensorDeviceSupport.energyLow(call, computer.energyStored(), computer.energyCapacity());
+    }
+
+    @Override
+    public DeviceOperationResult sensorIsDay(DeviceCall call) {
+        SensorContext context = sensorContext();
+        return context == null ? sensorUnavailable()
+                : SensorDeviceSupport.isDay(call, sensorWorld, context.dimension(), context.x(), context.y(),
+                        context.z(), SENSOR_TIER);
+    }
+
+    @Override
+    public DeviceOperationResult sensorIsRaining(DeviceCall call) {
+        SensorContext context = sensorContext();
+        return context == null ? sensorUnavailable()
+                : SensorDeviceSupport.isRaining(call, sensorWorld, context.dimension(), context.x(), context.y(),
+                        context.z(), SENSOR_TIER);
+    }
+
+    private SensorContext sensorContext() {
+        if (computer.getLevel() == null) {
+            return null;
+        }
+        var pos = computer.getBlockPos();
+        return new SensorContext(RobotBlockEntity.dimensionId(computer.getLevel()), pos.getX(), pos.getY(),
+                pos.getZ());
+    }
+
+    private boolean hasEnergyCapability() {
+        return computer.hardware().supportedCapabilities().contains(Capability.ENERGY);
+    }
+
+    private record SensorContext(long dimension, int x, int y, int z) {
+    }
+
+    private static DeviceOperationResult sensorUnavailable() {
+        return DeviceOperationResult.failure(DeviceOperationResult.Status.DEVICE_UNAVAILABLE, "SENSOR_UNAVAILABLE",
+                "Sensor world is unavailable on this computer", false);
     }
 
     private ProgrammableMachineDeviceAdapter defaultMachine() {

@@ -70,13 +70,25 @@ public final class ProgrammableMachineBlockEntity extends BlockEntity {
         if (getLevel() == null || getLevel().isClientSide()) {
             return;
         }
+        applySensorContext();
         loaded = persistenceValid;
         invalidateCapabilities();
+    }
+
+    private void applySensorContext() {
+        if (adapter != null && getLevel() != null) {
+            BlockPos pos = getBlockPos();
+            adapter.setSensorContext(new LevelSensorWorld(this), RobotBlockEntity.dimensionId(getLevel()),
+                    pos.getX(), pos.getY(), pos.getZ());
+        }
     }
 
     @Override
     public void onChunkUnloaded() {
         loaded = false;
+        if (adapter != null) {
+            adapter.clearSensorCache();
+        }
         if (getLevel() != null && !getLevel().isClientSide()) {
             invalidateCapabilities();
         }
@@ -248,6 +260,7 @@ public final class ProgrammableMachineBlockEntity extends BlockEntity {
         energy = new SimpleEnergyHandlerMachineEnergy(newEnergyHandler(10_000, 1_000, 1_000, 0), 1_000, 1_000);
         machine = ProgrammableMachine.create(id, kind, energy);
         adapter = new ProgrammableMachineDeviceAdapter(machine, this::setChanged);
+        applySensorContext();
         lastState = machine.state();
         lastDiagnostic = machine.diagnostic();
     }
@@ -263,6 +276,7 @@ public final class ProgrammableMachineBlockEntity extends BlockEntity {
                 data.maxEnergyInput(), data.maxEnergyOutput());
         machine = ProgrammableMachine.restore(data, MachineRecipeRegistry.withVanillaRecipes(), energy);
         adapter = new ProgrammableMachineDeviceAdapter(machine, this::setChanged);
+        applySensorContext();
         lastState = machine.state();
         lastDiagnostic = machine.diagnostic();
     }

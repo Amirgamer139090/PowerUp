@@ -108,6 +108,47 @@ public final class BlueprintBuiltinNodes {
         definitions.add(deviceFlowOperation("powerup:device/robot/turnRight", "Turn robot right",
                 "Turn a robot right within its movement cooldown.", "robot", "turnRightFor",
                 List.of(dataInput("robotId", "str", true))));
+        definitions.add(deviceOperation("powerup:device/sensor/read", "Sensor read",
+                "Read a combined sensor snapshot.", "sensor", "read", List.of(), "dict"));
+        definitions.add(deviceOperation("powerup:device/sensor/available", "Sensor available",
+                "Check whether a sensor reading is available.", "sensor", "available", List.of(), "bool"));
+        definitions.add(deviceOperation("powerup:device/sensor/block", "Block detection",
+                "Read the block at a relative offset.", "sensor", "block", List.of(dataInput("dx", "int", true),
+                        dataInput("dy", "int", true), dataInput("dz", "int", true)), "dict"));
+        definitions.add(deviceOperation("powerup:device/sensor/scan", "Block scanner",
+                "Scan blocks within a bounded radius.", "sensor", "scan",
+                List.of(dataInput("radius", "int", true)), "list"));
+        definitions.add(deviceOperation("powerup:device/sensor/entities", "Entity detection",
+                "Detect nearby entities, robots, and machines.", "sensor", "entities",
+                List.of(dataInput("radius", "int", true)), "list"));
+        definitions.add(deviceOperation("powerup:device/sensor/distance", "Distance",
+                "Measure distance to a relative offset.", "sensor", "distance", List.of(dataInput("dx", "int", true),
+                        dataInput("dy", "int", true), dataInput("dz", "int", true)), "int"));
+        definitions.add(deviceOperation("powerup:device/sensor/energy", "Energy reading",
+                "Read device energy storage.", "sensor", "energy", List.of(), "dict"));
+        definitions.add(deviceOperation("powerup:device/sensor/environment", "Environment reading",
+                "Read biome, time, and weather.", "sensor", "environment", List.of(), "dict"));
+        definitions.add(deviceOperation("powerup:device/sensor/robotState", "Robot state",
+                "Read robot operational state.", "sensor", "robotState", List.of(), "dict"));
+        definitions.add(deviceOperation("powerup:device/sensor/blockId", "Block id",
+                "Read the block identifier at a relative offset.", "sensor", "blockId",
+                List.of(dataInput("dx", "int", true), dataInput("dy", "int", true), dataInput("dz", "int", true)),
+                "str"));
+        definitions.add(deviceOperation("powerup:device/sensor/blockSolid", "Block solid check",
+                "Check whether a relative position is occupied by a solid block.", "sensor", "blockSolid",
+                List.of(dataInput("dx", "int", true), dataInput("dy", "int", true), dataInput("dz", "int", true)),
+                "bool"));
+        definitions.add(deviceOperation("powerup:device/sensor/entityCount", "Entity count",
+                "Count nearby entities, robots, and machines.", "sensor", "entityCount",
+                List.of(dataInput("radius", "int", true)), "int"));
+        definitions.add(deviceOperation("powerup:device/sensor/energyPercent", "Energy percent",
+                "Read device energy as a percentage.", "sensor", "energyPercent", List.of(), "int"));
+        definitions.add(deviceOperation("powerup:device/sensor/energyLow", "Energy low check",
+                "Check whether device energy is low.", "sensor", "energyLow", List.of(), "bool"));
+        definitions.add(deviceOperation("powerup:device/sensor/isDay", "Day check",
+                "Check whether it is day time.", "sensor", "isDay", List.of(), "bool"));
+        definitions.add(deviceOperation("powerup:device/sensor/isRaining", "Raining check",
+                "Check whether it is raining.", "sensor", "isRaining", List.of(), "bool"));
         definitions.add(definition("powerup:control/branch", "Branch", "Branch execution flow on a boolean.",
                 BlueprintNodeCategory.CONTROL_FLOW, BlueprintNodeBehavior.CONTROL_FLOW,
                 List.of(flowInput("exec-in"), dataInput("condition", "bool", true),

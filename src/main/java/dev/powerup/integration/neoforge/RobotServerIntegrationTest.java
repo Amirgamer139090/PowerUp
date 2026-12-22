@@ -55,43 +55,57 @@ public final class RobotServerIntegrationTest {
     private static final UUID OWNER = UUID.fromString("11111111-2222-3333-4444-555555555555");
     private static final UUID OTHER = UUID.fromString("99999999-8888-7777-6666-555555555555");
 
+    private static String resultPath;
+    private static int ticks;
+    private static MinecraftServer server;
+    private static ServerLevel level;
+    private static BlockPos base;
+    private static List<String> lines;
+    private static boolean passed = true;
+    private static RobotBlockEntity sensorRobot;
+    private static BlockPos sensorOrigin;
+    private static net.minecraft.world.entity.Entity sensorCow;
+    private static net.minecraft.world.entity.Entity sensorZombie;
+
     private RobotServerIntegrationTest() {
     }
 
     @SubscribeEvent
     public static void onServerStarted(ServerStartedEvent event) {
-        String resultPath = System.getenv("POWERUP_ROBOT_IT");
+        resultPath = System.getenv("POWERUP_ROBOT_IT");
         if (resultPath == null || resultPath.isBlank()) {
             return;
         }
-        List<String> lines = new ArrayList<>();
-        boolean passed = true;
-        try {
-            passed = run(event.getServer(), lines);
-        } catch (RuntimeException error) {
-            lines.add("FAIL harness: " + error);
-            passed = false;
-        }
-        lines.add("ROBOT_IT_RESULT=" + (passed ? "PASS" : "FAIL"));
-        try {
-            Files.writeString(Path.of(resultPath), String.join("\n", lines) + "\n", StandardCharsets.UTF_8);
-        } catch (IOException error) {
-            PowerUpMod.LOGGER.error("Robot integration result could not be written", error);
-        }
-        event.getServer().halt(false);
+        server = event.getServer();
+        level = server.overworld();
+        base = new BlockPos(8, level.getMaxY() - 20, 8);
+        clearArea(level, base);
+        lines = new ArrayList<>();
     }
 
-    private static boolean run(MinecraftServer server, List<String> lines) {
-        ServerLevel level = server.overworld();
-        BlockPos base = new BlockPos(8, level.getMaxY() - 20, 8);
-        clearArea(level, base);
-        boolean passed = true;
-        passed &= discoveryChecks(server, level, base, lines);
-        passed &= movementChecks(server, level, base, lines);
-        passed &= programMovementChecks(server, level, base, lines);
-        clearArea(level, base);
-        lines.add(passed ? "PASS robot integration checks" : "FAIL robot integration checks");
-        return passed;
+    @SubscribeEvent
+    public static void onServerTick(net.neoforged.neoforge.event.tick.ServerTickEvent.Post event) {
+        if (resultPath == null) {
+            return;
+        }
+        ticks++;
+        if (ticks == 10) {
+            passed &= discoveryChecks(server, level, base, lines);
+            passed &= movementChecks(server, level, base, lines);
+            passed &= programMovementChecks(server, level, base, lines);
+            sensorSetup(server, level, base, lines);
+        } else if (ticks == 30) {
+            passed &= sensorChecks(server, level, base, lines);
+            clearArea(level, base);
+            lines.add(passed ? "PASS robot integration checks" : "FAIL robot integration checks");
+            lines.add("ROBOT_IT_RESULT=" + (passed ? "PASS" : "FAIL"));
+            try {
+                Files.writeString(Path.of(resultPath), String.join("\n", lines) + "\n", StandardCharsets.UTF_8);
+            } catch (IOException error) {
+                PowerUpMod.LOGGER.error("Robot integration result could not be written", error);
+            }
+            event.getServer().halt(false);
+        }
     }
 
     private static void clearArea(ServerLevel level, BlockPos base) {
@@ -187,9 +201,216 @@ public final class RobotServerIntegrationTest {
         return passed;
     }
 
-    private static boolean movementChecks(MinecraftServer server, ServerLevel level, BlockPos base,
-                                          List<String> lines) {
+    private static void sensorSetup(MinecraftServer server, ServerLevel level, BlockPos base, List<String> lines) {
+        sensorOrigin = base.above(14);
+        level.setBlock(sensorOrigin.north(), Blocks.STONE.defaultBlockState(), 3);
+        level.setBlock(sensorOrigin.east(), Blocks.DIRT.defaultBlockState(), 3);
+        level.setBlock(sensorOrigin, RobotBlocks.robotBlock().defaultBlockState(), 3);
+        if (!(level.getBlockEntity(sensorOrigin) instanceof RobotBlockEntity robot)) {
+            lines.add("FAIL could not place sensor test robot");
+            passed = false;
+            return;
+        }
+        RobotHardwareSnapshot sensorSnapshot = RobotHardware.create("robot-it-sensor", "advanced_chassis",
+                List.of("advanced_processor", "advanced_battery", "advanced_motor", "advanced_sensor_module"),
+                RobotModuleRegistry.withDefaults(), 5_000).snapshot();
+        if (!RobotServerRuntime.reserve(server, sensorSnapshot).reserved()) {
+            lines.add("FAIL sensor robot deployment reservation");
+            passed = false;
+            return;
+        }
+        robot.restore(sensorSnapshot);
+        robot.restoreOwner(OWNER);
+        if (!RobotServerRuntime.loaded(server, sensorSnapshot.id())) {
+            lines.add("FAIL sensor robot deployment registration");
+            passed = false;
+            return;
+        }
+        robot.markRegistered();
+        sensorRobot = robot;
+
+        net.minecraft.world.entity.Entity cow = net.minecraft.world.entity.EntityType.COW.create(level,
+                net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+        net.minecraft.world.entity.Entity zombie = net.minecraft.world.entity.EntityType.ZOMBIE.create(level,
+                net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+        if (cow != null) {
+            cow.snapTo(sensorOrigin.east(2).getX() + 0.5, sensorOrigin.east(2).getY(), sensorOrigin.east(2).getZ() + 0.5);
+            cow.setNoGravity(true);
+            lines.add("INFO cow spawned=" + level.addFreshEntity(cow) + " pos=" + cow.blockPosition());
+            sensorCow = cow;
+        }
+        if (zombie != null) {
+            zombie.snapTo(sensorOrigin.west(2).getX() + 0.5, sensorOrigin.west(2).getY(),
+                    sensorOrigin.west(2).getZ() + 0.5);
+            zombie.setNoGravity(true);
+            lines.add("INFO zombie spawned=" + level.addFreshEntity(zombie) + " pos=" + zombie.blockPosition());
+            sensorZombie = zombie;
+        }
+    }
+
+    private static boolean sensorChecks(MinecraftServer server, ServerLevel level, BlockPos base,
+                                        List<String> lines) {
         boolean passed = true;
+        if (sensorRobot == null) {
+            lines.add("FAIL sensor test robot missing");
+            return false;
+        }
+        BlockPos origin = sensorOrigin;
+        RobotBlockEntity robot = sensorRobot;
+        ValueRuntime values = new ValueRuntime();
+
+        DeviceOperationResult available = robot.deviceAdapter().sensorAvailable(sensorCall(robot, "available",
+                List.of()));
+        passed &= check(lines, available.isSuccess() && ((dev.powerup.runtime.BooleanValue) available.valueOrThrow())
+                .value(), "sensor available reports loaded chunk");
+
+        DeviceOperationResult block = robot.deviceAdapter().sensorBlock(sensorCall(robot, "block", List.of(
+                values.integer(0), values.integer(0), values.integer(-1))));
+        passed &= check(lines, block.isSuccess() && "minecraft:stone".equals(
+                ((dev.powerup.runtime.StringValue) ((dev.powerup.runtime.DictValue) block.valueOrThrow())
+                        .get(values.string("id"))).value()), "sensor block reads real world block id");
+        passed &= check(lines, ((dev.powerup.runtime.BooleanValue) ((dev.powerup.runtime.DictValue) block
+                .valueOrThrow()).get(values.string("solid"))).value(), "sensor block reports solid state");
+
+        DeviceOperationResult dirt = robot.deviceAdapter().sensorBlock(sensorCall(robot, "block", List.of(
+                values.integer(1), values.integer(0), values.integer(0))));
+        passed &= check(lines, dirt.isSuccess() && "minecraft:dirt".equals(
+                ((dev.powerup.runtime.StringValue) ((dev.powerup.runtime.DictValue) dirt.valueOrThrow())
+                        .get(values.string("id"))).value()), "sensor block reads second real block");
+
+        DeviceOperationResult outOfRange = robot.deviceAdapter().sensorBlock(sensorCall(robot, "block", List.of(
+                values.integer(0), values.integer(5), values.integer(0))));
+        passed &= check(lines, !outOfRange.isSuccess()
+                && "SENSOR_RANGE_LIMIT".equals(outOfRange.error().orElseThrow().code()),
+                "sensor block rejects offset beyond tier range");
+
+        DeviceOperationResult blockId = robot.deviceAdapter().sensorBlockId(sensorCall(robot, "blockId", List.of(
+                values.integer(0), values.integer(0), values.integer(-1))));
+        passed &= check(lines, blockId.isSuccess() && "minecraft:stone".equals(
+                ((dev.powerup.runtime.StringValue) blockId.valueOrThrow()).value()),
+                "sensor blockId returns scalar block identifier");
+
+        DeviceOperationResult solid = robot.deviceAdapter().sensorBlockSolid(sensorCall(robot, "blockSolid", List.of(
+                values.integer(0), values.integer(0), values.integer(-1))));
+        passed &= check(lines, solid.isSuccess() && ((dev.powerup.runtime.BooleanValue) solid.valueOrThrow()).value(),
+                "sensor blockSolid detects solid block");
+        DeviceOperationResult airSolid = robot.deviceAdapter().sensorBlockSolid(sensorCall(robot, "blockSolid",
+                List.of(values.integer(0), values.integer(1), values.integer(0))));
+        passed &= check(lines, airSolid.isSuccess()
+                && !((dev.powerup.runtime.BooleanValue) airSolid.valueOrThrow()).value(),
+                "sensor blockSolid rejects air as solid");
+
+        DeviceOperationResult scan = robot.deviceAdapter().sensorScan(sensorCall(robot, "scan",
+                List.of(values.integer(2))));
+        boolean scanHasStone = false;
+        if (scan.isSuccess()) {
+            for (int index = 0; index < ((dev.powerup.runtime.ListValue) scan.valueOrThrow()).size(); index++) {
+                dev.powerup.runtime.DictValue entry = (dev.powerup.runtime.DictValue) ((dev.powerup.runtime.ListValue)
+                        scan.valueOrThrow()).get(index);
+                if ("minecraft:stone".equals(((dev.powerup.runtime.StringValue) entry.get(values.string("id")))
+                        .value())) {
+                    scanHasStone = true;
+                }
+            }
+        }
+        passed &= check(lines, scanHasStone, "sensor scan finds placed stone block");
+
+        DeviceOperationResult entities = robot.deviceAdapter().sensorEntities(sensorCall(robot, "entities",
+                List.of(values.integer(4))));
+        boolean hasAnimal = false;
+        boolean hasMonster = false;
+        if (entities.isSuccess()) {
+            dev.powerup.runtime.ListValue readings = (dev.powerup.runtime.ListValue) entities.valueOrThrow();
+            for (int index = 0; index < readings.size(); index++) {
+                String category = ((dev.powerup.runtime.StringValue) ((dev.powerup.runtime.DictValue) readings.get(
+                        index)).get(values.string("category"))).value();
+                hasAnimal |= "animal".equals(category);
+                hasMonster |= "monster".equals(category);
+            }
+        }
+        passed &= check(lines, hasAnimal && hasMonster, "sensor entities categorizes spawned animal and monster");
+        DeviceOperationResult entityCount = robot.deviceAdapter().sensorEntityCount(sensorCall(robot, "entityCount",
+                List.of(values.integer(4))));
+        passed &= check(lines, entityCount.isSuccess()
+                && ((dev.powerup.runtime.IntValue) entityCount.valueOrThrow()).value() >= 2,
+                "sensor entityCount reports spawned entities");
+        if (sensorCow != null) {
+            sensorCow.discard();
+            sensorCow = null;
+        }
+        if (sensorZombie != null) {
+            sensorZombie.discard();
+            sensorZombie = null;
+        }
+
+        DeviceOperationResult environment = robot.deviceAdapter().sensorEnvironment(sensorCall(robot, "environment",
+                List.of()));
+        passed &= check(lines, environment.isSuccess() && !((dev.powerup.runtime.StringValue) ((dev.powerup.runtime.DictValue)
+                environment.valueOrThrow()).get(values.string("biome"))).value().isEmpty(),
+                "sensor environment reads real biome");
+        DeviceOperationResult isDay = robot.deviceAdapter().sensorIsDay(sensorCall(robot, "isDay", List.of()));
+        passed &= check(lines, isDay.isSuccess(), "sensor isDay returns a boolean reading");
+
+        DeviceOperationResult energy = robot.deviceAdapter().sensorEnergy(sensorCall(robot, "energy", List.of()));
+        passed &= check(lines, energy.isSuccess() && ((dev.powerup.runtime.IntValue) ((dev.powerup.runtime.DictValue)
+                energy.valueOrThrow()).get(values.string("capacity"))).value() == 10_000,
+                "sensor energy reads robot battery capacity");
+        DeviceOperationResult energyPercent = robot.deviceAdapter().sensorEnergyPercent(sensorCall(robot,
+                "energyPercent", List.of()));
+        passed &= check(lines, energyPercent.isSuccess() && ((dev.powerup.runtime.IntValue) energyPercent
+                .valueOrThrow()).value() == 50, "sensor energyPercent reads scalar percentage");
+        DeviceOperationResult energyLow = robot.deviceAdapter().sensorEnergyLow(sensorCall(robot, "energyLow",
+                List.of()));
+        passed &= check(lines, energyLow.isSuccess()
+                && !((dev.powerup.runtime.BooleanValue) energyLow.valueOrThrow()).value(),
+                "sensor energyLow is false at half charge");
+
+        DeviceOperationResult robotState = robot.deviceAdapter().sensorRobotState(sensorCall(robot, "robotState",
+                List.of()));
+        passed &= check(lines, robotState.isSuccess() && "NORTH".equals(
+                ((dev.powerup.runtime.StringValue) ((dev.powerup.runtime.DictValue) robotState.valueOrThrow())
+                        .get(values.string("direction"))).value()), "sensor robotState reads orientation");
+
+        DeviceOperationResult distance = robot.deviceAdapter().sensorDistance(sensorCall(robot, "distance", List.of(
+                values.integer(3), values.integer(0), values.integer(0))));
+        passed &= check(lines, distance.isSuccess() && ((dev.powerup.runtime.IntValue) distance.valueOrThrow())
+                .value() == 3, "sensor distance computes chebyshev distance");
+
+        final PbcModule sensorModule;
+        try {
+            sensorModule = compile("def main():\n    if powerup.sensor.blockSolid(0, 0, -1):\n"
+                    + "        powerup.robot.turnLeft()\n    if powerup.sensor.energyLow():\n"
+                    + "        return 2\n    return 0\n");
+        } catch (RuntimeException error) {
+            lines.add("FAIL sensor program compilation: " + error);
+            return false;
+        }
+        RobotHardwareDeviceAdapter sensorAdapter = robot.deviceAdapter();
+        RobotProgramAssignment sensorAssignment;
+        try {
+            sensorAssignment = RobotProgramAssignment.create(
+                    ComputerProgramReference.main(ProgramId.of("it-sensor")), sensorModule,
+                    sensorAdapter.metadata().supportedCapabilities());
+        } catch (RuntimeException error) {
+            lines.add("FAIL sensor program assignment: " + error);
+            return false;
+        }
+        passed &= check(lines, robot.assignProgram(sensorAssignment, OWNER).success(), "sensor program assigned");
+        passed &= check(lines, robot.startProgram(OWNER).success(), "sensor program started");
+        for (int tick = 0; tick < 100 && robot.isProgramActive(); tick++) {
+            robot.serverTick();
+        }
+        passed &= check(lines, !robot.isProgramActive(), "sensor program completed");
+        passed &= check(lines, robot.movementPose() != null
+                && robot.movementPose().direction() == RobotMovementDirection.WEST,
+                "sensor reading drove physical program behavior (turned west)");
+        level.setBlock(origin.north(), Blocks.AIR.defaultBlockState(), 3);
+        level.setBlock(origin.east(), Blocks.AIR.defaultBlockState(), 3);
+        return passed;
+    }
+
+    private static boolean movementChecks(MinecraftServer server, ServerLevel level, BlockPos base,
+                                          List<String> lines) {        boolean passed = true;
         BlockPos origin = base.above(6);
         RobotBlockEntity robot = placeRobot(server, level, origin, "robot-it-mover", 1_000, OWNER);
         if (robot == null) {
@@ -390,6 +611,12 @@ public final class RobotServerIntegrationTest {
 
     private static DeviceCall call(RobotBlockEntity robot, String function, List<dev.powerup.runtime.Value> arguments) {
         return new DeviceCall(DeviceId.of(robot.hardware().id()), ProgramId.of("it-program"), "powerup.robot", function,
+                arguments, 0, new ValueRuntime());
+    }
+
+    private static DeviceCall sensorCall(RobotBlockEntity robot, String function,
+                                         List<dev.powerup.runtime.Value> arguments) {
+        return new DeviceCall(DeviceId.of(robot.hardware().id()), ProgramId.of("it-sensor"), "powerup.sensor", function,
                 arguments, 0, new ValueRuntime());
     }
 

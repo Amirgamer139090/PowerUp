@@ -17,7 +17,7 @@ public record ComputerHardwareProfile(long cpuInstructionBudget, long ramCapacit
                                       long energyCapacity, long maxEnergyTransfer, Set<Capability> supportedCapabilities)
         implements RuntimeHardwareProfile {
     private static final Set<Capability> COMPUTER_CAPABILITIES = EnumSet.of(Capability.SYSTEM, Capability.TIME,
-            Capability.ENERGY, Capability.MACHINE, Capability.STORAGE, Capability.NETWORK);
+            Capability.ENERGY, Capability.MACHINE, Capability.STORAGE, Capability.NETWORK, Capability.SENSOR);
 
     public ComputerHardwareProfile {
         if (cpuInstructionBudget <= 0 || cpuInstructionBudget > 1_000_000_000L
@@ -44,7 +44,7 @@ public record ComputerHardwareProfile(long cpuInstructionBudget, long ramCapacit
     public static ComputerHardwareProfile defaults() {
         return new ComputerHardwareProfile(100_000, 4_194_304, 1_048_576, 4, 100, 10_000,
                 10_000, 1_000, Set.of(Capability.SYSTEM, Capability.TIME, Capability.ENERGY, Capability.MACHINE,
-                        Capability.STORAGE, Capability.NETWORK));
+                        Capability.STORAGE, Capability.NETWORK, Capability.SENSOR));
     }
 
     public VmExecutionProfile toVmExecutionProfile() {

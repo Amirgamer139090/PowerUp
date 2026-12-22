@@ -108,6 +108,9 @@ public final class RobotBlockEntity extends BlockEntity {
 
     @Override
     public void onChunkUnloaded() {
+        if (adapter != null) {
+            adapter.clearSensorCache();
+        }
         if (programController != null) {
             programController.deactivate();
         }
@@ -596,6 +599,7 @@ public final class RobotBlockEntity extends BlockEntity {
         movementController = new RobotMovementController(hardware, new LevelMovementWorld(), new LevelMovementSink(this),
                 initialPose());
         adapter.setMovementController(movementController);
+        adapter.setSensorWorld(new LevelSensorWorld(this));
         behaviorController = new RobotBehaviorController(movementController);
         adapter.setBehaviorController(behaviorController);
         programController = new RobotProgramController(hardware, adapter, line -> {

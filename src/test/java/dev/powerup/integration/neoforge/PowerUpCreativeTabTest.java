@@ -37,11 +37,13 @@ class PowerUpCreativeTabTest {
                 id("advanced_battery"),
                 id("basic_motor"),
                 id("advanced_motor"),
+                id("basic_sensor_module"),
                 id("generic_tool_module"),
+                id("advanced_sensor_module"),
                 id("advanced_tool_module"));
         List<Identifier> actual = PowerUpCreativeTab.entryIds();
         assertEquals(expected, actual);
-        assertEquals(23, actual.size());
+        assertEquals(25, actual.size());
         assertEquals(actual.size(), new HashSet<>(actual).size());
     }
 
