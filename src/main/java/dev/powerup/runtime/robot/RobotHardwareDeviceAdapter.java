@@ -152,7 +152,7 @@ public final class RobotHardwareDeviceAdapter implements RobotDeviceAdapter, Ene
         long dx = intArgument(call, 0);
         long dy = intArgument(call, 1);
         long dz = intArgument(call, 2);
-        if (dy != 0 || dx < -1 || dx > 1 || dz < -1 || dz > 1 || dx == 0 && dz == 0) {
+        if (dy != 0 || dx < -1 || dx > 1 || dz < -1 || dz > 1 || dx == 0 && dz == 0 || dx != 0 && dz != 0) {
             return invalid("DEVICE_ROBOT_STEP_LIMIT", "Robot movement must be one horizontal block");
         }
         RobotMovementDirection requested = dx == 1 ? RobotMovementDirection.EAST

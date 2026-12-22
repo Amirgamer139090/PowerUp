@@ -45,6 +45,15 @@ jobs:
       - name: Run tests and build the NeoForge mod
         run: ./gradlew clean build --no-daemon --stacktrace
 
+      - name: Run robot server integration test
+        env:
+          POWERUP_ROBOT_IT: ${{ runner.temp }}/powerup-robot-it.txt
+        run: |
+          mkdir -p run
+          echo "eula=true" > run/eula.txt
+          timeout 420s ./gradlew runServer --no-daemon
+          grep -q "ROBOT_IT_RESULT=PASS" "$POWERUP_ROBOT_IT"
+
       - name: Install virtual display for client smoke test
         run: sudo apt-get update && sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0
 

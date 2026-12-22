@@ -26,7 +26,8 @@ public final class ComputerRobotService implements RobotComputerService {
         List<String> result = new ArrayList<>();
         for (Direction direction : Direction.values()) {
             if (computer.getLevel().getBlockEntity(computer.getBlockPos().relative(direction))
-                    instanceof RobotBlockEntity robot && robot.isDeviceLoaded() && robot.isOwnedBy(owner)) {
+                    instanceof RobotBlockEntity robot && robot.isDeviceLoaded()
+                    && (robot.isOwnedBy(owner) || robot.isUnowned())) {
                 result.add(robot.hardware().id());
             }
         }

@@ -81,7 +81,6 @@ public final class PowerUpCreativeTab {
         entries.add(entry(MachineBlocks.id(MachineKind.SORTER), () -> MachineBlocks.item(MachineKind.SORTER)));
         entries.add(entry(MachineBlocks.id(MachineKind.FABRICATOR), () -> MachineBlocks.item(MachineKind.FABRICATOR)));
         entries.add(entry(RobotBlocks.ASSEMBLY_STATION_ID, RobotBlocks::assemblyStationItem));
-        entries.add(entry(RobotBlocks.ROBOT_ID, RobotBlocks::robotItem));
 
         RobotModuleRegistry registry = RobotModuleRegistry.withDefaults();
         registry.chassis().stream()

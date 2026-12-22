@@ -62,7 +62,7 @@ public final class RobotBlockEntity extends BlockEntity {
     private boolean registered;
     private boolean persistenceValid;
     private boolean pickupClaimed;
-    private boolean removingForPickup;
+    private boolean suppressItemDrop;
     private String persistenceDiagnostic = "AWAITING_HARDWARE";
     private long ticks;
 
@@ -129,7 +129,7 @@ public final class RobotBlockEntity extends BlockEntity {
         if (behaviorController != null) {
             behaviorController.stop();
         }
-        if (getLevel() != null && !getLevel().isClientSide() && hardware != null && !removingForPickup
+        if (getLevel() != null && !getLevel().isClientSide() && hardware != null && !suppressItemDrop
                 && !pickupClaimed) {
             dropRobotItem();
         }
@@ -185,6 +185,10 @@ public final class RobotBlockEntity extends BlockEntity {
         }
         if (!isDeviceLoaded()) {
             player.displayClientMessage(Component.literal("Robot is unavailable: " + persistenceDiagnostic), false);
+            return InteractionResult.FAIL;
+        }
+        if (owner != null && !owner.equals(player.getUUID())) {
+            player.displayClientMessage(Component.literal("Robot is owned by another player"), false);
             return InteractionResult.FAIL;
         }
         if (player.getMainHandItem().isEmpty()) {
@@ -344,6 +348,22 @@ public final class RobotBlockEntity extends BlockEntity {
         return isOwner(requestingOwner);
     }
 
+    public boolean isUnowned() {
+        return owner == null;
+    }
+
+    public boolean removeFromWorld() {
+        if (getLevel() == null) {
+            return false;
+        }
+        suppressItemDrop = true;
+        try {
+            return getLevel().removeBlock(getBlockPos(), false);
+        } finally {
+            suppressItemDrop = false;
+        }
+    }
+
     public void dropRobotItem() {
         if (pickupClaimed || hardware == null || getLevel() == null || getLevel().isClientSide()) {
             return;
@@ -357,8 +377,8 @@ public final class RobotBlockEntity extends BlockEntity {
             return;
         }
         pickupClaimed = true;
-        if (RobotServerRuntime.remove(getLevel().getServer(), hardware.id()).isEmpty()) {
-            return;
+        if (getLevel().getServer() != null) {
+            RobotServerRuntime.remove(getLevel().getServer(), hardware.id());
         }
         Containers.dropItemStack(getLevel(), getBlockPos().getX() + 0.5, getBlockPos().getY() + 0.5,
                 getBlockPos().getZ() + 0.5, stack);
@@ -431,21 +451,24 @@ public final class RobotBlockEntity extends BlockEntity {
         if (pickupClaimed) {
             return InteractionResult.FAIL;
         }
+        if (RobotServerRuntime.pickup(getLevel().getServer(), hardware.id()).isEmpty()) {
+            return InteractionResult.FAIL;
+        }
+        if (owner == null) {
+            owner = player.getUUID();
+            setChanged();
+        }
         final ItemStack stack;
         try {
             RobotProgramAssignment assignment = programController == null ? null
                     : programController.assignment().orElse(null);
             stack = RobotItems.createStack(hardware.snapshot(), assignment, owner);
         } catch (RuntimeException error) {
-            return InteractionResult.FAIL;
-        }
-        if (RobotServerRuntime.pickup(getLevel().getServer(), hardware.id()).isEmpty()) {
+            RobotServerRuntime.register(getLevel().getServer(), hardware.snapshot());
             return InteractionResult.FAIL;
         }
         pickupClaimed = true;
-        removingForPickup = true;
-        boolean removed = getLevel().removeBlock(getBlockPos(), false);
-        removingForPickup = false;
+        boolean removed = removeFromWorld();
         if (!removed) {
             RobotServerRuntime.register(getLevel().getServer(), hardware.snapshot());
             pickupClaimed = false;

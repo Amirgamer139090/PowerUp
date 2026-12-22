@@ -31,6 +31,8 @@ robot status <robotId>
 
 The terminal network layer supplies the authenticated player UUID only after its existing session, distance, computer identity, and editor-owner checks. A missing owner, another player's robot, an unknown adjacent robot, or an unavailable program is rejected by the server.
 
+Ownership is established when a robot is placed: placing a robot item that carries no `powerup:robot_owner` component claims it for the placing player, while an item that carries an owner keeps that owner across pickup and redeployment. `robot list` shows adjacent loaded robots owned by the requester plus unclaimed robots, so an unowned robot can be discovered and claimed by the first successful `robot assign` or by picking it up. Robots owned by another player are hidden from `robot list` and reject interaction, status, control, assignment, and pickup.
+
 ## 2. Guest API
 
 All calls use the existing `DeviceExecutionContext` argument, payload, quota, API-version, state, and capability checks. Guest values are safe runtime values, never Java or Minecraft objects. Errors use the existing device-result/guest-exception mechanism and include stable codes such as `DEVICE_PERMISSION_DENIED`, `DEVICE_NOT_ASSIGNED`, `DEVICE_QUOTA_EXCEEDED`, `INSUFFICIENT_ENERGY`, `COLLISION`, and `WORLD_MOVEMENT_UNAVAILABLE`.
@@ -86,7 +88,19 @@ The ordinary `ComputerHardwareProfile` deliberately remains unchanged and does *
 - Insufficient energy, an unloaded world, a collision, an unavailable sink, or a rejected sink operation produces a safe failure. Energy is refunded if a sink rejects or throws after extraction; insufficient-energy and unload failures stop further movement safely.
 - Manual movement is rejected while a behavior plan is active. Starting a program is rejected while that plan is active.
 
-The NeoForge block entity currently supplies `LevelMovementWorld` for loaded/solid checks but a **null movement sink**. Consequently, forward/backward translation returns `WORLD_MOVEMENT_UNAVAILABLE`; bounded turns still update the robot's logical pose and consume energy/cooldown. This is an intentional architectural blocker, not a claim that the block moves in Minecraft. The deferred integration is an entity-backed robot or an atomic block-relocation implementation that preserves identity, deployment registry state, collision checks, and anti-duplication behavior. No unsafe teleport or block-relocation workaround is included in M31.
+The NeoForge block entity currently supplies `LevelMovementWorld` for loaded/solid checks but a **null movement sink**. Consequently, forward/backward translation returns `WORLD_MOVEMENT_UNAVAILABLE`; bounded turns still update the robot's logical pose and consume energy/cooldown. This is an intentional architectural blocker, not a claim that the block moves in Minecraft. No unsafe teleport or block-relocation workaround is included.
+
+### Focused implementation plan for physical movement (next milestone)
+
+Physical forward/backward translation requires relocating the robot **block and its block entity** in the server world. The exact blockers and the planned approach:
+
+1. **Deferred relocation.** Movement is requested from inside the robot's VM tick or behavior tick. The block entity must not be removed while its runtime is on the stack, so the sink must queue a relocation that is executed at the end of the robot's server tick, never during `RobotMovementController.request`.
+2. **Execution-state transfer.** A running program owns a live `ComputerRuntime` (VM frames, scheduler session) inside the old block entity. Relocation must checkpoint that runtime (`ComputerRuntime.checkpoint`) before removal and restore it into the new block entity's controller, or explicitly stop execution with an `INTERRUPTED_EXECUTION` diagnostic. Transferring live VM state is the major architectural decision of this milestone.
+3. **Atomic block relocation.** Capture hardware snapshot, owner, and assignment; suppress the normal item drop; remove the old block without drops; place the robot block at the target; restore snapshot/owner/assignment/energy into the new block entity; mark the deployment registry entry loaded without re-registering a duplicate identity. The target chunk must already be loaded, the target position must be replaceable, and collision is re-checked by `RobotMovementWorld` before the sink runs.
+4. **Registry and persistence.** The deployment registry entry keeps the same robot id across the move (no reserve/pickup cycle), and the new block entity persists its own NBT at the new position. A crash between removal and placement must not silently delete or duplicate the robot, so the relocation needs a journaled or recoverable sequence.
+5. **Verification.** GameTests covering same-chunk and cross-chunk moves, collision rejection, energy refund on rejection, chunk unload during a queued move, and restart between queued move and execution.
+
+The alternative design is an entity-backed robot (a moving entity that carries the block entity state), which avoids block relocation entirely but changes the block-based architecture and all adjacency/discovery rules.
 
 ## 4. Deterministic behavior
 

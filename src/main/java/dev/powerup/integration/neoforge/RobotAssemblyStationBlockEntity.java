@@ -137,6 +137,12 @@ public final class RobotAssemblyStationBlockEntity extends BlockEntity {
             return;
         }
         contentsDropped = true;
+        Optional<RobotHardwareSnapshot> completed = assembly.completedRobot();
+        if (completed.isPresent()) {
+            Containers.dropItemStack(getLevel(), getBlockPos().getX() + 0.5, getBlockPos().getY() + 0.5,
+                    getBlockPos().getZ() + 0.5, RobotItems.createStack(completed.get()));
+            return;
+        }
         for (String componentId : assembly.components()) {
             dropComponent(componentId);
         }

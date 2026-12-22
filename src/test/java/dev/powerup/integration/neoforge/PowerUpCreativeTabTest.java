@@ -29,7 +29,6 @@ class PowerUpCreativeTabTest {
                 id("programmable_sorter"),
                 id("programmable_fabricator"),
                 id("robot_assembly_station"),
-                id("robot"),
                 id("basic_chassis"),
                 id("advanced_chassis"),
                 id("basic_processor"),
@@ -42,7 +41,7 @@ class PowerUpCreativeTabTest {
                 id("advanced_tool_module"));
         List<Identifier> actual = PowerUpCreativeTab.entryIds();
         assertEquals(expected, actual);
-        assertEquals(24, actual.size());
+        assertEquals(23, actual.size());
         assertEquals(actual.size(), new HashSet<>(actual).size());
     }
 

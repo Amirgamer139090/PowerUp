@@ -51,28 +51,39 @@ public final class RobotItem extends BlockItem {
             RobotServerRuntime.rollback(server, snapshot.id());
             return result;
         }
-        BlockPos pos = placedPos == null ? context.getClickedPos() : placedPos;
+        if (placedPos == null) {
+            RobotServerRuntime.rollback(server, snapshot.id());
+            context.getItemInHand().setCount(originalCount);
+            return InteractionResult.FAIL;
+        }
+        BlockPos pos = placedPos;
         if (!(context.getLevel().getBlockEntity(pos) instanceof RobotBlockEntity robot)) {
             RobotServerRuntime.rollback(server, snapshot.id());
             context.getItemInHand().setCount(originalCount);
-            context.getLevel().removeBlock(pos, false);
+            if (context.getLevel().getBlockState(pos).is(getBlock())) {
+                context.getLevel().removeBlock(pos, false);
+            }
             return InteractionResult.FAIL;
         }
         try {
             robot.restore(snapshot);
-            owner.ifPresent(robot::restoreOwner);
+            if (owner.isPresent()) {
+                robot.restoreOwner(owner.get());
+            } else if (context.getPlayer() != null) {
+                robot.restoreOwner(context.getPlayer().getUUID());
+            }
             if (assignment.isPresent() && !robot.restoreProgram(assignment.get()).success()) {
                 throw new IllegalArgumentException("Robot program assignment could not be restored");
             }
         } catch (RuntimeException error) {
             RobotServerRuntime.rollback(server, snapshot.id());
             context.getItemInHand().setCount(originalCount);
-            context.getLevel().removeBlock(pos, false);
+            robot.removeFromWorld();
             return InteractionResult.FAIL;
         }
         if (!RobotServerRuntime.loaded(server, snapshot.id())) {
             context.getItemInHand().setCount(originalCount);
-            context.getLevel().removeBlock(pos, false);
+            robot.removeFromWorld();
             return InteractionResult.FAIL;
         }
         robot.markRegistered();
