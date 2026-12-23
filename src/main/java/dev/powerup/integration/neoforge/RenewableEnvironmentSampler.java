@@ -4,6 +4,7 @@ import dev.powerup.runtime.energy.RenewableEnvironment;
 import dev.powerup.runtime.energy.RenewableGeneratorType;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.Fluids;
@@ -62,7 +63,7 @@ final class RenewableEnvironmentSampler {
                 continue;
             }
             FluidState fluid = level.getFluidState(check);
-            if (!fluid.is(Fluids.WATER) || fluid.getAmount() <= 0) {
+            if (!fluid.is(FluidTags.WATER) || fluid.getAmount() <= 0) {
                 continue;
             }
             connected = true;

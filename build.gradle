@@ -194,6 +194,7 @@ tasks.named('jar', Jar) {
     exclude 'dev/powerup/integration/neoforge/RobotServerIntegrationTest*.class'
     exclude 'dev/powerup/integration/neoforge/StressServerIntegrationTest*.class'
     exclude 'dev/powerup/integration/neoforge/IntegrationMatrixServerTest*.class'
+    exclude 'dev/powerup/integration/neoforge/EnergySystemsServerTest*.class'
 }
 
 tasks.named('test', Test) {
