@@ -17,7 +17,7 @@ public final class Ast {
     public sealed interface Statement extends Node permits Assignment, SubscriptAssignment, AttributeAssignment,
             ExpressionStatement, FunctionDefinition, ClassDefinition, IfStatement, WhileStatement, ForStatement,
             ReturnStatement, YieldStatement, BreakStatement, ContinueStatement, PassStatement, TryStatement,
-            RaiseStatement {
+            RaiseStatement, ImportStatement, FromImportStatement, ExportStatement {
     }
 
     public sealed interface Expression extends Node permits Literal, Name, UnaryExpression, BinaryExpression,
@@ -317,6 +317,85 @@ public final class Ast {
     public record RaiseStatement(Expression value, SourceLocation location) implements Statement {
         public RaiseStatement {
             value = required(value);
+            location = required(location);
+        }
+    }
+
+    public record ImportStatement(List<ModuleAlias> modules, SourceLocation location) implements Statement {
+        public ImportStatement {
+            modules = immutableList(modules);
+            if (modules.isEmpty()) {
+                throw new IllegalArgumentException("Import statement must import at least one module");
+            }
+            location = required(location);
+        }
+
+        public record ModuleAlias(List<String> path, Optional<String> alias, SourceLocation location) {
+            public ModuleAlias {
+                path = immutableList(path);
+                if (path.isEmpty()) {
+                    throw new IllegalArgumentException("Module path must not be empty");
+                }
+                alias = Objects.requireNonNull(alias, "alias");
+                location = required(location);
+            }
+
+            public ModuleAlias(String module, Optional<String> alias, SourceLocation location) {
+                this(List.of(module.split("\\.")), alias, location);
+            }
+
+            public String moduleName() {
+                return String.join(".", path);
+            }
+
+            public String bindingName() {
+                return alias.orElseGet(() -> path.get(0));
+            }
+        }
+    }
+
+    public record FromImportStatement(List<String> modulePath, List<ImportName> names, boolean wildcard,
+            SourceLocation location) implements Statement {
+        public FromImportStatement {
+            modulePath = immutableList(modulePath);
+            if (modulePath.isEmpty()) {
+                throw new IllegalArgumentException("Module path must not be empty");
+            }
+            names = immutableList(names);
+            if (!wildcard && names.isEmpty()) {
+                throw new IllegalArgumentException("From-import must name at least one symbol or use wildcard");
+            }
+            location = required(location);
+        }
+
+        public FromImportStatement(String module, List<ImportName> names, boolean wildcard,
+                SourceLocation location) {
+            this(List.of(module.split("\\.")), names, wildcard, location);
+        }
+
+        public String moduleName() {
+            return String.join(".", modulePath);
+        }
+
+        public record ImportName(Name name, Optional<Name> alias, SourceLocation location) {
+            public ImportName {
+                name = required(name);
+                alias = Objects.requireNonNull(alias, "alias");
+                location = required(location);
+            }
+
+            public String bindingName() {
+                return alias.map(n -> n.name()).orElse(name.name());
+            }
+        }
+    }
+
+    public record ExportStatement(List<Name> names, SourceLocation location) implements Statement {
+        public ExportStatement {
+            names = immutableList(names);
+            if (names.isEmpty()) {
+                throw new IllegalArgumentException("Export statement must export at least one name");
+            }
             location = required(location);
         }
     }

@@ -639,7 +639,8 @@ class PbcV2RuntimeTest {
         VmExecutionResult result = executeHostCallable(closure, null);
         assertTrue(!result.isSuccess(), result.diagnostics().toString());
         assertTrue(result.diagnostics().stream()
-                .anyMatch(diagnostic -> diagnostic.code().equals("MODULE_IMPORT_UNAVAILABLE")),
+                .anyMatch(diagnostic -> diagnostic.code().equals("REFERENCE_INVALID")
+                        && diagnostic.message().contains("unknown module")),
                 result.diagnostics().toString());
     }
 

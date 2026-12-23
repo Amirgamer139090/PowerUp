@@ -36,6 +36,7 @@ public record PbcModule(Header header, long fileSize, List<Section> sections, Li
     public static final int PARAM_KEYWORD_ONLY = 0x0010;
     public static final int CALL_EXPAND_POSITIONAL = 0x0001;
     public static final int CALL_EXPAND_KEYWORD = 0x0002;
+    public static final int REQUIREMENT_USER_MODULE = 0x0001;
 
     public PbcModule {
         header = Objects.requireNonNull(header, "header");

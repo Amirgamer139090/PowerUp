@@ -69,6 +69,13 @@ public final class VirtualMachine {
     public static VmSessionCreationResult createSession(PbcModule module, VmExecutionProfile profile,
                                                         String functionName, List<Value> arguments,
                                                         VmDeviceBridge deviceBridge, VmOutput output) {
+        return createSession(module, profile, functionName, arguments, deviceBridge, output, null);
+    }
+
+    public static VmSessionCreationResult createSession(PbcModule module, VmExecutionProfile profile,
+                                                        String functionName, List<Value> arguments,
+                                                        VmDeviceBridge deviceBridge, VmOutput output,
+                                                        VmModuleLoader moduleLoader) {
         Objects.requireNonNull(module, "module");
         Objects.requireNonNull(profile, "profile");
         if (functionName != null) {
@@ -84,8 +91,12 @@ public final class VirtualMachine {
         }
         try {
             validateArguments(arguments, profile);
-            return VmSessionCreationResult.success(new VmExecutionSession(
-                    new VmExecutionContext(module, profile, functionName, arguments, true, deviceBridge, output)));
+            VmExecutionContext context = new VmExecutionContext(module, profile, functionName, arguments, true,
+                    deviceBridge, output);
+            if (moduleLoader != null) {
+                context.setModuleLoader(moduleLoader);
+            }
+            return VmSessionCreationResult.success(new VmExecutionSession(context));
         } catch (VmFailure failure) {
             return VmSessionCreationResult.failure(List.of(failure.diagnostic()));
         } catch (MemoryError error) {

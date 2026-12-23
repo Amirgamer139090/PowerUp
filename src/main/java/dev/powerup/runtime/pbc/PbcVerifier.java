@@ -1434,7 +1434,7 @@ public final class PbcVerifier {
             long previousGlobal = -1;
             for (int index = 0; index < globalScan; index++) {
                 PbcModule.GlobalSlot slot = function.globalSlots().get(index);
-                if (slot == null || !indexValid(slot.nameIndex(), module.names().size()) || (slot.flags() & ~1) != 0
+                if (slot == null || !indexValid(slot.nameIndex(), module.names().size()) || (slot.flags() & ~3) != 0
                         || !globalNames.add(slot.nameIndex()) || slot.nameIndex() <= previousGlobal) {
                     invalidate(info, PbcDiagnosticCodes.GLOBAL_INVALID, "Invalid or unordered global descriptor",
                             info.id, function.codeOffset());
@@ -1600,7 +1600,8 @@ public final class PbcVerifier {
                 if (requirement == null || !indexValid(requirement.nameIndex(), module.names().size())
                         || requirement.apiMajor() <= 0 || requirement.apiMajor() >= 0xFFFF
                         || requirement.apiMinor() < 0 || requirement.apiMinor() >= 0xFFFF
-                        || requirement.flags() != 0 || requirement.reserved() != 0
+                        || (requirement.flags() & ~PbcModule.REQUIREMENT_USER_MODULE) != 0
+                        || requirement.reserved() != 0
                         || requirement.capabilityCount() != requirement.capabilityNameIndexes().size()
                         || requirement.capabilityCount() < 0
                         || requirement.capabilityCount() > limits.maxCapabilitiesPerModule()) {
@@ -1619,14 +1620,18 @@ public final class PbcVerifier {
                             NO_FUNCTION, index);
                 }
                 previous = requirement;
-                PbcModuleRegistration registration = profile.moduleRegistry().get(moduleName);
-                if (registration == null) {
-                    report(PbcDiagnosticCodes.MODULE_UNKNOWN, "Module is not in the verification registry", NO_FUNCTION,
-                            index);
-                } else if (registration.apiMajor() != requirement.apiMajor()
-                        || registration.apiMinor() != requirement.apiMinor()) {
-                    report(PbcDiagnosticCodes.MODULE_VERSION_UNSUPPORTED, "Module API version is not supported",
-                            NO_FUNCTION, index);
+                boolean userModule = (requirement.flags() & PbcModule.REQUIREMENT_USER_MODULE) != 0;
+                PbcModuleRegistration registration = null;
+                if (!userModule) {
+                    registration = profile.moduleRegistry().get(moduleName);
+                    if (registration == null) {
+                        report(PbcDiagnosticCodes.MODULE_UNKNOWN, "Module is not in the verification registry",
+                                NO_FUNCTION, index);
+                    } else if (registration.apiMajor() != requirement.apiMajor()
+                            || registration.apiMinor() != requirement.apiMinor()) {
+                        report(PbcDiagnosticCodes.MODULE_VERSION_UNSUPPORTED, "Module API version is not supported",
+                                NO_FUNCTION, index);
+                    }
                 }
                 Set<Long> capabilities = new HashSet<>();
                 long previousCapability = -1;
@@ -1639,6 +1644,11 @@ public final class PbcVerifier {
                     }
                     previousCapability = capabilityIndex;
                     String capability = decodedName(capabilityIndex);
+                    if (userModule) {
+                        report(PbcDiagnosticCodes.MODULE_INVALID,
+                                "User modules cannot declare capabilities", NO_FUNCTION, index);
+                        continue;
+                    }
                     if (capability == null || registration == null
                             || !registration.capabilities().contains(capability)) {
                         report(PbcDiagnosticCodes.CAPABILITY_UNAVAILABLE,

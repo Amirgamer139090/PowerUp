@@ -423,10 +423,37 @@ class ParserTest {
     }
 
     @Test
-    void unsupportedImportIsRejected() {
+    void importStatementIsSupported() {
         ParseResult result = parse("import os\n");
 
-        assertTrue(hasDiagnostic(result, "UNSUPPORTED_SYNTAX"));
+        assertFalse(result.hasErrors(), result.diagnostics().toString());
+        ImportStatement statement = assertInstanceOf(ImportStatement.class,
+                result.program().statements().get(0));
+        assertEquals(1, statement.modules().size());
+        assertEquals("os", statement.modules().get(0).moduleName());
+    }
+
+    @Test
+    void fromImportStatementIsSupported() {
+        ParseResult result = parse("from math import add\n");
+
+        assertFalse(result.hasErrors(), result.diagnostics().toString());
+        FromImportStatement statement = assertInstanceOf(FromImportStatement.class,
+                result.program().statements().get(0));
+        assertEquals("math", statement.moduleName());
+        assertEquals(1, statement.names().size());
+        assertEquals("add", statement.names().get(0).name().name());
+    }
+
+    @Test
+    void exportStatementIsSupported() {
+        ParseResult result = parse("export foo\n");
+
+        assertFalse(result.hasErrors(), result.diagnostics().toString());
+        ExportStatement statement = assertInstanceOf(ExportStatement.class,
+                result.program().statements().get(0));
+        assertEquals(1, statement.names().size());
+        assertEquals("foo", statement.names().get(0).name());
     }
 
     @Test

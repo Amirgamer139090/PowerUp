@@ -22,6 +22,8 @@ import dev.powerup.runtime.ValueError;
 import dev.powerup.runtime.Values;
 import dev.powerup.runtime.pbc.PbcModule;
 import dev.powerup.runtime.pbc.PbcOpcode;
+import dev.powerup.runtime.pbc.PbcVerificationResult;
+import dev.powerup.runtime.pbc.PbcVerifier;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
@@ -43,7 +45,6 @@ final class VmExecutionContext {
 
     private final VmExecutionProfile profile;
     private final VmModuleView moduleView;
-    private final Map<Integer, Set<CaptureKey>> requiredCaptures;
     private final ResourceAccounting accounting;
     private final IdentityAllocator identities;
     private final ManagedHeap heap;
@@ -60,6 +61,8 @@ final class VmExecutionContext {
     private final VmGlobal[] globals;
     private final Value[] constants;
     private final boolean[] constantLoaded;
+    private final Map<VmModuleView, VmModuleState> moduleStates = new IdentityHashMap<>();
+    private VmModuleLoader moduleLoader;
     private VmFrame moduleFrame;
     private final String requestedFunction;
     private List<Value> requestedArguments;
@@ -109,7 +112,6 @@ final class VmExecutionContext {
         this.requestedFunction = requestedFunction;
         this.requestedArguments = requestedArguments == null ? null : List.copyOf(requestedArguments);
         this.moduleView = VmModuleView.decode(module);
-        this.requiredCaptures = computeRequiredCaptures(moduleView);
         this.accounting = new ResourceAccounting(profile.maxMemoryBytes(), profile.maxCollectionElements());
         this.identities = new IdentityAllocator(1);
         this.heap = new ManagedHeap(accounting);
@@ -124,7 +126,13 @@ final class VmExecutionContext {
         accounting.checkAllocation((long) constantCount * (ResourceAccounting.REFERENCE_BYTES + 1));
         this.constants = new Value[constantCount];
         this.constantLoaded = new boolean[constantCount];
+        VmModuleState primaryState = new VmModuleState(moduleView, globals, constants, constantLoaded);
+        primaryState.requiredCaptures(computeRequiredCaptures(moduleView));
+        primaryState.environment(moduleEnvironment);
+        primaryState.initState(VmModuleState.InitState.INITIALIZING);
+        moduleStates.put(moduleView, primaryState);
         this.moduleFrame = createFrame(moduleView.function(0), moduleView, moduleEnvironment);
+        primaryState.moduleFrame(moduleFrame);
         callStack.push(moduleFrame);
         heap.setRootProvider(this::collectRoots);
     }
@@ -139,7 +147,6 @@ final class VmExecutionContext {
         this.requestedFunction = requestedFunction;
         this.requestedArguments = requestedArguments;
         this.moduleView = VmModuleView.decode(module);
-        this.requiredCaptures = computeRequiredCaptures(moduleView);
         this.accounting = new ResourceAccounting(profile.maxMemoryBytes(), profile.maxCollectionElements());
         this.identities = new IdentityAllocator(1);
         this.heap = new ManagedHeap(accounting);
@@ -153,6 +160,10 @@ final class VmExecutionContext {
         accounting.checkAllocation((long) constantCount * (ResourceAccounting.REFERENCE_BYTES + 1));
         this.constants = new Value[constantCount];
         this.constantLoaded = new boolean[constantCount];
+        VmModuleState primaryState = new VmModuleState(moduleView, globals, constants, constantLoaded);
+        primaryState.requiredCaptures(computeRequiredCaptures(moduleView));
+        primaryState.initState(VmModuleState.InitState.INITIALIZED);
+        moduleStates.put(moduleView, primaryState);
         this.moduleFrame = null;
         VmCheckpointRestorer.restore(this, graph, maxGraphWork);
     }
@@ -172,6 +183,10 @@ final class VmExecutionContext {
 
     VmOutput output() {
         return output;
+    }
+
+    void setModuleLoader(VmModuleLoader loader) {
+        this.moduleLoader = loader;
     }
 
     VmExecutionResult run() {
@@ -543,7 +558,7 @@ final class VmExecutionContext {
         PbcOpcode opcode = instruction.opcode();
         long operand = instruction.operand();
         switch (opcode) {
-            case LOAD_CONST -> stack.push(constant(Math.toIntExact(operand)));
+            case LOAD_CONST -> stack.push(constant(frame, Math.toIntExact(operand)));
             case LOAD_NONE -> stack.push(runtime.none());
             case POP -> stack.pop();
             case DUP -> stack.push(stack.peek());
@@ -553,9 +568,9 @@ final class VmExecutionContext {
             case LOAD_CELL -> stack.push(frame.loadCell(Math.toIntExact(operand)));
             case STORE_CELL -> frame.storeCell(Math.toIntExact(operand), stack.pop());
             case LOAD_FREE -> stack.push(frame.loadFree(Math.toIntExact(operand)));
-            case LOAD_GLOBAL -> stack.push(loadGlobal(Math.toIntExact(operand)));
-            case STORE_GLOBAL -> storeGlobal(Math.toIntExact(operand), stack.pop());
-            case LOAD_BUILTIN -> stack.push(loadBuiltin(Math.toIntExact(operand)));
+            case LOAD_GLOBAL -> stack.push(loadGlobal(frame, Math.toIntExact(operand)));
+            case STORE_GLOBAL -> storeGlobal(frame, Math.toIntExact(operand), stack.pop());
+            case LOAD_BUILTIN -> stack.push(loadBuiltin(frame, Math.toIntExact(operand)));
             case COMPARE_EQ, COMPARE_NE -> {
                 Value right = stack.pop();
                 Value left = stack.pop();
@@ -659,8 +674,7 @@ final class VmExecutionContext {
             case RETURN -> returnFromFrame(frame);
             case HALT -> halt(frame);
             case LOAD_ATTR -> loadDeviceAttribute(frame, Math.toIntExact(operand));
-            case IMPORT_MODULE -> throw failure(VmExecutionStatus.UNSUPPORTED_FEATURE,
-                    "MODULE_IMPORT_UNAVAILABLE", "Module imports require a capability layer");
+            case IMPORT_MODULE -> importModule(frame, Math.toIntExact(operand));
             case YIELD -> {
                 if (!schedulerControlled) {
                     throw failure(VmExecutionStatus.UNSUPPORTED_FEATURE,
@@ -679,10 +693,10 @@ final class VmExecutionContext {
     }
 
     private void setupException(VmFrame frame, int recordIndex, boolean finallyRegion) {
-        if (recordIndex < 0 || recordIndex >= moduleView.module().exceptionRecords().size()) {
+        if (recordIndex < 0 || recordIndex >= frame.moduleView().module().exceptionRecords().size()) {
             throw failure(VmExecutionStatus.INTERNAL_ERROR, "INTERNAL_ERROR", "Exception record index is invalid");
         }
-        PbcModule.ExceptionRecord record = moduleView.module().exceptionRecords().get(recordIndex);
+        PbcModule.ExceptionRecord record = frame.moduleView().module().exceptionRecords().get(recordIndex);
         if (record == null || record.functionId() != frame.function().id()
                 || (record.kind() == 1) != finallyRegion) {
             throw failure(VmExecutionStatus.INTERNAL_ERROR, "INTERNAL_ERROR",
@@ -802,7 +816,7 @@ final class VmExecutionContext {
                 }
                 if (region.record().kind() == 0) {
                     boolean matches = contains(region.record(), sourceOffset(frame))
-                            && exception.type().matches(exceptionType(region.record()));
+                            && exception.type().matches(exceptionType(frame.moduleView(), region.record()));
                     removeExceptionRegion(frame, region);
                     if (matches) {
                         enterExcept(frame, region, exception);
@@ -836,11 +850,11 @@ final class VmExecutionContext {
         throw new UnhandledGuestException(exception, origin);
     }
 
-    private GuestExceptionType exceptionType(PbcModule.ExceptionRecord record) {
+    private GuestExceptionType exceptionType(VmModuleView view, PbcModule.ExceptionRecord record) {
         if (record.exceptionNameIndex() == NO_NAME) {
             return GuestExceptionType.EXCEPTION;
         }
-        String name = moduleView.name(record.exceptionNameIndex());
+        String name = view.name(record.exceptionNameIndex());
         GuestExceptionType type = GuestExceptionType.fromName(name);
         if (type == null) {
             throw failure(VmExecutionStatus.INTERNAL_ERROR, "INTERNAL_ERROR", "Unknown guest exception type");
@@ -1068,14 +1082,17 @@ final class VmExecutionContext {
         return VmExecutionResult.failure(VmExecutionStatus.FAILED, diagnostic, snapshotGlobals());
     }
 
-    private Value constant(int index) {
-        if (index < 0 || index >= constants.length) {
+    private Value constant(VmFrame frame, int index) {
+        VmModuleState state = moduleStateFor(frame.moduleView());
+        Value[] moduleConstants = state.constants();
+        boolean[] moduleConstantLoaded = state.constantLoaded();
+        if (index < 0 || index >= moduleConstants.length) {
             throw failure(VmExecutionStatus.FAILED, "REFERENCE_INVALID", "Constant-pool index is invalid");
         }
-        if (constantLoaded[index]) {
-            return constants[index];
+        if (moduleConstantLoaded[index]) {
+            return moduleConstants[index];
         }
-        PbcModule.Constant constant = moduleView.module().constants().get(index);
+        PbcModule.Constant constant = state.view().module().constants().get(index);
         Value value = switch (constant.kind()) {
             case 0 -> runtime.none();
             case 1 -> runtime.bool(constant.booleanValue());
@@ -1084,8 +1101,8 @@ final class VmExecutionContext {
             case 4 -> runtime.string(decodeString(constant));
             default -> throw failure(VmExecutionStatus.FAILED, "CONSTANT_INVALID", "Invalid constant kind");
         };
-        constants[index] = value;
-        constantLoaded[index] = true;
+        moduleConstants[index] = value;
+        moduleConstantLoaded[index] = true;
         return value;
     }
 
@@ -1128,27 +1145,32 @@ final class VmExecutionContext {
         VmGlobal[] result = new VmGlobal[count];
         for (int index = 0; index < count; index++) {
             PbcModule.GlobalSlot slot = moduleFunction.globalSlots().get(index);
-            result[index] = new VmGlobal(moduleView.name(slot.nameIndex()), (slot.flags() & 1) != 0);
+            result[index] = new VmGlobal(moduleView.name(slot.nameIndex()), (slot.flags() & 1) != 0,
+                    (slot.flags() & 2) != 0);
         }
         return result;
     }
 
-    private Value loadGlobal(int slot) {
-        if (slot < 0 || slot >= globals.length) {
+    private Value loadGlobal(VmFrame frame, int slot) {
+        VmModuleState state = moduleStateFor(frame.moduleView());
+        VmGlobal[] moduleGlobals = state.globals();
+        if (slot < 0 || slot >= moduleGlobals.length) {
             throw failure(VmExecutionStatus.FAILED, "REFERENCE_INVALID", "Global slot is invalid");
         }
-        VmGlobal global = globals[slot];
+        VmGlobal global = moduleGlobals[slot];
         if (global.value == null) {
             throw failure(VmExecutionStatus.FAILED, "NAME_ERROR", "Global '" + global.name + "' is not initialized");
         }
         return global.value;
     }
 
-    private void storeGlobal(int slot, Value value) {
-        if (slot < 0 || slot >= globals.length) {
+    private void storeGlobal(VmFrame frame, int slot, Value value) {
+        VmModuleState state = moduleStateFor(frame.moduleView());
+        VmGlobal[] moduleGlobals = state.globals();
+        if (slot < 0 || slot >= moduleGlobals.length) {
             throw failure(VmExecutionStatus.FAILED, "REFERENCE_INVALID", "Global slot is invalid");
         }
-        VmGlobal global = globals[slot];
+        VmGlobal global = moduleGlobals[slot];
         if (!global.declared) {
             throw failure(VmExecutionStatus.FAILED, "NAME_ERROR",
                     "Cannot assign to synthetic global '" + global.name + "'");
@@ -1156,12 +1178,22 @@ final class VmExecutionContext {
         global.value = value;
     }
 
-    private Value loadBuiltin(int slot) {
-        PbcModule.Function moduleFunction = moduleView.function(0).metadata();
+    private VmModuleState moduleStateFor(VmModuleView view) {
+        VmModuleState state = moduleStates.get(view);
+        if (state == null) {
+            throw failure(VmExecutionStatus.INTERNAL_ERROR, "INTERNAL_ERROR",
+                    "Module state is not registered for the current frame's module");
+        }
+        return state;
+    }
+
+    private Value loadBuiltin(VmFrame frame, int slot) {
+        VmModuleView view = frame.moduleView();
+        PbcModule.Function moduleFunction = view.function(0).metadata();
         if (slot < 0 || slot >= moduleFunction.builtinSlots().size()) {
             throw failure(VmExecutionStatus.FAILED, "REFERENCE_INVALID", "Built-in slot is invalid");
         }
-        String name = moduleView.name(moduleFunction.builtinSlots().get(slot).nameIndex());
+        String name = view.name(moduleFunction.builtinSlots().get(slot).nameIndex());
         if (name.equals("powerup")) {
             if (deviceBridge == null) {
                 throw failure(VmExecutionStatus.UNSUPPORTED_FEATURE,
@@ -1233,7 +1265,7 @@ final class VmExecutionContext {
         VmClosure closure = null;
         try {
             VmCaptureEnvironment environment = definingModule.classForFunction(functionId) != null
-                    ? frame.ownEnvironment() : captureEnvironment(functionId, frame.ownEnvironment());
+                    ? frame.ownEnvironment() : captureEnvironment(definingModule, functionId, frame.ownEnvironment());
             closure = new VmClosure(functionId, function.name(), identity, environment, definingModule,
                     List.of(defaults), classContext, false);
             heap.registerAllocated(closure, closureBytes, true, closure::collectReferences);
@@ -1247,8 +1279,12 @@ final class VmExecutionContext {
         }
     }
 
-    private VmCaptureEnvironment captureEnvironment(int targetFunction, VmCaptureEnvironment fullEnvironment) {
-        Set<CaptureKey> required = requiredCaptures.getOrDefault(targetFunction, Set.of());
+    private VmCaptureEnvironment captureEnvironment(VmModuleView definingView, int targetFunction,
+            VmCaptureEnvironment fullEnvironment) {
+        VmModuleState definingState = moduleStates.get(definingView);
+        Map<Integer, Set<CaptureKey>> moduleCaptures = definingState == null ? Map.of()
+                : definingState.requiredCaptures();
+        Set<CaptureKey> required = moduleCaptures.getOrDefault(targetFunction, Set.of());
         if (required.isEmpty()) {
             return VmCaptureEnvironment.empty();
         }
@@ -1550,9 +1586,9 @@ final class VmExecutionContext {
     private void invokeClosure(VmClosure closure, VmCallArguments arguments, boolean requested, VmFrame caller,
                                VmObjectValue constructingObject, boolean discardResult) {
         VmModuleView definingModule = closure.moduleView();
-        if (definingModule != moduleView) {
-            throw failure(VmExecutionStatus.UNSUPPORTED_FEATURE, "MODULE_IMPORT_UNAVAILABLE",
-                    "Cross-module calls require a module loader");
+        if (!moduleStates.containsKey(definingModule)) {
+            throw failure(VmExecutionStatus.FAILED, "REFERENCE_INVALID",
+                    "Closure references an unknown module");
         }
         VmFunction function = definingModule.function(closure.functionId());
         long maximum = Math.min(profile.maxCallArguments(), profile.verificationProfile().limits().maxCallArguments());
@@ -1620,18 +1656,157 @@ final class VmExecutionContext {
         }
     }
 
+    private void importModule(VmFrame frame, int requirementIndex) {
+        PbcModule module = frame.moduleView().module();
+        if (requirementIndex < 0 || requirementIndex >= module.moduleRequirements().size()) {
+            throw failure(VmExecutionStatus.FAILED, "REFERENCE_INVALID", "Module requirement index is invalid");
+        }
+        PbcModule.ModuleRequirement requirement = module.moduleRequirements().get(requirementIndex);
+        String moduleName = frame.moduleView().name(requirement.nameIndex());
+        VmModuleState state = resolveModuleState(frame, moduleName);
+        if (state.initState() == VmModuleState.InitState.INITIALIZED) {
+            frame.stack().push(state.moduleValue());
+            return;
+        }
+        if (state.initState() == VmModuleState.InitState.INITIALIZING) {
+            throw failure(VmExecutionStatus.FAILED, "IMPORT_ERROR",
+                    "Circular import detected involving module '" + moduleName + "'");
+        }
+        if (state.initState() == VmModuleState.InitState.FAILED) {
+            throw failure(VmExecutionStatus.FAILED, "IMPORT_ERROR",
+                    "Module '" + moduleName + "' previously failed to initialize: " + state.failureReason());
+        }
+        state.initState(VmModuleState.InitState.INITIALIZING);
+        VmCaptureEnvironment moduleEnv = VmCaptureEnvironment.module();
+        heap.registerAllocated(moduleEnv, 0, false, moduleEnv::collectReferences);
+        state.environment(moduleEnv);
+        VmFrame importedFrame = createFrame(state.view().function(0), state.view(), moduleEnv);
+        state.moduleFrame(importedFrame);
+        callStack.push(importedFrame);
+        activeCallStarted(importedFrame);
+    }
+
+    private VmModuleState resolveModuleState(VmFrame frame, String moduleName) {
+        for (VmModuleState existing : moduleStates.values()) {
+            VmModuleValue value = existing.moduleValue();
+            if (value != null && value.modulePath().equals(moduleName)) {
+                return existing;
+            }
+        }
+        if (moduleLoader == null) {
+            throw failure(VmExecutionStatus.FAILED, "IMPORT_ERROR",
+                    "No module loader is configured; module imports are unavailable");
+        }
+        PbcModule importedModule;
+        try {
+            importedModule = moduleLoader.loadModule(moduleName);
+        } catch (RuntimeException error) {
+            throw failure(VmExecutionStatus.FAILED, "IMPORT_ERROR",
+                    "Failed to load module '" + moduleName + "': " + error.getMessage());
+        }
+        if (importedModule == null) {
+            throw failure(VmExecutionStatus.FAILED, "IMPORT_ERROR", "Module '" + moduleName + "' not found");
+        }
+        PbcVerificationResult verification = PbcVerifier.verify(importedModule,
+                profile.verificationProfile());
+        if (!verification.isValid()) {
+            throw failure(VmExecutionStatus.FAILED, "IMPORT_ERROR",
+                    "Module '" + moduleName + "' failed verification: "
+                            + verification.diagnostics().get(0).message());
+        }
+        VmModuleView importedView;
+        try {
+            importedView = VmModuleView.decode(importedModule);
+        } catch (RuntimeException error) {
+            throw failure(VmExecutionStatus.FAILED, "IMPORT_ERROR",
+                    "Module '" + moduleName + "' could not be decoded: " + error.getMessage());
+        }
+        VmModuleState existing = moduleStates.get(importedView);
+        if (existing != null) {
+            return existing;
+        }
+        VmModuleState state = createModuleState(importedView, moduleName);
+        moduleStates.put(importedView, state);
+        return state;
+    }
+
+    private VmModuleState createModuleState(VmModuleView view, String moduleName) {
+        PbcModule module = view.module();
+        PbcModule.Function moduleFunction = view.function(0).metadata();
+        int globalCount = moduleFunction.globalSlots().size();
+        accounting.checkAllocation((long) globalCount * (ResourceAccounting.REFERENCE_BYTES + 1));
+        VmGlobal[] moduleGlobals = new VmGlobal[globalCount];
+        for (int index = 0; index < globalCount; index++) {
+            PbcModule.GlobalSlot slot = moduleFunction.globalSlots().get(index);
+            moduleGlobals[index] = new VmGlobal(view.name(slot.nameIndex()), (slot.flags() & 1) != 0,
+                    (slot.flags() & 2) != 0);
+        }
+        int constantCount = module.constants().size();
+        accounting.checkAllocation((long) constantCount * (ResourceAccounting.REFERENCE_BYTES + 1));
+        Value[] moduleConstants = new Value[constantCount];
+        VmModuleState state = new VmModuleState(view, moduleGlobals, moduleConstants);
+        state.requiredCaptures(computeRequiredCaptures(view));
+        accounting.checkAllocation(VmModuleValue.BYTES);
+        ObjectIdentity identity = identities.next(ValueKind.REFERENCE);
+        accounting.objectAllocated(VmModuleValue.BYTES);
+        VmModuleValue moduleValue = new VmModuleValue(moduleName, identity);
+        heap.registerAllocated(moduleValue, VmModuleValue.BYTES, true, null);
+        state.moduleValue(moduleValue);
+        return state;
+    }
+
+    private VmModuleState findModuleStateByName(String moduleName) {
+        for (VmModuleState state : moduleStates.values()) {
+            VmModuleValue value = state.moduleValue();
+            if (value != null && value.modulePath().equals(moduleName)) {
+                return state;
+            }
+        }
+        return null;
+    }
+
+    private void loadUserModuleAttribute(VmFrame frame, VmModuleState state, String attributeName) {
+        if (state.initState() != VmModuleState.InitState.INITIALIZED) {
+            throw failure(VmExecutionStatus.FAILED, "IMPORT_ERROR",
+                    "Module '" + state.moduleValue().modulePath() + "' is not fully initialized");
+        }
+        for (VmGlobal global : state.globals()) {
+            if (global.name.equals(attributeName)) {
+                if (!global.exported) {
+                    throw failure(VmExecutionStatus.FAILED, "ATTRIBUTE_ERROR",
+                            "Module '" + state.moduleValue().modulePath()
+                                    + "' does not export '" + attributeName + "'");
+                }
+                if (global.value == null) {
+                    throw failure(VmExecutionStatus.FAILED, "NAME_ERROR",
+                            "Global '" + attributeName + "' is not initialized");
+                }
+                frame.stack().push(global.value);
+                return;
+            }
+        }
+        throw failure(VmExecutionStatus.FAILED, "ATTRIBUTE_ERROR",
+                "Module '" + state.moduleValue().modulePath()
+                        + "' has no attribute '" + attributeName + "'");
+    }
+
     private void loadDeviceAttribute(VmFrame frame, int nameIndex) {
         Value object = frame.stack().pop();
         if (!(object instanceof VmModuleValue moduleValue)) {
             throw failure(VmExecutionStatus.UNSUPPORTED_FEATURE, "ATTRIBUTE_CAPABILITY_UNAVAILABLE",
                     "No device capability adapter is available for attributes");
         }
+        String attributeName = frame.moduleView().name(nameIndex);
+        String modulePath = moduleValue.modulePath();
+        VmModuleState userModuleState = findModuleStateByName(modulePath);
+        if (userModuleState != null) {
+            loadUserModuleAttribute(frame, userModuleState, attributeName);
+            return;
+        }
         if (deviceBridge == null) {
             throw failure(VmExecutionStatus.UNSUPPORTED_FEATURE, "ATTRIBUTE_CAPABILITY_UNAVAILABLE",
                     "No device capability adapter is available for attributes");
         }
-        String attributeName = moduleView.name(nameIndex);
-        String modulePath = moduleValue.modulePath();
         if (modulePath.equals("powerup")) {
             String submodule = "powerup." + attributeName;
             if (!deviceBridge.isKnownModule(submodule)) {
@@ -1686,8 +1861,9 @@ final class VmExecutionContext {
     }
 
     private void buildClass(VmFrame frame, int classId) {
-        PbcModule.ClassRecord record = moduleView.classRecord(classId);
-        if (record == null || moduleView.classForFunction(frame.function().id()) != record
+        VmModuleView view = frame.moduleView();
+        PbcModule.ClassRecord record = view.classRecord(classId);
+        if (record == null || view.classForFunction(frame.function().id()) != record
                 || frame.classObject() != null) {
             throw failure(VmExecutionStatus.FAILED, "REFERENCE_INVALID", "Class frame does not match its class record");
         }
@@ -1699,7 +1875,7 @@ final class VmExecutionContext {
             }
         } else {
             if (!(baseValue instanceof VmClassValue candidate)
-                    || candidate.classId() != record.baseClassId() || candidate.moduleView() != moduleView
+                    || candidate.classId() != record.baseClassId() || candidate.moduleView() != view
                     || candidate.state() != VmClassValue.State.READY) {
                 throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR", "Class base is not a ready class in this module");
             }
@@ -1714,7 +1890,7 @@ final class VmExecutionContext {
             throw failure(VmExecutionStatus.FAILED, "MEMORY_LIMIT_EXCEEDED", "Instance field layout exceeds the slot limit");
         }
         ObjectIdentity identity = identities.next(ValueKind.CLASS);
-        VmClassValue classValue = new VmClassValue(identity, moduleView, classId, record, base);
+        VmClassValue classValue = new VmClassValue(identity, view, classId, record, base);
         long bytes = classValue.resourceBytes();
         accounting.checkAllocation(bytes);
         accounting.objectAllocated(bytes);
@@ -1722,9 +1898,9 @@ final class VmExecutionContext {
         try {
             int fieldSlot = base == null ? 0 : base.fields().size();
             for (long index = record.firstMemberIndex(); index < record.firstMemberIndex() + record.memberCount(); index++) {
-                PbcModule.MemberRecord member = moduleView.member(Math.toIntExact(index));
+                PbcModule.MemberRecord member = view.member(Math.toIntExact(index));
                 if (member != null && member.kind() == PbcModule.MEMBER_FIELD) {
-                    classValue.addField(moduleView.name(member.nameIndex()), member.visibility(), fieldSlot++);
+                    classValue.addField(view.name(member.nameIndex()), member.visibility(), fieldSlot++);
                 }
             }
             if (fieldSlot != fieldCount) {
@@ -1751,16 +1927,17 @@ final class VmExecutionContext {
     }
 
     private void makeMethod(VmFrame frame, int memberId) {
+        VmModuleView view = frame.moduleView();
         VmClassValue owner = frame.classObject();
-        PbcModule.MemberRecord member = moduleView.member(memberId);
+        PbcModule.MemberRecord member = view.member(memberId);
         if (owner == null || member == null || !memberBelongs(owner.record(), memberId)
                 || member.kind() < PbcModule.MEMBER_INSTANCE_METHOD
                 || member.kind() > PbcModule.MEMBER_PROPERTY_SETTER
-                || member.functionId() < 0 || member.functionId() >= moduleView.functions().size()) {
+                || member.functionId() < 0 || member.functionId() >= view.functions().size()) {
             throw failure(VmExecutionStatus.FAILED, "REFERENCE_INVALID", "Method member identifier is invalid");
         }
         int functionId = Math.toIntExact(member.functionId());
-        int defaultCount = moduleView.signature(functionId).defaultCount();
+        int defaultCount = view.signature(functionId).defaultCount();
         if (defaultCount > frame.stack().size()) {
             throw failure(VmExecutionStatus.FAILED, "STACK_UNDERFLOW", "Operand stack underflow");
         }
@@ -1770,8 +1947,8 @@ final class VmExecutionContext {
         for (int index = 0; index < defaultCount; index++) {
             defaults[index] = stackValues.get(firstDefault + index);
         }
-        VmFunction function = moduleView.function(functionId);
-        VmCaptureEnvironment environment = captureEnvironment(functionId, frame.parentEnvironment());
+        VmFunction function = view.function(functionId);
+        VmCaptureEnvironment environment = captureEnvironment(view, functionId, frame.parentEnvironment());
         long bytes = VmClosure.BYTES + (long) (defaultCount + 1) * ResourceAccounting.REFERENCE_BYTES;
         accounting.checkAllocation(bytes);
         ObjectIdentity identity = identities.next(ValueKind.REFERENCE);
@@ -1779,7 +1956,7 @@ final class VmExecutionContext {
         VmClosure closure = null;
         boolean registered = false;
         try {
-            closure = new VmClosure(functionId, function.name(), identity, environment, moduleView,
+            closure = new VmClosure(functionId, function.name(), identity, environment, view,
                     List.of(defaults), owner, member.kind() != PbcModule.MEMBER_STATIC_METHOD);
             heap.registerAllocated(closure, bytes, true, closure::collectReferences);
             registered = true;
@@ -1794,14 +1971,15 @@ final class VmExecutionContext {
     }
 
     private void storeClassMember(VmFrame frame, int memberId) {
+        VmModuleView view = frame.moduleView();
         VmClassValue owner = frame.classObject();
-        PbcModule.MemberRecord member = moduleView.member(memberId);
+        PbcModule.MemberRecord member = view.member(memberId);
         if (owner == null || member == null || !memberBelongs(owner.record(), memberId)
                 || owner.state() != VmClassValue.State.BUILDING) {
             throw failure(VmExecutionStatus.FAILED, "REFERENCE_INVALID", "Class member store is not active");
         }
         Value value = frame.stack().pop();
-        String name = moduleView.name(member.nameIndex());
+        String name = view.name(member.nameIndex());
         switch (member.kind()) {
             case PbcModule.MEMBER_CLASS_ATTRIBUTE -> {
                 if (owner.classAttributes().containsKey(name)) {
@@ -1857,7 +2035,7 @@ final class VmExecutionContext {
 
     private void loadObjectAttribute(VmFrame frame, int nameIndex) {
         Value receiver = frame.stack().pop();
-        String name = moduleView.name(nameIndex);
+        String name = frame.moduleView().name(nameIndex);
         if (receiver instanceof VmObjectValue object) {
             requireObjectUsable(frame, object);
             ResolvedMember member = resolveMember(object.classValue(), name, false, object.classValue(), false);
@@ -1931,7 +2109,7 @@ final class VmExecutionContext {
     private void storeObjectAttribute(VmFrame frame, int nameIndex) {
         Value value = frame.stack().pop();
         Value receiver = frame.stack().pop();
-        String name = moduleView.name(nameIndex);
+        String name = frame.moduleView().name(nameIndex);
         if (receiver instanceof VmSuperProxyValue) {
             throw failure(VmExecutionStatus.FAILED, "PERMISSION_ERROR", "super() proxies do not support attribute writes");
         }
@@ -2001,7 +2179,7 @@ final class VmExecutionContext {
     }
 
     private void invokeConstructor(VmFrame caller, VmClassValue classValue, VmCallArguments arguments) {
-        if (classValue.moduleView() != moduleView || classValue.state() != VmClassValue.State.READY) {
+        if (!moduleStates.containsKey(classValue.moduleView()) || classValue.state() != VmClassValue.State.READY) {
             throw failure(VmExecutionStatus.FAILED, "RUNTIME_ERROR", "Class is not ready for construction");
         }
         long maximum = Math.min(profile.maxCallArguments(), profile.verificationProfile().limits().maxCallArguments());
@@ -2166,10 +2344,11 @@ final class VmExecutionContext {
     }
 
     private int findMemberVisibility(VmClassValue owner, String name, int kind) {
+        VmModuleView view = owner.moduleView();
         for (long index = owner.record().firstMemberIndex(); index < owner.record().firstMemberIndex()
                 + owner.record().memberCount(); index++) {
-            PbcModule.MemberRecord member = moduleView.member(Math.toIntExact(index));
-            if (member != null && member.kind() == kind && moduleView.name(member.nameIndex()).equals(name)) {
+            PbcModule.MemberRecord member = view.member(Math.toIntExact(index));
+            if (member != null && member.kind() == kind && view.name(member.nameIndex()).equals(name)) {
                 return member.visibility();
             }
         }
@@ -2321,6 +2500,21 @@ final class VmExecutionContext {
     private void halt(VmFrame frame) {
         if (cancellationException != null) {
             dispatchException(cancellationException, origin(frame));
+            return;
+        }
+        VmModuleState frameState = moduleStates.get(frame.moduleView());
+        if (frameState != null && frameState.moduleFrame() == frame && frame != moduleFrame) {
+            if (frame.stack().size() != 0) {
+                throw failure(VmExecutionStatus.FAILED, "TERMINAL_INVALID",
+                        "Imported module HALT with non-empty stack");
+            }
+            frameState.initState(VmModuleState.InitState.INITIALIZED);
+            callStack.pop();
+            deactivateFrame(frame);
+            frame.close();
+            if (!callStack.isEmpty()) {
+                callStack.peek().stack().push(frameState.moduleValue());
+            }
             return;
         }
         if (frame != moduleFrame || callStack.size() != 1 || frame.stack().size() != 0) {
@@ -2557,6 +2751,17 @@ final class VmExecutionContext {
         for (VmObjectValue object : pendingObjects) {
             sink.accept(object);
         }
+        for (VmModuleState state : moduleStates.values()) {
+            for (VmGlobal global : state.globals()) {
+                sink.accept(global.value);
+            }
+            for (Value constant : state.constants()) {
+                sink.accept(constant);
+            }
+            sink.accept(state.environment());
+            sink.accept(state.moduleFrame());
+            sink.accept(state.moduleValue());
+        }
     }
 
     private VmExecutionResult runtimeFailure(RuntimeError error) {
@@ -2585,7 +2790,7 @@ final class VmExecutionContext {
                 currentFunctionId, currentOffset);
     }
 
-    private record CaptureKey(int functionId, int cellSlot) {
+    record CaptureKey(int functionId, int cellSlot) {
     }
 
     private static final class YieldSignal extends RuntimeException {
@@ -2632,14 +2837,16 @@ final class VmExecutionContext {
         GuestExceptionValue cancellationException;
     }
 
-    private static final class VmGlobal {
-        private final String name;
-        private final boolean declared;
-        private Value value;
+    static final class VmGlobal {
+        final String name;
+        final boolean declared;
+        final boolean exported;
+        Value value;
 
-        private VmGlobal(String name, boolean declared) {
+        VmGlobal(String name, boolean declared, boolean exported) {
             this.name = name;
             this.declared = declared;
+            this.exported = exported;
         }
     }
 }

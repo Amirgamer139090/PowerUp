@@ -100,6 +100,18 @@ public final class NameResolver {
                     case Assignment assignment -> declare(scope, assignment.target(), SymbolKind.VARIABLE);
                     case FunctionDefinition function -> declare(scope, function.name(), SymbolKind.FUNCTION);
                     case ClassDefinition classDefinition -> declare(scope, classDefinition.name(), SymbolKind.CLASS);
+                    case ImportStatement importStatement -> {
+                        for (ImportStatement.ModuleAlias module : importStatement.modules()) {
+                            declare(scope, new Name(module.bindingName(), module.location()), SymbolKind.VARIABLE);
+                        }
+                    }
+                    case FromImportStatement fromImportStatement -> {
+                        for (FromImportStatement.ImportName imported : fromImportStatement.names()) {
+                            declare(scope, new Name(imported.bindingName(), imported.location()), SymbolKind.VARIABLE);
+                        }
+                    }
+                    case ExportStatement exportStatement -> {
+                    }
                     case AttributeAssignment assignment -> {
                     }
                     case IfStatement ifStatement -> {
@@ -348,6 +360,27 @@ public final class NameResolver {
                 case ContinueStatement ignored -> {
                 }
                 case PassStatement ignored -> {
+                }
+                case ImportStatement importStatement -> {
+                    if (scope.kind != ScopeKind.MODULE) {
+                        report(importStatement.location(), UNSUPPORTED_BINDING_FORM,
+                                "Import statements are only allowed at module level.");
+                    }
+                }
+                case FromImportStatement fromImportStatement -> {
+                    if (scope.kind != ScopeKind.MODULE) {
+                        report(fromImportStatement.location(), UNSUPPORTED_BINDING_FORM,
+                                "Import statements are only allowed at module level.");
+                    }
+                }
+                case ExportStatement exportStatement -> {
+                    if (scope.kind != ScopeKind.MODULE) {
+                        report(exportStatement.location(), UNSUPPORTED_BINDING_FORM,
+                                "Export statements are only allowed at module level.");
+                    }
+                    for (Name name : exportStatement.names()) {
+                        resolveName(name, scope, BindingRole.READ);
+                    }
                 }
                 default -> reportUnsupported(statement);
             }

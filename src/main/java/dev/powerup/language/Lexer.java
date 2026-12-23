@@ -23,6 +23,7 @@ public final class Lexer {
             Map.entry("import", TokenType.IMPORT),
             Map.entry("from", TokenType.FROM),
             Map.entry("as", TokenType.AS),
+            Map.entry("export", TokenType.EXPORT),
             Map.entry("and", TokenType.AND),
             Map.entry("or", TokenType.OR),
             Map.entry("not", TokenType.NOT),

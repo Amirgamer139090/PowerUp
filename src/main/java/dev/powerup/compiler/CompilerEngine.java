@@ -61,7 +61,11 @@ final class CompilerEngine {
     private final Map<ClassAttribute, Integer> attributeMemberIds = new IdentityHashMap<>();
     private final Map<MethodDefinition, Integer> methodMemberIds = new IdentityHashMap<>();
     private final List<PbcModule.CallDescriptor> callDescriptors = new ArrayList<>();
+    private final List<String> moduleRequirements = new ArrayList<>();
+    private final Map<String, Integer> moduleRequirementIndexes = new HashMap<>();
+    private final Set<String> exportedNames = new HashSet<>();
     private boolean keywordCalls;
+    private boolean hasImports;
     private FunctionPlan modulePlan;
 
     private CompilerEngine(Program program, ResolutionResult resolution, CompilerOptions options) {
@@ -107,6 +111,7 @@ final class CompilerEngine {
             referencesByNode.put(reference.node(), reference);
         }
         collectProgram();
+        sortModuleRequirements();
         createPlans();
         buildLocalMetadata();
         buildFreeMetadata();
@@ -213,6 +218,27 @@ final class CompilerEngine {
                     collectStatements(tryStatement.finallyBody());
                 }
                 case RaiseStatement raiseStatement -> collectExpression(raiseStatement.value());
+                case ImportStatement importStatement -> {
+                    hasImports = true;
+                    for (ImportStatement.ModuleAlias module : importStatement.modules()) {
+                        registerModuleRequirement(module.moduleName(), module.location());
+                        tables.addName(module.bindingName(), module.location());
+                    }
+                }
+                case FromImportStatement fromImportStatement -> {
+                    hasImports = true;
+                    registerModuleRequirement(fromImportStatement.moduleName(), fromImportStatement.location());
+                    for (FromImportStatement.ImportName imported : fromImportStatement.names()) {
+                        tables.addName(imported.name().name(), imported.name().location());
+                        tables.addName(imported.bindingName(), imported.location());
+                    }
+                }
+                case ExportStatement exportStatement -> {
+                    for (Name name : exportStatement.names()) {
+                        exportedNames.add(name.name());
+                        tables.addName(name.name(), name.location());
+                    }
+                }
                 case ReturnStatement returnStatement -> {
                     if (returnStatement.value().isPresent()) {
                         collectExpression(returnStatement.value().orElseThrow());
@@ -349,6 +375,27 @@ final class CompilerEngine {
 
     private void collectName(Name name) throws CompilationException {
         tables.addName(name.name(), name.location());
+    }
+
+    private void sortModuleRequirements() {
+        moduleRequirements.sort(CompilerEngine::compareUtf8);
+        moduleRequirementIndexes.clear();
+        for (int index = 0; index < moduleRequirements.size(); index++) {
+            moduleRequirementIndexes.put(moduleRequirements.get(index), index);
+        }
+    }
+
+    private void registerModuleRequirement(String moduleName, SourceLocation location) throws CompilationException {
+        if (moduleRequirementIndexes.containsKey(moduleName)) {
+            return;
+        }
+        if (moduleRequirements.size() >= limits.maxModules()) {
+            throw error(CompilationDiagnosticCodes.COMPILATION_LIMIT, location,
+                    "Module requirement limit exceeded.");
+        }
+        tables.addName(moduleName, location);
+        moduleRequirementIndexes.put(moduleName, moduleRequirements.size());
+        moduleRequirements.add(moduleName);
     }
 
     private PbcModule.Constant constant(Literal literal) throws CompilationException {
@@ -946,9 +993,50 @@ final class CompilerEngine {
             }
             case PassStatement ignored -> {
             }
+            case ImportStatement importStatement -> {
+                for (ImportStatement.ModuleAlias module : importStatement.modules()) {
+                    int requirementIndex = moduleRequirementIndexes.get(module.moduleName());
+                    emitter.emit(PbcOpcode.IMPORT_MODULE, requirementIndex, importStatement.location());
+                    emitStoreGlobalByName(module.bindingName(), importStatement.location(), plan);
+                }
+            }
+            case FromImportStatement fromImportStatement -> {
+                if (fromImportStatement.wildcard()) {
+                    throw error(CompilationDiagnosticCodes.UNSUPPORTED_AST, fromImportStatement.location(),
+                            "Wildcard imports are not yet supported.");
+                }
+                int requirementIndex = moduleRequirementIndexes.get(fromImportStatement.moduleName());
+                emitter.emit(PbcOpcode.IMPORT_MODULE, requirementIndex, fromImportStatement.location());
+                for (FromImportStatement.ImportName imported : fromImportStatement.names()) {
+                    emitter.emit(PbcOpcode.DUP, fromImportStatement.location());
+                    emitter.emit(PbcOpcode.LOAD_ATTR, tables.nameIndex(imported.name().name()),
+                            imported.location());
+                    emitStoreGlobalByName(imported.bindingName(), imported.location(), plan);
+                }
+                emitter.emit(PbcOpcode.POP, fromImportStatement.location());
+            }
+            case ExportStatement ignored -> {
+            }
             default -> throw error(CompilationDiagnosticCodes.UNSUPPORTED_AST, statement.location(),
                     "Unsupported statement for compilation: " + statement.getClass().getSimpleName() + ".");
         }
+    }
+
+    private void emitStoreGlobalByName(String name, SourceLocation location, FunctionPlan plan)
+            throws CompilationException {
+        for (Symbol symbol : resolution.symbols()) {
+            if (symbol.scopeId() == resolution.moduleScope().id() && symbol.name().equals(name)) {
+                Integer slot = modulePlan.globalBySymbol.get(symbol.id());
+                if (slot == null) {
+                    throw error(CompilationDiagnosticCodes.INVALID_BINDING, location,
+                            "Global slot is missing for '" + name + "'.");
+                }
+                plan.emitter.emit(PbcOpcode.STORE_GLOBAL, slot.longValue(), location);
+                return;
+            }
+        }
+        throw error(CompilationDiagnosticCodes.INVALID_BINDING, location,
+                "No module binding found for '" + name + "'.");
     }
 
     private void emitIf(IfStatement statement, FunctionPlan plan,
@@ -1135,7 +1223,7 @@ final class CompilerEngine {
             case FunctionCall call -> emitCall(call, plan);
             case AttributeAccess access -> {
                 emitExpression(access.object(), plan);
-                emitter.emit(!classPlans.isEmpty() && !isDeviceAttribute(access)
+                emitter.emit((!classPlans.isEmpty() || hasImports) && !isDeviceAttribute(access)
                         ? PbcOpcode.LOAD_OBJECT_ATTR : PbcOpcode.LOAD_ATTR,
                         tables.nameIndex(access.attribute().name()), access.location());
             }
@@ -1379,8 +1467,8 @@ final class CompilerEngine {
         }
 
         boolean extended = hasExtendedFunctions();
-        boolean v2 = hasGeneratorFunctions() || extended || keywordCalls || !classPlans.isEmpty();
-        boolean oop = !classPlans.isEmpty();
+        boolean v2 = hasGeneratorFunctions() || extended || keywordCalls || !classPlans.isEmpty() || hasImports;
+        boolean oop = !classPlans.isEmpty() || hasImports;
         List<PbcModule.FunctionSignature> signatures = new ArrayList<>();
         if (v2) {
             for (FunctionPlan plan : allPlans) {
@@ -1426,6 +1514,12 @@ final class CompilerEngine {
                 }
             }
         }
+        List<PbcModule.ModuleRequirement> requirements = new ArrayList<>();
+        for (String moduleName : moduleRequirements) {
+            requirements.add(new PbcModule.ModuleRequirement(tables.nameIndex(moduleName), 1, 0, 0,
+                    PbcModule.REQUIREMENT_USER_MODULE, 0, List.of()));
+        }
+        long requirementsSize = 16L * requirements.size();
         long constantSize = tables.constantPayloadSize();
         long nameSize = tables.namePayloadSize();
         long functionSize = functionPayloadSize(functions);
@@ -1435,10 +1529,11 @@ final class CompilerEngine {
         long oopSize = oop ? 12L + 32L * classes.size() + 24L * members.size() : 0;
         int sectionCount = 6 + (v2 ? 2 : 0) + (oop ? 1 : 0);
         long headerSize = 32L + 20L * sectionCount;
-        long fileSize = headerSize + constantSize + nameSize + functionSize + exceptionSize + totalCodeSize
-                + signatureSize + callDescriptorSize + oopSize + 8;
+        long fileSize = headerSize + constantSize + nameSize + functionSize + requirementsSize + exceptionSize
+                + totalCodeSize + signatureSize + callDescriptorSize + oopSize + 8;
         if (constantSize > limits.maxSectionSize() || nameSize > limits.maxSectionSize()
-                || functionSize > limits.maxSectionSize() || exceptionSize > limits.maxSectionSize()
+                || functionSize > limits.maxSectionSize() || requirementsSize > limits.maxSectionSize()
+                || exceptionSize > limits.maxSectionSize()
                 || signatureSize > limits.maxSectionSize() || callDescriptorSize > limits.maxSectionSize()
                 || oopSize > limits.maxSectionSize()
                 || fileSize > limits.maxFileSize() || classes.size() > limits.maxFunctions()
@@ -1452,7 +1547,7 @@ final class CompilerEngine {
         lengths.add(constantSize); counts.add((long) tables.constants().size()); ids.add(1);
         lengths.add(nameSize); counts.add((long) tables.names().size()); ids.add(2);
         lengths.add(functionSize); counts.add((long) functions.size()); ids.add(3);
-        lengths.add(0L); counts.add(0L); ids.add(4);
+        lengths.add(requirementsSize); counts.add((long) requirements.size()); ids.add(4);
         lengths.add(exceptionSize); counts.add((long) exceptionRecords.size()); ids.add(5);
         lengths.add(totalCodeSize); counts.add(totalInstructions); ids.add(6);
         if (v2) {
@@ -1480,10 +1575,11 @@ final class CompilerEngine {
         }
         if (v2) {
             return new PbcModule(header, fileSize, sections, tables.constants(), tables.names(), functions,
-                    List.of(), exceptionRecords, stream, totalInstructions, Map.of(), signatures, callDescriptors, classes, members);
+                    requirements, exceptionRecords, stream, totalInstructions, Map.of(), signatures, callDescriptors,
+                    classes, members);
         }
         return new PbcModule(header, fileSize, sections, tables.constants(), tables.names(), functions,
-                List.of(), exceptionRecords, stream, totalInstructions);
+                requirements, exceptionRecords, stream, totalInstructions);
     }
 
     private long baseClassId(ClassPlan classPlan) throws CompilationException {
@@ -1750,7 +1846,8 @@ final class CompilerEngine {
         List<PbcModule.BuiltinSlot> builtinSlots = new ArrayList<>();
         if (module) {
             for (Symbol symbol : plan.globalSymbols) {
-                globalSlots.add(new PbcModule.GlobalSlot(tables.nameIndex(symbol.name()), symbol.declared() ? 1 : 0));
+                int flags = (symbol.declared() ? 1 : 0) | (exportedNames.contains(symbol.name()) ? 2 : 0);
+                globalSlots.add(new PbcModule.GlobalSlot(tables.nameIndex(symbol.name()), flags));
             }
             for (Symbol symbol : plan.builtinSymbols) {
                 builtinSlots.add(new PbcModule.BuiltinSlot(tables.nameIndex(symbol.name()), 0));

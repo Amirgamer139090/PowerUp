@@ -100,7 +100,10 @@ public final class Parser {
             case CLASS -> parseClassDefinition();
             case TRY -> parseTry();
             case RAISE -> parseRaise();
-            case IMPORT, FROM, AS, EXCEPT, FINALLY, WITH, GLOBAL,
+            case IMPORT -> parseImport();
+            case FROM -> parseFromImport();
+            case EXPORT -> parseExport();
+            case AS, EXCEPT, FINALLY, WITH, GLOBAL,
                     NONLOCAL, ASSERT, DEL, IN, IS, AT ->
                     throw unsupported(token, "Unsupported syntax '" + token.lexeme() + "'.");
             default -> throw unexpected(token);
@@ -286,6 +289,63 @@ public final class Parser {
         Expression value = parseExpression();
         expectStatementEnd();
         return new RaiseStatement(value, raiseToken.location());
+    }
+
+    private Statement parseImport() {
+        Token importToken = advance();
+        List<ImportStatement.ModuleAlias> modules = new ArrayList<>();
+        do {
+            List<String> path = parseDottedName();
+            Optional<String> alias = Optional.empty();
+            if (match(TokenType.AS)) {
+                Name aliasName = parseName();
+                alias = Optional.of(aliasName.name());
+            }
+            modules.add(new ImportStatement.ModuleAlias(path, alias, importToken.location()));
+        } while (match(TokenType.COMMA));
+        expectStatementEnd();
+        return new ImportStatement(modules, importToken.location());
+    }
+
+    private Statement parseFromImport() {
+        Token fromToken = advance();
+        List<String> modulePath = parseDottedName();
+        expect(TokenType.IMPORT, "EXPECTED_IMPORT",
+                "Expected 'import' after module name in from-import.");
+        boolean wildcard = match(TokenType.STAR);
+        List<FromImportStatement.ImportName> names = new ArrayList<>();
+        if (!wildcard) {
+            do {
+                Name name = parseName();
+                Optional<Name> alias = Optional.empty();
+                if (match(TokenType.AS)) {
+                    alias = Optional.of(parseName());
+                }
+                names.add(new FromImportStatement.ImportName(name, alias, name.location()));
+            } while (match(TokenType.COMMA));
+        }
+        expectStatementEnd();
+        return new FromImportStatement(modulePath, names, wildcard, fromToken.location());
+    }
+
+    private Statement parseExport() {
+        Token exportToken = advance();
+        List<Name> names = new ArrayList<>();
+        do {
+            names.add(parseName());
+        } while (match(TokenType.COMMA));
+        expectStatementEnd();
+        return new ExportStatement(names, exportToken.location());
+    }
+
+    private List<String> parseDottedName() {
+        List<String> parts = new ArrayList<>();
+        Name first = parseName();
+        parts.add(first.name());
+        while (match(TokenType.DOT)) {
+            parts.add(parseName().name());
+        }
+        return parts;
     }
 
     private ClassDefinition parseClassDefinition() {

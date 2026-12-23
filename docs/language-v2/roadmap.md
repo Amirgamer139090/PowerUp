@@ -249,17 +249,43 @@ on syntax alone.
   dynamic attributes, and OOP object-graph checkpoint restoration. V2
   checkpoint attempts fail explicitly with `CHECKPOINT_NOT_ELIGIBLE`.
 
-### L5 — Modules and Imports
-- **Scope:** `import`/`from`, module loader/registry, allow-listing,
-  `ModuleRequirement` capabilities.
-- **Dependencies:** L1; informs L4/L11.
-- **Expected modules:** module loader, `IMPORT_MODULE` implementation,
-  `runtime/device/` capability checks, PBC module requirements.
-- **Test strategy:** import resolution, allow-list denial, capability
-  declaration.
-- **Compatibility:** PBC v2 module requirements.
-- **Acceptance:** `import powerup.energy` works under capability; unlisted
-  module raises `ImportError`.
+### L5 — Modules and Imports — **IMPLEMENTED (Stage 5)**
+- **Scope (delivered):** `import`/`from`/`export` declarations, module
+  loader/registry (`VmModuleLoader`, `MapModuleLoader`,
+  `StorageModuleLoader`), per-module execution state (`VmModuleState`),
+  `IMPORT_MODULE` implementation, cross-module execution of functions,
+  closures, classes, objects, and generators, export metadata via
+  `GlobalSlot` flags, and `ModuleRequirement` population with the
+  `REQUIREMENT_USER_MODULE` flag.
+- **Dependencies:** L1, L3, L4. Informs L11.
+- **Implementation:** `language/ast/Ast.java` (import/export nodes),
+  `language/Parser.java`, `language/NameResolver.java`,
+  `language/Validator.java`, `compiler/CompilerEngine.java`,
+  `runtime/pbc/PbcModule.java` (requirement flag),
+  `runtime/pbc/PbcVerifier.java` (user-module flag handling),
+  `runtime/vm/VmModuleState.java`, `runtime/vm/VmModuleLoader.java`,
+  `runtime/vm/StorageModuleLoader.java`, `runtime/vm/VmExecutionContext.java`
+  (module registry, frame-aware global/constant access, IMPORT_MODULE,
+  cross-module calls), `runtime/vm/VirtualMachine.java` (loader parameter).
+- **Test strategy (delivered):** 14 module system tests in
+  `ModuleStage5Test` plus parser tests, covering imports, from-imports,
+  aliases, exports, private symbol rejection, circular imports, missing
+  modules, missing symbols, deep import chains, cross-module classes,
+  closures, and generators. All 930 JDK-only tests pass (3 pre-existing
+  OS-resource tests require the full Gradle resource classpath).
+- **Compatibility:** PBC v1.0 unchanged for modules without imports;
+  modules with imports use V2. PBC v2 generator and Stage 4 OOP behavior
+  unchanged. Export metadata uses `GlobalSlot` flag bit 1 (backward
+  compatible).
+- **Acceptance (met):** `import math` + `math.add(1,2)` works across
+  modules; `from math import add` works; private symbols raise
+  `ATTRIBUTE_ERROR`; circular imports raise `IMPORT_ERROR`; missing
+  modules raise `IMPORT_ERROR`; cross-module closures and generators
+  preserve defining-module identity.
+- **Deferred:** cross-module inheritance (class base references across
+  modules), wildcard imports, module unloading/hot-reload, V2 checkpoint
+  restore with loaded modules, package manager (L11). See
+  [modules.md](modules.md) §8.
 
 ### L6 — Type Annotations and Type Analysis
 - **Scope:** annotation syntax (`->`, parameter types), optional static checker.

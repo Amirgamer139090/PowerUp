@@ -25,6 +25,10 @@ public final class Validator {
     }
 
     private record Context(boolean inFunction, int loopDepth, boolean generator, boolean lambda) {
+        private boolean moduleLevel() {
+            return !inFunction;
+        }
+
         private Context functionContext(FunctionDefinition function) {
             return new Context(true, 0, function.generator(), false);
         }
@@ -54,6 +58,24 @@ public final class Validator {
 
         private void validateStatement(Statement statement, Context context) {
             switch (statement) {
+                case ImportStatement importStatement -> {
+                    if (!context.moduleLevel()) {
+                        report(importStatement.location(), "IMPORT_OUTSIDE_MODULE",
+                                "Import statements are only allowed at module level.");
+                    }
+                }
+                case FromImportStatement fromImportStatement -> {
+                    if (!context.moduleLevel()) {
+                        report(fromImportStatement.location(), "IMPORT_OUTSIDE_MODULE",
+                                "Import statements are only allowed at module level.");
+                    }
+                }
+                case ExportStatement exportStatement -> {
+                    if (!context.moduleLevel()) {
+                        report(exportStatement.location(), "EXPORT_OUTSIDE_MODULE",
+                                "Export statements are only allowed at module level.");
+                    }
+                }
                 case ReturnStatement returnStatement -> {
                     if (!context.inFunction()) {
                         report(returnStatement.location(), RETURN_OUTSIDE_FUNCTION,
@@ -225,6 +247,12 @@ public final class Validator {
         private void scanStatements(List<Statement> statements, Context context) {
             for (Statement statement : statements) {
                 switch (statement) {
+                    case ImportStatement importStatement -> {
+                    }
+                    case FromImportStatement fromImportStatement -> {
+                    }
+                    case ExportStatement exportStatement -> {
+                    }
                     case ClassDefinition classDefinition -> scanClass(classDefinition, context);
                     case FunctionDefinition function -> {
                         for (Optional<Expression> defaultValue : function.defaults()) {

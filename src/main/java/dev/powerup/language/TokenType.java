@@ -20,6 +20,7 @@ public enum TokenType {
     IMPORT,
     FROM,
     AS,
+    EXPORT,
     AND,
     OR,
     NOT,
