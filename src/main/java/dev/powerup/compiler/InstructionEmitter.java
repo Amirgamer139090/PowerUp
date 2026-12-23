@@ -548,6 +548,7 @@ final class InstructionEmitter {
             case BUILD_SLICE -> height >= 3 ? height - 2 : -1;
             case FOR_ITER -> height >= 1 ? increment(height, 1) : -1;
             case CALL -> height >= operand + 1 ? (int) (height - operand) : -1;
+            case CALL_V2 -> -1;
             case RETURN -> height == 1 ? 0 : -1;
             case RAISE -> height >= 1 ? decrement(height, 1) : -1;
             case HALT -> height == 0 ? 0 : -1;

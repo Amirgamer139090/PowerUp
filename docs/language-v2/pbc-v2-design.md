@@ -1,16 +1,18 @@
 # Language v2 — PBC v2 Architecture & Migration Design
 
-> **Status: DESIGN ONLY (L2.5 design + L2.6 technical review).** This document
-> is the reviewed recommendation for a backward-compatible PBC v2. **No PBC v2
-> feature is implemented.** PBC v1.0 (`formatVersion = 0x0100`) is frozen and
-> remains permanently supported. No executable source, opcode, compiler, VM,
-> saved program, or checkpoint behavior is changed by L2.5/L2.6.
+> **Status: architecture approved (L2.5/L2.6); Phase A runtime foundation
+> implemented in L2.7.** This document remains the authoritative format and
+> semantics specification. L2.7 implements verified V2 decoding, verification,
+> and execution for function signatures, defaults, variadics, and `CALL_V2`;
+> the normal compiler still emits PBC v1.0. Cross-module loader execution and
+> V2 checkpoint restore remain limited as described in §13. PBC v1.0
+> (`formatVersion = 0x0100`) is frozen and remains permanently supported.
 >
 > The authoritative v1 contract is
 > [docs/runtime/bytecode-specification.md](../runtime/bytecode-specification.md).
 > This document supersedes the L2.5 proposals where source review found a
-> conflict. Every v2 item below is a proposal requiring explicit owner approval
-> before implementation.
+> conflict. The L2.6 architecture was approved for Phase A; later compiler,
+> module-loader, and checkpoint extensions still require their own milestones.
 
 ---
 
@@ -880,16 +882,52 @@ future implementation must include at least:
   coordinated compiler, verifier, and VM change. If that contextual opcode
   semantics is not approved, a new function-creation opcode requires a separate
   owner decision; it is not silently introduced here.
-- The current runtime lacks closure default storage, defining-module identity,
-  and checkpoint representation for defaults. Full semantics and checkpointing
-  cannot be completed safely until those prerequisites are implemented.
-- Cross-version module calls are not supported by the current single-module VM
-  path; the loader/callable identity and adapters must be implemented together.
+- The L2.6 runtime lacked closure default storage, defining-module identity,
+  and checkpoint representation for defaults. L2.7 adds the first two and
+  refuses unsupported checkpoint state instead of omitting it.
+- Cross-version module calls require a module loader. L2.7 preserves callable
+  identity and rejects foreign-module invocation explicitly rather than
+  executing with the caller's module state.
 - The new high section IDs claim currently opaque extension IDs only for v2.
   Owner approval is required for that allocation; sections 7–8 must not be
   repurposed.
 - Initial default expressions are synchronous/non-yielding. Suspended default
   evaluation remains deferred rather than being given ambiguous semantics.
 
-**No PBC v2 implementation, L3 work, release, or merge is authorized by this
-document. Explicit owner approval is required before implementation.**
+**L2.7 authorizes only the backward-compatible Phase A runtime foundation.
+Compiler-wide V2 emission, L3 work, releases, and merges remain unauthorized.**
+
+---
+
+## 13. L2.7 implementation status
+
+The following behavior is implemented and covered by JDK-only tests:
+
+- Explicit `0x0100`/`0x0200` format dispatch, mandatory V2 sections
+  `0x0100`/`0x0101`, bounded signature and call-descriptor decoding, canonical
+  encoding, CRC checks, and safe rejection of malformed versions and sections.
+- Dense signature validation, including parameter ordering, defaults,
+  keyword-only parameters, variadics, reserved bits, local-slot mapping, and
+  V1-language restrictions.
+- Reused `MAKE_FUNCTION` with signature-derived stack effects and dense
+  per-closure default arrays. Defaults are evaluated by the enclosing code
+  before the opcode, left-to-right, retained by GC, and shared when mutable.
+- `CALL_V2` (`0x63`) with exact descriptor stack effects, ordered keyword and
+  expansion normalization, a centralized guest binder, deterministic guest
+  errors, legacy/host adapters, and pre-allocation argument limits.
+- V1 golden fixtures and the existing PBC/VM regression suite remain valid.
+  The normal compiler does not emit V2; test-only builders construct V2
+  fixtures.
+
+Explicit limitations:
+
+- A closure retains its defining `VmModuleView`, but the current single-module
+  execution context rejects invocation of a foreign module's closure with
+  `MODULE_IMPORT_UNAVAILABLE`. A safe cross-module loader and per-module
+  initialization/state design remain future work; no caller-version inference
+  or partial foreign-frame execution is permitted.
+- Checkpoint version 1 remains unchanged for V1. V2 sessions are refused with
+  `CHECKPOINT_NOT_ELIGIBLE`, and V2 restore is rejected before graph
+  interpretation. No default or module identity is silently omitted.
+- Source grammar/compiler support for advanced argument syntax and V2 emission
+  is not part of Phase A.

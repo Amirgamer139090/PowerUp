@@ -73,7 +73,7 @@ gap is called out explicitly.
 - **Evidence:** `language/Parser.java`, `compiler/CompilerEngine.java`,
   `language/Validator.java`.
 
-### 2.5 Functions — **PARTIAL (positional def + lambda; advanced binding deferred)**
+### 2.5 Functions — **PARTIAL (positional source + V2 runtime binding)**
 
 - `def name(params):` with **positional parameters only**; `return [expr]`.
   Functions are first-class values (`MAKE_FUNCTION` → `VmClosure`) and callable
@@ -81,16 +81,18 @@ gap is called out explicitly.
 - **Lambda expressions** (`lambda params: expr`) are **implemented (L2)**:
   desugared into a synthetic `FunctionDefinition` and compiled through the
   existing function pipeline. See [functions.md](functions.md).
-- **Deferred (require PBC v2):** default parameter values, keyword arguments,
-  `*args`, and `**kwargs`. The PBC v1.0 `Function` record cannot store default
-  values or variadic markers, and `CALL` conveys only an argument count (no
-  keyword names). See [functions.md](functions.md) §3 for the exact
-  incompatibility and the proposed v2 migration (awaiting owner approval).
+- **V2 runtime binding (L2.7):** verified V2 modules support default parameter
+  values, keyword arguments, `*args`, and `**kwargs` through dense signatures,
+  `CALL_V2`, closure default arrays, and the centralized binder. The normal
+  compiler still emits PBC v1.0 and does not lower the advanced source syntax;
+  therefore the source-level feature remains **PARTIAL**, not IMPLEMENTED.
+  See [functions.md](functions.md) §6 and [pbc-v2-design.md](pbc-v2-design.md) §13.
 - **Evidence:** `language/Parser.java` (`parseFunctionDefinition`,
   `parseLambda`), `language/ast/Ast.java` (`FunctionDefinition`,
   `LambdaExpression`), `compiler/CompilerEngine.java`,
   `runtime/vm/VmExecutionContext.java` (`call`, `invokeClosure`),
-  `FunctionSemanticsTest.java`.
+  `runtime/vm/VmArgumentBinder.java`, `runtime/vm/VmClosure.java`,
+  `FunctionSemanticsTest.java`, `PbcV2RuntimeTest.java`.
 
 ### 2.6 Recursion — **IMPLEMENTED**
 
@@ -303,7 +305,7 @@ gap is called out explicitly.
 
 Features are counted by their **strongest** classification; features that are
 partial on one axis and missing on another are listed once under their dominant
-status, with the split noted. *Updated after L1 (collections).*
+status, with the split noted. *Updated through L2.7; the Functions row remains PARTIAL because V2 is not yet compiler-emitted.*
 
 | Classification | Count | Features |
 |---|---|---|

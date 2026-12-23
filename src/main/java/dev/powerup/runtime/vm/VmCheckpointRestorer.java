@@ -267,7 +267,7 @@ final class VmCheckpointRestorer {
                 VmCaptureEnvironment environment = environment(reference(node, 1), "closure environment");
                 VmFunction function = context.moduleView().function(functionId);
                 VmClosure closure = new VmClosure(functionId, function.name(),
-                        context.newIdentity(ValueKind.REFERENCE), environment);
+                        context.newIdentity(ValueKind.REFERENCE), environment, context.moduleView(), List.of());
                 context.accounting().objectAllocated(VmClosure.BYTES);
                 context.heap().registerAllocated(closure, VmClosure.BYTES, true, closure::collectReferences);
                 objects[id] = closure;
@@ -440,8 +440,8 @@ final class VmCheckpointRestorer {
             long frameBytes = VmFrame.BYTES + (long) localCount * dev.powerup.runtime.ResourceAccounting.REFERENCE_BYTES
                     + (long) cellCount * dev.powerup.runtime.ResourceAccounting.REFERENCE_BYTES;
             context.accounting().objectAllocated(frameBytes);
-            VmFrame frame = new VmFrame(context, function, stack, locals, localInitialized, cells, parent, own,
-                    frameBytes);
+            VmFrame frame = new VmFrame(context, function, context.moduleView(), stack, locals, localInitialized, cells,
+                    parent, own, frameBytes);
             frame.ip((int) ip);
             for (VmExceptionRegion region : regions) {
                 frame.pushExceptionRegion(region);

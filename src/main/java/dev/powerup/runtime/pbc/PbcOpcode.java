@@ -51,6 +51,7 @@ public enum PbcOpcode {
     MAKE_FUNCTION(0x60, Operand.U16),
     CALL(0x61, Operand.U16),
     RETURN(0x62, Operand.NONE),
+    CALL_V2(0x63, Operand.U32),
     SETUP_EXCEPT(0x70, Operand.U32),
     SETUP_FINALLY(0x71, Operand.U32),
     RAISE(0x72, Operand.NONE),
@@ -77,7 +78,15 @@ public enum PbcOpcode {
     }
 
     static PbcOpcode byId(int id) {
-        return BY_ID.get(id);
+        return byId(id, PbcModule.FORMAT_V1);
+    }
+
+    public static PbcOpcode byId(int id, int formatVersion) {
+        PbcOpcode opcode = BY_ID.get(id);
+        if (opcode == CALL_V2 && formatVersion != PbcModule.FORMAT_V2) {
+            return null;
+        }
+        return opcode;
     }
 
     public int id() {

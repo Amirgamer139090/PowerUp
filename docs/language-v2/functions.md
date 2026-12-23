@@ -1,11 +1,10 @@
 # Power Up! — Functions & Function Semantics (Language v1.2 / L2)
 
-> **Status:** Mixed. Lambda expressions, first-class functions, higher-order
-> functions, closures, and composition are **implemented and tested** (L2).
-> Default parameters, keyword arguments, `*args`, and `**kwargs` are
-> **deferred**: they require a PBC v2 format extension (see §6). This document
-> records exactly what is implemented, the precise semantics, and the proposed
-> bytecode migration for the deferred features.
+> **Status:** Lambda expressions, first-class functions, higher-order functions,
+> closures, and composition are implemented and tested (L2). L2.7 adds verified
+> PBC v2 runtime support for defaults, keyword arguments, `*args`, and
+> `**kwargs`; the normal source compiler still emits PBC v1.0, so those syntax
+> features remain deferred at the frontend (see §6).
 
 ---
 
@@ -120,10 +119,11 @@ result = h(5)               # double(inc(5)) = 12
 
 ---
 
-## 2. Current argument-binding semantics
+## 2. PBC v1 source argument-binding semantics
 
-Today a guest function call binds arguments **positionally** and requires the
-argument count to **exactly equal** the parameter count:
+For PBC v1.0 source programs, a guest function call binds arguments
+**positionally** and requires the argument count to **exactly equal** the
+parameter count:
 
 - `CALL` pushes the callable followed by the arguments; the VM binds them to the
   function's parameter slots in order.
@@ -138,12 +138,12 @@ two calling conventions remain cleanly separated.
 
 ---
 
-## 3. Deferred features and why (PBC v2 required)
+## 3. Why the source frontend still defers advanced binding
 
-The following requested features **cannot be represented in PBC v1.0** and are
-deferred pending a PBC v2 format extension. Per the L2 bytecode-compatibility
-rules, this milestone **does not** implement a format migration; the exact
-incompatibility and a proposed migration are documented below for owner review.
+The following requested features **cannot be represented in PBC v1.0**. L2.7
+implements their approved V2 runtime representation, but the normal compiler
+has not been migrated to emit V2 or to lower the corresponding source syntax;
+those frontend changes remain deferred.
 
 | Feature | Why PBC v1.0 cannot represent it |
 |---|---|
@@ -158,13 +158,14 @@ compiler to emit sentinel checks, but hand-crafted bytecode could omit those
 checks and leak the sentinel — violating the rule that malformed bytecode must
 never bypass runtime validation.
 
-### 3.1 Proposed PBC v2 migration (for approval — not implemented)
+### 3.1 PBC v2 architecture and L2.7 runtime foundation
 
-The full reviewed PBC v2 architecture and migration specification —
+The approved PBC v2 architecture and migration specification —
 header/versioning, signature layout, default-evaluation semantics, CALL
 encoding, verifier, compatibility guarantees, checkpoint rules, and migration
-strategy — is documented in **[pbc-v2-design.md](pbc-v2-design.md)**
-(**DESIGN ONLY**, L2.5/L2.6). In brief, the final recommendation is:
+strategy — is documented in **[pbc-v2-design.md](pbc-v2-design.md)**. L2.7
+implements the runtime foundation described below; compiler migration remains
+separate. In brief:
 
 - **Function signature metadata:** dense records in new section `0x0100`, with
   separate declared/positional counts and per-parameter flags
@@ -175,10 +176,10 @@ strategy — is documented in **[pbc-v2-design.md](pbc-v2-design.md)**
   the target signature, and the signature's default count determines the v2
   stack effect. **No `MAKE_FUNCTION_V2` is proposed.**
 - **Default values:** evaluated once at definition time, left-to-right, and
-  stored on the closure; mutable defaults are shared and explicit `None` is
-  distinct from a missing argument. The current `VmClosure` and checkpoint
-  formats lack this state, so safe implementation requires GC/checkpoint
-  extensions or checkpoint refusal (design doc §6.4 and §11).
+  stored in the closure's dense default array; mutable defaults are shared and
+  explicit `None` is distinct from a missing argument. GC retains these values;
+  V2 checkpointing is explicitly refused until a compatible representation
+  exists (design doc §6 and §11).
 - **Call convention:** `CALL_V2` (`0x63`) with descriptors in new section
   `0x0101`, so the VM can match keyword arguments and detect
   unknown/duplicate/missing parameters through one centralized guest binder.
@@ -190,7 +191,8 @@ strategy — is documented in **[pbc-v2-design.md](pbc-v2-design.md)**
   v2 only when a v2-only feature is used. Conversion v1.0 → v2 is an explicit
   tool step; persisted data is never silently rewritten.
 
-**Owner approval is requested before implementing this migration.**
+**The L2.6 architecture was approved for Phase A. Compiler-wide V2 emission and
+module/checkpoint extensions remain separate milestones.**
 
 ---
 
@@ -232,3 +234,35 @@ def inc(x):
 
 print(compose(double, inc)(5))      # 12
 ```
+
+---
+
+## 6. L2.7 V2 runtime binding (implemented)
+
+Verified V2 modules use the approved dense signature and call-descriptor
+records. The runtime supports:
+
+- Required, defaulted, positional-only, keyword-only, `*args`, and `**kwargs`
+  parameters, including combined signatures.
+- Definition-time default evaluation in enclosing code, left-to-right and exactly
+  once per closure creation. The dense default array is retained by GC; mutable
+  defaults are shared between calls. Explicit `None` is an assigned value.
+- Positional and ordered keyword normalization, list/dict expansion, duplicate,
+  unknown, missing, and excess argument errors, and deterministic error
+  precedence: resource limits, positional arity, keyword entries, then missing
+  required parameters in declaration order.
+- Legacy `CALL` into a V2 callable through the same binder, and `CALL_V2` into a
+  legacy signature through the exact-positional/empty-keyword adapter. Host
+  built-ins and device functions reject keyword calls unless a validated host
+  convention is added later.
+
+The binder enforces parameter, argument, collection, memory, call-depth, and
+recursion limits before guest variadic collections are allocated. Expansion
+copies are bounded before temporary host-side lists or dictionaries are created.
+
+**Limitations:** the compiler does not emit V2 or lower the advanced source
+syntax yet. A closure records its defining module, but foreign-module invocation
+is rejected with `MODULE_IMPORT_UNAVAILABLE` until a safe module loader and
+per-module state/initialization design exists. V2 checkpointing is refused with
+`CHECKPOINT_NOT_ELIGIBLE`; V1 checkpoint behavior is unchanged. See
+[pbc-v2-design.md](pbc-v2-design.md) §13 for the implementation boundary.

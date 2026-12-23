@@ -1,7 +1,9 @@
 # Language v2 — Runtime Architecture
 
-> **Status:** L0 audit + evolution guidance. Based on source inspection of
-> `runtime/`. The custom stack VM and deterministic model are **preserved**.
+> **Status:** L0 audit + L2.7 Phase A runtime foundation. The custom stack VM
+> and deterministic model are **preserved**. Verified V2 signature/call support
+> is documented in §4; compiler migration and foreign-module/checkpoint support
+> remain explicit limitations.
 
 ---
 
@@ -34,12 +36,14 @@ serialization in the execution path.
 - `VirtualMachine` is a facade; the engine is `VmExecutionContext`.
 - **Frames** (`VmFrame`): operand stack (`OperandStack`), locals array +
   initialization flags, cell array, exception-region stack, instruction pointer.
-- **Calls:** `CALL` pushes a new frame; `RETURN` pops. Depth capped by
-  `maxCallDepth` (default 64); per-function recursion capped by a declared
-  `recursionLimit`.
+- **Calls:** `CALL` pushes a new frame; `RETURN` pops. V2 `CALL_V2` uses the
+  same frame model after descriptor normalization and centralized binding.
+  Depth capped by `maxCallDepth` (default 64); per-function recursion capped by
+  a declared `recursionLimit`.
 - **Closures:** `MAKE_FUNCTION` builds a `VmClosure` capturing a
-  `VmCaptureEnvironment` (a chain of `VmCell` maps). `LOAD_FREE` walks the
-  capture chain by depth. Captured locals become heap cells.
+  `VmCaptureEnvironment` (a chain of `VmCell` maps), its defining `VmModuleView`,
+  and a dense default array. `LOAD_FREE` walks the capture chain by depth.
+  Captured locals become heap cells.
 - **Globals/builtins:** module-level `VmGlobal[]` and builtin slots; synthetic
   (undeclared) globals cannot be assigned (`storeGlobal` guard).
 - **Incremental execution:** `runSlice(maxInstructions)` supports cooperative
@@ -70,7 +74,8 @@ serialization in the execution path.
   (default 8,000,000); exceeding limits raises a collection failure rather than
   hanging the host.
 - Frames, closures, environments, and exception regions register reference
-  sources so liveness is precise.
+  sources so liveness is precise. Closure default values are included in mark
+  traversal and logical memory accounting.
 
 ### 1.5 Scheduler (`runtime/scheduler/Scheduler.java`)
 
@@ -121,7 +126,26 @@ serialization in the execution path.
 | Scheduler is host-only | Expose task spawn/wait at the language level after generators stabilize. |
 | Performance | `PbcVerifier` is cached (identity-keyed, bounded); consider caching compiled modules and interning constants. |
 
-## 4. Non-goals for the runtime
+## 4. L2.7 PBC v2 runtime foundation
+
+- `PbcDecoder`/`PbcEncoder` dispatch explicitly on format version and decode the
+  mandatory V2 signature (`0x0100`) and call-descriptor (`0x0101`) sections with
+  bounded records and canonical encoding.
+- `PbcVerifier` validates signature ordering/flags/defaults/variadics and call
+  descriptors before control-flow verification. `MAKE_FUNCTION` derives its
+  default-consuming stack effect from the target signature; `CALL_V2` derives
+  its effect from the descriptor.
+- `VmArgumentBinder` is the single guest binding path for extended signatures.
+  It handles required/optional/keyword-only/variadic parameters, dense defaults,
+  explicit `None`, deterministic errors, and legacy/host adapters.
+- `VmClosure` retains its defining module and default values for GC. The VM does
+  not infer a callable's version from the caller.
+- V1 behavior and checkpoint version 1 are preserved. V2 checkpoint sessions
+  are refused with `CHECKPOINT_NOT_ELIGIBLE`; foreign-module calls are rejected
+  with `MODULE_IMPORT_UNAVAILABLE` until a safe loader and per-module state
+  design exists. The normal compiler remains V1-only.
+
+## 5. Non-goals for the runtime
 
 - No preemptive threads in the guest.
 - No JVM-object exposure to guest values (all guest values are first-class

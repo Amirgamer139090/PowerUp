@@ -3,7 +3,10 @@ package dev.powerup.runtime.vm;
 import dev.powerup.runtime.ManagedHeap;
 import dev.powerup.runtime.ObjectIdentity;
 import dev.powerup.runtime.ReferenceValue;
+import dev.powerup.runtime.ResourceAccounting;
+import dev.powerup.runtime.Value;
 import dev.powerup.runtime.ValueKind;
+import java.util.List;
 import java.util.Objects;
 
 public final class VmClosure implements ReferenceValue {
@@ -13,13 +16,17 @@ public final class VmClosure implements ReferenceValue {
     private final String functionName;
     private final ObjectIdentity identity;
     private final VmCaptureEnvironment environment;
+    private final VmModuleView moduleView;
+    private final List<Value> defaults;
 
     VmClosure(int functionId, String functionName, ObjectIdentity identity,
-              VmCaptureEnvironment environment) {
+              VmCaptureEnvironment environment, VmModuleView moduleView, List<Value> defaults) {
         this.functionId = functionId;
         this.functionName = Objects.requireNonNull(functionName, "functionName");
         this.identity = Objects.requireNonNull(identity, "identity");
         this.environment = Objects.requireNonNull(environment, "environment");
+        this.moduleView = Objects.requireNonNull(moduleView, "moduleView");
+        this.defaults = List.copyOf(Objects.requireNonNull(defaults, "defaults"));
     }
 
     public int functionId() {
@@ -42,14 +49,25 @@ public final class VmClosure implements ReferenceValue {
 
     @Override
     public long resourceBytes() {
-        return BYTES;
+        return BYTES + (long) defaults.size() * ResourceAccounting.REFERENCE_BYTES;
     }
 
     VmCaptureEnvironment environment() {
         return environment;
     }
 
+    VmModuleView moduleView() {
+        return moduleView;
+    }
+
+    List<Value> defaults() {
+        return defaults;
+    }
+
     void collectReferences(ManagedHeap.ReferenceSink sink) {
         sink.accept(environment);
+        for (Value defaultValue : defaults) {
+            sink.accept(defaultValue);
+        }
     }
 }

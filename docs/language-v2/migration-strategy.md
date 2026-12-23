@@ -1,7 +1,9 @@
 # Language v2 — Migration Strategy
 
-> **Status:** L0. How language-v2 features migrate onto the bytecode/runtime
-> without breaking existing programs. **PBC v1.0 remains readable.**
+> **Status:** compatibility plan with L2.7 Phase A status. **PBC v1.0 remains
+> readable.** V2 runtime foundations are implemented for verified fixtures;
+> compiler-wide V2 emission and persisted V2 checkpoint migration remain future
+> work, and no user data is silently rewritten.
 
 ---
 

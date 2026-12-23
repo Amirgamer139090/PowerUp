@@ -46,7 +46,7 @@ final class VmModuleView {
             List<VmInstruction> instructions = new ArrayList<>();
             int offset = start;
             while (offset < end) {
-                PbcOpcode opcode = OPCODES.get(code[offset] & 0xFF);
+                PbcOpcode opcode = PbcOpcode.byId(code[offset] & 0xFF, module.header().formatVersion());
                 if (opcode == null) {
                     throw new IllegalArgumentException("Unknown opcode in verified module");
                 }
@@ -85,6 +85,25 @@ final class VmModuleView {
 
     PbcModule module() {
         return module;
+    }
+
+    int formatVersion() {
+        return module.header().formatVersion();
+    }
+
+    int languageVersion() {
+        return module.header().languageVersion();
+    }
+
+    PbcModule.FunctionSignature signature(int functionId) {
+        if (formatVersion() == PbcModule.FORMAT_V1) {
+            return PbcModule.FunctionSignature.legacy(function(functionId).metadata().parameterCount());
+        }
+        return module.signatures().get(functionId);
+    }
+
+    PbcModule.CallDescriptor callDescriptor(int index) {
+        return module.callDescriptors().get(index);
     }
 
     List<VmFunction> functions() {

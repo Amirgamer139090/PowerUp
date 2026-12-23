@@ -29,7 +29,7 @@ final class PbcInstructionDecoder {
         while (offset < decodeLength && instructions.size() < countLimit) {
             int functionId = functionAtOffset(functions, offset);
             int opcodeId = bytes[offset] & 0xFF;
-            PbcOpcode opcode = PbcOpcode.byId(opcodeId);
+            PbcOpcode opcode = PbcOpcode.byId(opcodeId, module.header().formatVersion());
             if (opcode == null) {
                 diagnostics.report(PbcDiagnosticCodes.OPCODE_UNKNOWN,
                         "Unknown or reserved opcode 0x" + Integer.toHexString(opcodeId), functionId, offset);

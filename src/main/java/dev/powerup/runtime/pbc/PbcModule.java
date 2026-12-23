@@ -10,7 +10,21 @@ import java.util.Objects;
 public record PbcModule(Header header, long fileSize, List<Section> sections, List<Constant> constants,
                         List<Text> names, List<Function> functions, List<ModuleRequirement> moduleRequirements,
                         List<ExceptionRecord> exceptionRecords, byte[] instructionStream, long instructionCount,
-                        Map<Integer, byte[]> optionalSectionPayloads) {
+                        Map<Integer, byte[]> optionalSectionPayloads, List<FunctionSignature> signatures,
+                        List<CallDescriptor> callDescriptors) {
+    public static final int FORMAT_V1 = 0x0100;
+    public static final int FORMAT_V2 = 0x0200;
+    public static final int SECTION_SIGNATURES = 0x0100;
+    public static final int SECTION_CALL_DESCRIPTORS = 0x0101;
+    public static final int SIGNATURE_EXTENDED = 0x0001;
+    public static final int PARAM_POSITIONAL_ONLY = 0x0001;
+    public static final int PARAM_HAS_DEFAULT = 0x0002;
+    public static final int PARAM_VARIADIC_POSITIONAL = 0x0004;
+    public static final int PARAM_VARIADIC_KEYWORD = 0x0008;
+    public static final int PARAM_KEYWORD_ONLY = 0x0010;
+    public static final int CALL_EXPAND_POSITIONAL = 0x0001;
+    public static final int CALL_EXPAND_KEYWORD = 0x0002;
+
     public PbcModule {
         header = Objects.requireNonNull(header, "header");
         sections = List.copyOf(Objects.requireNonNull(sections, "sections"));
@@ -21,13 +35,35 @@ public record PbcModule(Header header, long fileSize, List<Section> sections, Li
         exceptionRecords = List.copyOf(Objects.requireNonNull(exceptionRecords, "exceptionRecords"));
         instructionStream = Objects.requireNonNull(instructionStream, "instructionStream").clone();
         optionalSectionPayloads = immutableOptionalSections(optionalSectionPayloads);
+        signatures = List.copyOf(Objects.requireNonNull(signatures, "signatures"));
+        callDescriptors = List.copyOf(Objects.requireNonNull(callDescriptors, "callDescriptors"));
+    }
+
+    public PbcModule(Header header, long fileSize, List<Section> sections, List<Constant> constants,
+                     List<Text> names, List<Function> functions, List<ModuleRequirement> moduleRequirements,
+                     List<ExceptionRecord> exceptionRecords, byte[] instructionStream, long instructionCount,
+                     Map<Integer, byte[]> optionalSectionPayloads) {
+        this(header, fileSize, sections, constants, names, functions, moduleRequirements, exceptionRecords,
+                instructionStream, instructionCount, optionalSectionPayloads, List.of(), List.of());
+    }
+
+    public PbcModule(Header header, long fileSize, List<Section> sections, List<Constant> constants,
+                     List<Text> names, List<Function> functions, List<ModuleRequirement> moduleRequirements,
+                     List<ExceptionRecord> exceptionRecords, byte[] instructionStream, long instructionCount,
+                     List<FunctionSignature> signatures, List<CallDescriptor> callDescriptors) {
+        this(header, fileSize, sections, constants, names, functions, moduleRequirements, exceptionRecords,
+                instructionStream, instructionCount, Map.of(), signatures, callDescriptors);
     }
 
     public PbcModule(Header header, long fileSize, List<Section> sections, List<Constant> constants,
                      List<Text> names, List<Function> functions, List<ModuleRequirement> moduleRequirements,
                      List<ExceptionRecord> exceptionRecords, byte[] instructionStream, long instructionCount) {
         this(header, fileSize, sections, constants, names, functions, moduleRequirements, exceptionRecords,
-                instructionStream, instructionCount, Map.of());
+                instructionStream, instructionCount, Map.of(), List.of(), List.of());
+    }
+
+    public boolean isV2() {
+        return header.formatVersion() == FORMAT_V2;
     }
 
     @Override
@@ -149,6 +185,53 @@ public record PbcModule(Header header, long fileSize, List<Section> sections, Li
             freeVariables = List.copyOf(Objects.requireNonNull(freeVariables, "freeVariables"));
             globalSlots = List.copyOf(Objects.requireNonNull(globalSlots, "globalSlots"));
             builtinSlots = List.copyOf(Objects.requireNonNull(builtinSlots, "builtinSlots"));
+        }
+    }
+
+    public record FunctionSignature(int signatureFlags, int declaredParameterCount, int positionalParameterCount,
+                                    int reserved, List<Integer> parameterFlags) {
+        public FunctionSignature {
+            parameterFlags = List.copyOf(Objects.requireNonNull(parameterFlags, "parameterFlags"));
+        }
+
+        public static FunctionSignature legacy(int positionalParameterCount) {
+            return new FunctionSignature(0, positionalParameterCount, positionalParameterCount, 0, List.of());
+        }
+
+        public boolean extended() {
+            return (signatureFlags & SIGNATURE_EXTENDED) != 0;
+        }
+
+        public int defaultCount() {
+            if (!extended()) {
+                return 0;
+            }
+            int count = 0;
+            for (int flags : parameterFlags) {
+                if ((flags & PARAM_HAS_DEFAULT) != 0) {
+                    count++;
+                }
+            }
+            return count;
+        }
+    }
+
+    public record CallDescriptor(int flags, int positionalCount, int keywordCount, int reserved,
+                                 List<Long> keywordNameIndexes) {
+        public CallDescriptor {
+            keywordNameIndexes = List.copyOf(Objects.requireNonNull(keywordNameIndexes, "keywordNameIndexes"));
+        }
+
+        public boolean expandPositional() {
+            return (flags & CALL_EXPAND_POSITIONAL) != 0;
+        }
+
+        public boolean expandKeyword() {
+            return (flags & CALL_EXPAND_KEYWORD) != 0;
+        }
+
+        public int argumentSlots() {
+            return positionalCount + keywordCount + (expandPositional() ? 1 : 0) + (expandKeyword() ? 1 : 0);
         }
     }
 

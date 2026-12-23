@@ -86,11 +86,11 @@ more complete language, runtime, and toolchain. Goals:
   variable (all closures observe it); each call gets an independent cell.
   Assignments inside a nested function hoist a local that shadows the enclosing
   variable (no `nonlocal`; read-then-write raises `UnboundLocalError`).
-- **Deferred (require PBC v2):** default parameter values, keyword arguments,
-  `*args`, and `**kwargs`. The v1.0 `Function` record cannot store defaults or
-  variadic markers and `CALL` conveys no keyword names. See
-  [functions.md](functions.md) §3 for the exact incompatibility and proposed v2
-  migration (awaiting owner approval).
+- **V2 runtime binding (L2.7):** verified V2 modules support default parameter
+  values, keyword arguments, `*args`, and `**kwargs` through dense signatures,
+  `CALL_V2`, and the centralized binder. The normal compiler still emits v1.0
+  and does not lower the advanced source syntax; see [functions.md](functions.md)
+  §6 for semantics and limitations.
 
 ## 7. Object model direction
 

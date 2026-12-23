@@ -94,6 +94,9 @@ public final class PbcEncoder {
         }
 
         private List<Payload> payloads() throws PbcCodecSupport.CodecException {
+            if (module.header().formatVersion() == PbcModule.FORMAT_V2) {
+                return payloadsV2();
+            }
             List<Payload> result = new ArrayList<>();
             result.add(new Payload(1, 1, module.constants().size(), constants()));
             result.add(new Payload(2, 1, module.names().size(), names()));
@@ -142,6 +145,131 @@ public final class PbcEncoder {
                         "Too many optional PBC sections", -1);
             }
             return result;
+        }
+
+        private List<Payload> payloadsV2() throws PbcCodecSupport.CodecException {
+            List<Payload> result = new ArrayList<>();
+            result.add(new Payload(1, 1, module.constants().size(), constants()));
+            result.add(new Payload(2, 1, module.names().size(), names()));
+            result.add(new Payload(3, 1, module.functions().size(), functions()));
+            result.add(new Payload(4, 1, module.moduleRequirements().size(), requirements()));
+            result.add(new Payload(5, 1, module.exceptionRecords().size(), exceptions()));
+            result.add(new Payload(6, 1, module.instructionCount(), module.instructionStream()));
+
+            Map<Integer, byte[]> optional = module.optionalSectionPayloads();
+            Set<Integer> expectedOptional = new HashSet<>();
+            for (PbcModule.Section section : module.sections()) {
+                int id = section.id();
+                if (id >= 7 && id != PbcModule.SECTION_SIGNATURES && id != PbcModule.SECTION_CALL_DESCRIPTORS) {
+                    expectedOptional.add(id);
+                    if (section.flags() != 2 || section.elementCount() != 0) {
+                        throw new PbcCodecSupport.CodecException(PbcDiagnosticCodes.SECTION_INVALID,
+                                "Invalid optional PBC section metadata", section.offset());
+                    }
+                }
+            }
+            if (!expectedOptional.equals(optional.keySet())) {
+                throw new PbcCodecSupport.CodecException(PbcDiagnosticCodes.SECTION_INVALID,
+                        "Optional section metadata and payloads do not match", -1);
+            }
+
+            addV2Payload(result, PbcModule.SECTION_SIGNATURES, module.signatures().size(), signatures());
+            addV2Payload(result, PbcModule.SECTION_CALL_DESCRIPTORS, module.callDescriptors().size(), callDescriptors());
+            for (PbcModule.Section section : module.sections()) {
+                int id = section.id();
+                if (id >= 7 && id != PbcModule.SECTION_SIGNATURES && id != PbcModule.SECTION_CALL_DESCRIPTORS) {
+                    byte[] bytes = optional.get(id);
+                    if (bytes == null || section.length() != bytes.length) {
+                        throw new PbcCodecSupport.CodecException(PbcDiagnosticCodes.SECTION_INVALID,
+                                "Invalid optional PBC section length", section.offset());
+                    }
+                    result.add(new Payload(id, 2, 0, bytes));
+                }
+            }
+            result.sort(Comparator.comparingInt(payload -> payload.id));
+            long sectionBytes = 0;
+            int optionalExtensions = 0;
+            for (Payload payload : result) {
+                if (payload.bytes.length > profile.limits().maxSectionSize()) {
+                    throw new PbcCodecSupport.CodecException(PbcDiagnosticCodes.SECTION_INVALID,
+                            "PBC section exceeds the configured limit", -1);
+                }
+                sectionBytes = PbcCodecSupport.add(sectionBytes, payload.bytes.length, "PBC section size overflow");
+                if (payload.id >= 0x0102) {
+                    optionalExtensions++;
+                }
+            }
+            if (optionalExtensions > profile.limits().maxOptionalExtensionSections()) {
+                throw new PbcCodecSupport.CodecException(PbcDiagnosticCodes.COUNT_LIMIT,
+                        "Too many optional PBC sections", -1);
+            }
+            return result;
+        }
+
+        private void addV2Payload(List<Payload> result, int id, long count, byte[] bytes)
+                throws PbcCodecSupport.CodecException {
+            PbcModule.Section section = null;
+            for (PbcModule.Section candidate : module.sections()) {
+                if (candidate.id() == id) {
+                    section = candidate;
+                    break;
+                }
+            }
+            if (section == null || section.flags() != 1 || section.elementCount() != count
+                    || section.length() != bytes.length) {
+                throw new PbcCodecSupport.CodecException(PbcDiagnosticCodes.SECTION_INVALID,
+                        "V2 section metadata does not match its payload", section == null ? -1 : section.offset());
+            }
+            result.add(new Payload(id, 1, count, bytes));
+        }
+
+        private byte[] signatures() throws PbcCodecSupport.CodecException {
+            long size = 0;
+            for (PbcModule.FunctionSignature signature : module.signatures()) {
+                long recordSize = 8;
+                if ((signature.signatureFlags() & PbcModule.SIGNATURE_EXTENDED) != 0) {
+                    recordSize = PbcCodecSupport.add(recordSize,
+                            PbcCodecSupport.multiply(signature.declaredParameterCount(), 2,
+                                    "Signature size overflow"), "Signature size overflow");
+                }
+                size = PbcCodecSupport.add(size, recordSize, "Signature section size overflow");
+            }
+            PbcCodecSupport.Writer output = new PbcCodecSupport.Writer(PbcCodecSupport.checkedSize(size,
+                    "Signature section is too large"));
+            for (PbcModule.FunctionSignature signature : module.signatures()) {
+                output.u16(signature.signatureFlags());
+                output.u16(signature.declaredParameterCount());
+                output.u16(signature.positionalParameterCount());
+                output.u16(signature.reserved());
+                if ((signature.signatureFlags() & PbcModule.SIGNATURE_EXTENDED) != 0) {
+                    for (int flags : signature.parameterFlags()) {
+                        output.u16(flags);
+                    }
+                }
+            }
+            return output.toByteArray();
+        }
+
+        private byte[] callDescriptors() throws PbcCodecSupport.CodecException {
+            long size = 0;
+            for (PbcModule.CallDescriptor descriptor : module.callDescriptors()) {
+                size = PbcCodecSupport.add(size,
+                        PbcCodecSupport.add(8, PbcCodecSupport.multiply(descriptor.keywordCount(), 4,
+                                "Call descriptor size overflow"), "Call descriptor size overflow"),
+                        "Call descriptor section size overflow");
+            }
+            PbcCodecSupport.Writer output = new PbcCodecSupport.Writer(PbcCodecSupport.checkedSize(size,
+                    "Call descriptor section is too large"));
+            for (PbcModule.CallDescriptor descriptor : module.callDescriptors()) {
+                output.u16(descriptor.flags());
+                output.u16(descriptor.positionalCount());
+                output.u16(descriptor.keywordCount());
+                output.u16(descriptor.reserved());
+                for (long nameIndex : descriptor.keywordNameIndexes()) {
+                    output.u32(nameIndex);
+                }
+            }
+            return output.toByteArray();
         }
 
         private byte[] constants() throws PbcCodecSupport.CodecException {

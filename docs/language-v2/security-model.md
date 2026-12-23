@@ -1,8 +1,9 @@
 # Language v2 — Security Model
 
-> **Status:** L0 audit. The deterministic, capability-based, default-deny sandbox
-> is **preserved**. This document records the audited boundaries and the rules
-> for any future host capability.
+> **Status:** L0 audit + L2.7 Phase A hardening. The deterministic,
+> capability-based, default-deny sandbox is **preserved**. V2 metadata and call
+> binding receive the same pre-execution validation and resource boundaries;
+> unsupported checkpoint/module states fail closed.
 
 ---
 
@@ -34,7 +35,12 @@ adapter**.
   - `VmDeviceBridge` (device API calls),
   - checkpoint codecs (validated deserialization).
 - `VirtualMachine.createSession`/`execute` verify the PBC module **before**
-  execution; malformed or unverified bytecode is rejected.
+  execution; malformed or unverified bytecode is rejected. V2 signature and
+  call-descriptor validation is part of that gate, including stack effects and
+  resource bounds.
+- The centralized guest binder rejects duplicate, unknown, missing, and excess
+  arguments without exposing host callables. Built-in/device adapters retain
+  their explicit positional-only conventions and capability checks.
 
 ### 2.2 Capability-based device access
 
@@ -70,7 +76,9 @@ Scheduler adds per-cycle instruction/work budgets and task/queue limits
 - PBC decode + verify before execution; CRC32 integrity; canonical ordering;
   unknown sections/opcodes/versions rejected.
 - Checkpoint and OS-package codecs validate structure and bounds; malformed
-  input is rejected, never executed.
+  input is rejected, never executed. Checkpoint version 1 remains V1-only for
+  this phase; V2 sessions are refused with `CHECKPOINT_NOT_ELIGIBLE`, and foreign
+  module calls are rejected rather than executed with the wrong module state.
 - Dictionary keys are restricted to int/str/bool/None on restore
   (`ValueRuntime.restoreDictionaryContents`).
 

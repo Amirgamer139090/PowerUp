@@ -48,6 +48,7 @@ final class VmExecutionContext {
     private final ValueRuntime runtime;
     private final VmOperators operators;
     private final VmBuiltins builtins;
+    private final VmArgumentBinder argumentBinder;
     private final ArrayDeque<VmFrame> callStack = new ArrayDeque<>();
     private final Map<Integer, Integer> activeCalls = new HashMap<>();
     private final Map<String, VmBuiltin> builtinCache = new LinkedHashMap<>();
@@ -108,6 +109,7 @@ final class VmExecutionContext {
         this.runtime = new ValueRuntime(accounting, identities, heap);
         this.operators = new VmOperators(this);
         this.builtins = new VmBuiltins(this);
+        this.argumentBinder = new VmArgumentBinder(this);
         this.moduleEnvironment = VmCaptureEnvironment.module();
         heap.registerAllocated(moduleEnvironment, 0, false, moduleEnvironment::collectReferences);
         this.globals = createGlobals();
@@ -115,7 +117,7 @@ final class VmExecutionContext {
         accounting.checkAllocation((long) constantCount * (ResourceAccounting.REFERENCE_BYTES + 1));
         this.constants = new Value[constantCount];
         this.constantLoaded = new boolean[constantCount];
-        this.moduleFrame = createFrame(moduleView.function(0), moduleEnvironment);
+        this.moduleFrame = createFrame(moduleView.function(0), moduleView, moduleEnvironment);
         callStack.push(moduleFrame);
         heap.setRootProvider(this::collectRoots);
     }
@@ -137,6 +139,7 @@ final class VmExecutionContext {
         this.runtime = new ValueRuntime(accounting, identities, heap);
         this.operators = new VmOperators(this);
         this.builtins = new VmBuiltins(this);
+        this.argumentBinder = new VmArgumentBinder(this);
         this.moduleEnvironment = null;
         this.globals = createGlobals();
         int constantCount = module.constants().size();
@@ -336,7 +339,8 @@ final class VmExecutionContext {
             }
             if (requestedFunction != null && !requestedFunctionStarted) {
                 VmClosure closure = requestedClosure();
-                invokeClosure(closure, requestedArguments, true);
+                invokeClosure(closure, VmCallArguments.positional(
+                        requestedArguments == null ? List.of() : requestedArguments), true);
                 requestedFunctionStarted = true;
                 continue;
             }
@@ -514,8 +518,9 @@ final class VmExecutionContext {
                 Value container = stack.pop();
                 setItem(container, key, value);
             }
-            case MAKE_FUNCTION -> stack.push(makeClosure(Math.toIntExact(operand), frame));
+            case MAKE_FUNCTION -> makeClosure(Math.toIntExact(operand), frame);
             case CALL -> call(frame, Math.toIntExact(operand));
+            case CALL_V2 -> callV2(frame, operand);
             case RETURN -> returnFromFrame(frame);
             case HALT -> halt(frame);
             case LOAD_ATTR -> {
@@ -1102,25 +1107,38 @@ final class VmExecutionContext {
         return builtin;
     }
 
-    private VmClosure makeClosure(int functionId, VmFrame frame) {
-        if (functionId <= 0 || functionId >= moduleView.functions().size()) {
+    private void makeClosure(int functionId, VmFrame frame) {
+        VmModuleView definingModule = frame.moduleView();
+        if (functionId <= 0 || functionId >= definingModule.functions().size()) {
             throw failure(VmExecutionStatus.FAILED, "REFERENCE_INVALID", "Function identifier is invalid");
         }
-        VmFunction function = moduleView.function(functionId);
-        accounting.checkAllocation(VmClosure.BYTES);
+        VmFunction function = definingModule.function(functionId);
+        int defaultCount = definingModule.signature(functionId).defaultCount();
+        OperandStack stack = frame.stack();
+        if (defaultCount > stack.size()) {
+            throw failure(VmExecutionStatus.FAILED, "STACK_UNDERFLOW", "Operand stack underflow");
+        }
+        List<Value> stackValues = stack.values();
+        Value[] defaults = new Value[defaultCount];
+        int firstDefault = stackValues.size() - defaultCount;
+        for (int index = 0; index < defaultCount; index++) {
+            defaults[index] = stackValues.get(firstDefault + index);
+        }
+        long closureBytes = VmClosure.BYTES + (long) defaultCount * ResourceAccounting.REFERENCE_BYTES;
+        accounting.checkAllocation(closureBytes);
         ObjectIdentity identity = identities.next(ValueKind.REFERENCE);
-        accounting.objectAllocated(VmClosure.BYTES);
+        accounting.objectAllocated(closureBytes);
         VmClosure closure = null;
         try {
             closure = new VmClosure(functionId, function.name(), identity,
-                    captureEnvironment(functionId, frame.ownEnvironment()));
-            heap.registerAllocated(closure, VmClosure.BYTES, true, closure::collectReferences);
-            return closure;
+                    captureEnvironment(functionId, frame.ownEnvironment()), definingModule, List.of(defaults));
+            heap.registerAllocated(closure, closureBytes, true, closure::collectReferences);
+            stack.replaceDefaultsWithValue(defaultCount, closure);
         } catch (RuntimeException | Error error) {
             if (closure != null) {
                 heap.unregister(closure);
             }
-            accounting.objectReleased(VmClosure.BYTES);
+            accounting.objectReleased(closureBytes);
             throw error;
         }
     }
@@ -1223,7 +1241,8 @@ final class VmExecutionContext {
     }
 
     private void call(VmFrame caller, int argumentCount) {
-        if (argumentCount > profile.maxCallArguments()) {
+        long maximum = Math.min(profile.maxCallArguments(), profile.verificationProfile().limits().maxCallArguments());
+        if (argumentCount > maximum) {
             throw failure(VmExecutionStatus.FAILED, "ARGUMENT_LIMIT_EXCEEDED",
                     "Call argument count exceeds the execution limit");
         }
@@ -1232,18 +1251,102 @@ final class VmExecutionContext {
             arguments[index] = caller.stack().pop();
         }
         Value callable = caller.stack().pop();
+        invokeCallable(caller, callable, VmCallArguments.positional(List.of(arguments)));
+    }
+
+    private void callV2(VmFrame caller, long descriptorIndex) {
+        VmModuleView callingModule = caller.moduleView();
+        if (descriptorIndex < 0 || descriptorIndex >= callingModule.module().callDescriptors().size()) {
+            throw failure(VmExecutionStatus.FAILED, "REFERENCE_INVALID", "Call descriptor index is invalid");
+        }
+        PbcModule.CallDescriptor descriptor = callingModule.callDescriptor((int) descriptorIndex);
+        long slotCount = (long) descriptor.positionalCount() + descriptor.keywordCount()
+                + (descriptor.expandPositional() ? 1 : 0) + (descriptor.expandKeyword() ? 1 : 0);
+        long maximum = Math.min(profile.maxCallArguments(), profile.verificationProfile().limits().maxCallArguments());
+        if (slotCount > maximum) {
+            throw failure(VmExecutionStatus.FAILED, "ARGUMENT_LIMIT_EXCEEDED",
+                    "Call argument count exceeds the execution limit");
+        }
+        if (slotCount + 1 > caller.stack().size() || slotCount >= Integer.MAX_VALUE) {
+            throw failure(VmExecutionStatus.FAILED, "STACK_UNDERFLOW", "Operand stack underflow");
+        }
+        Value[] slots = new Value[(int) slotCount + 1];
+        for (int index = slots.length - 1; index >= 0; index--) {
+            slots[index] = caller.stack().pop();
+        }
+        int cursor = 1;
+        List<Value> positional = new ArrayList<>();
+        List<VmCallArguments.Keyword> keywords = new ArrayList<>();
+        for (int index = 0; index < descriptor.positionalCount(); index++) {
+            positional.add(slots[cursor++]);
+        }
+        if (descriptor.expandPositional()) {
+            if (!(slots[cursor++] instanceof ListValue positionalExpansion)) {
+                throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR", "Positional expansion requires a list");
+            }
+            checkExpansionSize(positionalExpansion.size(), maximum);
+            positional.addAll(positionalExpansion.elements());
+        }
+        for (int index = 0; index < descriptor.keywordCount(); index++) {
+            String name = callingModule.name(descriptor.keywordNameIndexes().get(index));
+            keywords.add(new VmCallArguments.Keyword(name, slots[cursor++]));
+        }
+        if (descriptor.expandKeyword()) {
+            if (!(slots[cursor++] instanceof DictValue keywordExpansion)) {
+                throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR", "Keyword expansion requires a dictionary");
+            }
+            checkExpansionSize(keywordExpansion.size(), maximum);
+            for (dev.powerup.runtime.DictionaryEntry entry : keywordExpansion.entries()) {
+                if (!(entry.key() instanceof dev.powerup.runtime.StringValue string)) {
+                    throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR",
+                            "Keyword expansion keys must be strings");
+                }
+                keywords.add(new VmCallArguments.Keyword(string.value(), entry.value()));
+            }
+        }
+        if (cursor != slots.length) {
+            throw failure(VmExecutionStatus.INTERNAL_ERROR, "INTERNAL_ERROR", "Call descriptor layout is inconsistent");
+        }
+        if ((long) positional.size() + keywords.size() > maximum) {
+            throw failure(VmExecutionStatus.FAILED, "ARGUMENT_LIMIT_EXCEEDED",
+                    "Call argument count exceeds the execution limit");
+        }
+        invokeCallable(caller, slots[0], VmCallArguments.of(positional, keywords));
+    }
+
+    private void checkExpansionSize(int size, long maximum) {
+        if (size > maximum || size > profile.maxCollectionElements()) {
+            throw failure(VmExecutionStatus.FAILED, "ARGUMENT_LIMIT_EXCEEDED",
+                    "Expanded argument collection limit exceeded");
+        }
+    }
+
+    private void invokeCallable(VmFrame caller, Value callable, VmCallArguments arguments) {
+        long maximum = Math.min(profile.maxCallArguments(), profile.verificationProfile().limits().maxCallArguments());
+        if (arguments.totalCount() > maximum) {
+            throw failure(VmExecutionStatus.FAILED, "ARGUMENT_LIMIT_EXCEEDED",
+                    "Call argument count exceeds the execution limit");
+        }
         if (callable instanceof VmBuiltin builtin) {
-            caller.stack().push(builtins.call(builtin, List.of(arguments)));
+            if (!arguments.keywords().isEmpty()) {
+                throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR",
+                        "Built-in functions do not accept keyword arguments");
+            }
+            caller.stack().push(builtins.call(builtin, arguments.positional()));
         } else if (callable instanceof VmClosure closure) {
-            invokeClosure(closure, List.of(arguments), false);
+            invokeClosure(closure, arguments, false);
         } else if (callable instanceof VmDeviceFunctionValue functionValue) {
             if (deviceBridge == null) {
                 throw failure(VmExecutionStatus.UNSUPPORTED_FEATURE,
                         "ATTRIBUTE_CAPABILITY_UNAVAILABLE",
                         "No device capability adapter is available for attributes");
             }
+            if (!arguments.keywords().isEmpty()) {
+                throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR",
+                        "Device functions do not accept keyword arguments");
+            }
             VmDeviceResult result = deviceBridge.invoke(functionValue.module(), functionValue.function(),
-                    List.of(arguments));
+                    arguments.positional());
             if (deviceBridge.isWaitPending()) {
                 deviceBridge.clearWaitPending();
                 yieldRequested = true;
@@ -1271,9 +1374,15 @@ final class VmExecutionContext {
         };
     }
 
-    private void invokeClosure(VmClosure closure, List<Value> arguments, boolean requested) {
-        VmFunction function = moduleView.function(closure.functionId());
-        if (arguments.size() > profile.maxCallArguments()) {
+    private void invokeClosure(VmClosure closure, VmCallArguments arguments, boolean requested) {
+        VmModuleView definingModule = closure.moduleView();
+        if (definingModule != moduleView) {
+            throw failure(VmExecutionStatus.UNSUPPORTED_FEATURE, "MODULE_IMPORT_UNAVAILABLE",
+                    "Cross-module calls require a module loader");
+        }
+        VmFunction function = definingModule.function(closure.functionId());
+        long maximum = Math.min(profile.maxCallArguments(), profile.verificationProfile().limits().maxCallArguments());
+        if (arguments.totalCount() > maximum) {
             throw failure(VmExecutionStatus.FAILED, "ARGUMENT_LIMIT_EXCEEDED",
                     "Call argument count exceeds the execution limit");
         }
@@ -1287,13 +1396,11 @@ final class VmExecutionContext {
             throw failure(VmExecutionStatus.FAILED, "RECURSION_ERROR",
                     "Function recursion limit is exhausted");
         }
-        if (arguments.size() != function.metadata().parameterCount()) {
-            throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR", "Function argument count does not match parameters");
-        }
-        VmFrame frame = createFrame(function, closure.environment());
+        List<Value> bound = argumentBinder.bind(closure, arguments);
+        VmFrame frame = createFrame(function, definingModule, closure.environment());
         try {
-            for (int index = 0; index < arguments.size(); index++) {
-                frame.bindParameter(index, arguments.get(index));
+            for (int index = 0; index < bound.size(); index++) {
+                frame.bindParameter(index, bound.get(index), bound.size());
             }
         } catch (RuntimeException | Error error) {
             frame.close();
@@ -1420,7 +1527,7 @@ final class VmExecutionContext {
         throw failure(VmExecutionStatus.FAILED, "NAME_ERROR", "Function '" + requestedFunction + "' does not exist");
     }
 
-    private VmFrame createFrame(VmFunction function, VmCaptureEnvironment parentEnvironment) {
+    private VmFrame createFrame(VmFunction function, VmModuleView moduleView, VmCaptureEnvironment parentEnvironment) {
         PbcModule.Function metadata = function.metadata();
         int localCount = Math.toIntExact(metadata.localCount());
         int cellCount = Math.toIntExact(metadata.cellCount());
@@ -1455,7 +1562,7 @@ final class VmExecutionContext {
             }
             accounting.objectAllocated(frameBytes);
             frameAllocated = true;
-            frame = new VmFrame(this, function, new OperandStack(this, profile.maxOperandStack()), locals,
+            frame = new VmFrame(this, function, moduleView, new OperandStack(this, profile.maxOperandStack()), locals,
                     initialized, cells, parentEnvironment, ownEnvironment, frameBytes);
             heap.registerAllocated(frame, frameBytes, false, frame::collectReferences);
             return frame;

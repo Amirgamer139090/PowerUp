@@ -4,12 +4,14 @@ import dev.powerup.runtime.ManagedHeap;
 import dev.powerup.runtime.Value;
 import dev.powerup.runtime.pbc.PbcModule;
 import java.util.ArrayDeque;
+import java.util.Objects;
 
 final class VmFrame {
     static final long BYTES = 128;
 
     private final VmExecutionContext context;
     private final VmFunction function;
+    private final VmModuleView moduleView;
     private final OperandStack stack;
     private final Value[] locals;
     private final boolean[] localInitialized;
@@ -21,11 +23,12 @@ final class VmFrame {
     private int ip;
     private boolean closed;
 
-    VmFrame(VmExecutionContext context, VmFunction function, OperandStack stack, Value[] locals,
-            boolean[] localInitialized, VmCell[] cells, VmCaptureEnvironment parentEnvironment,
+    VmFrame(VmExecutionContext context, VmFunction function, VmModuleView moduleView, OperandStack stack,
+            Value[] locals, boolean[] localInitialized, VmCell[] cells, VmCaptureEnvironment parentEnvironment,
             VmCaptureEnvironment ownEnvironment, long resourceBytes) {
         this.context = context;
         this.function = function;
+        this.moduleView = Objects.requireNonNull(moduleView, "moduleView");
         this.stack = stack;
         this.locals = locals;
         this.localInitialized = localInitialized;
@@ -37,6 +40,10 @@ final class VmFrame {
 
     VmFunction function() {
         return function;
+    }
+
+    VmModuleView moduleView() {
+        return moduleView;
     }
 
     OperandStack stack() {
@@ -134,7 +141,12 @@ final class VmFrame {
     }
 
     void bindParameter(int slot, Value value) {
-        if (slot < 0 || slot >= function.metadata().parameterCount()) {
+        bindParameter(slot, value, function.metadata().parameterCount());
+    }
+
+    void bindParameter(int slot, Value value, int declaredParameterCount) {
+        if (slot < 0 || slot >= declaredParameterCount || slot >= locals.length
+                || slot >= function.metadata().localSlots().size()) {
             throw context.failure(VmExecutionStatus.FAILED, "TYPE_ERROR",
                     "Parameter slot is out of bounds");
         }

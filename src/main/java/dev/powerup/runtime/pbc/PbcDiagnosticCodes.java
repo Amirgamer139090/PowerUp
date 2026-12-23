@@ -24,6 +24,8 @@ public final class PbcDiagnosticCodes {
     public static final String FUNCTION_RANGE_INVALID = "PBC_FUNCTION_RANGE_INVALID";
     public static final String FUNCTION_COUNT_LIMIT = "PBC_FUNCTION_COUNT_LIMIT";
     public static final String FUNCTION_METADATA_INVALID = "PBC_FUNCTION_METADATA_INVALID";
+    public static final String SIGNATURE_INVALID = "PBC_SIGNATURE_INVALID";
+    public static final String CALL_DESCRIPTOR_INVALID = "PBC_CALL_DESCRIPTOR_INVALID";
     public static final String SLOT_INVALID = "PBC_SLOT_INVALID";
     public static final String CAPTURE_INVALID = "PBC_CAPTURE_INVALID";
     public static final String GLOBAL_INVALID = "PBC_GLOBAL_INVALID";

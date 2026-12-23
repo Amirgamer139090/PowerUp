@@ -1,8 +1,9 @@
 # Language v2 — Implementation Roadmap
 
-> **Status:** L0 plan. Dependency-aware milestones. **No dates are estimated.**
-> L0 is complete when this plan is reviewed and approved; **L1 does not start
-> automatically.**
+> **Status:** L0 plan with implementation history through L2.7 Phase A.
+> **No dates are estimated.** L2.7 implements the verified V2 runtime foundation;
+> compiler-wide V2 emission, cross-module loading, and V2 checkpoint restore
+> remain gated follow-up work. L3 has not started.
 
 ---
 
@@ -28,7 +29,8 @@ L1 Control Flow & Collections (foundation)
   ├─ L2 Advanced Functions, Closures, Recursion
   │     └─ L2.5 PBC v2 Architecture & Migration Design (docs only)
   │           └─ L2.6 PBC v2 Design Review & Final Decisions (docs only)
-  │                 └─ (gates L3, L4, L9 and other PBC-v2 features)
+  │                 └─ L2.7 PBC v2 Runtime Foundation (Phase A)
+  │                       └─ (compiler migration and remaining runtime gates)
   ├─ L10 Virtual File I/O & Serialization (storage APIs)
   └─ L12 Debugging & Diagnostics (source maps)
         └─ L3 Iterators & Generators
@@ -47,9 +49,9 @@ L1 Control Flow & Collections (foundation)
 > Some edges are soft (e.g. L7 stdlib can grow incrementally). The graph shows
 > the **critical path**; independent tracks (debugging, file I/O) can proceed in
 > parallel once their foundations exist. **L2.5/L2.6 are documentation-only
-> design and review milestones**; milestones that require PBC v2 (L3, L4, L9,
-> and advanced function binding) are gated on owner approval of the
-> [pbc-v2-design.md](pbc-v2-design.md) specification.
+> design and review milestones**; L2.7 implements their approved Phase A runtime
+> foundation. Later PBC-v2 features (L3, L4, L9, compiler migration, module
+> loading, and checkpoint extension) remain gated on their own milestones.
 
 ---
 
@@ -85,12 +87,10 @@ L1 Control Flow & Collections (foundation)
   functions, closures, recursion, and composition verified with dedicated tests
   and documented semantics (including the hoisting / no-`nonlocal` scoping
   rule). See [functions.md](functions.md).
-- **Deferred (require PBC v2, awaiting owner approval):** default parameter
-  values, keyword arguments, `*args`, `**kwargs`. The v1.0 `Function` record
-  cannot store defaults/variadic markers and `CALL` conveys no keyword names.
-  The exact incompatibility is in [functions.md](functions.md) §3; the reviewed
-  PBC v2 design is in [pbc-v2-design.md](pbc-v2-design.md) (L2.5/L2.6, design
-  only).
+- **L2.7 runtime delivered:** verified V2 modules support default parameter
+  values, keyword arguments, `*args`, and `**kwargs`. The normal compiler still
+  emits v1.0 and does not lower the advanced source syntax; see
+  [functions.md](functions.md) §6 and [pbc-v2-design.md](pbc-v2-design.md) §13.
 - **Dependencies:** L1.
 - **Test strategy (delivered):** 37 new tests (lambda parser + function
   semantics: first-class, higher-order, lambda, closures, composition, GC).
@@ -111,8 +111,9 @@ L1 Control Flow & Collections (foundation)
 - **Dependencies:** L2 (confirmed the exact v1.0 incompatibilities).
 - **Deliverable:** [pbc-v2-design.md](pbc-v2-design.md) plus updates to
   `bytecode-evolution.md`, `functions.md`, and `README.md`.
-- **Compatibility:** PBC v1.0 unchanged and permanently supported; all v2
-  features labeled DESIGN ONLY pending owner approval.
+- **Compatibility:** PBC v1.0 unchanged and permanently supported. This milestone
+  was design-only; L2.7 subsequently implemented its approved Phase A runtime
+  foundation.
 - **Acceptance:** the design doc covers all required sections and every
   proposal is evidence-based against the v1.0 source. **Implementation of PBC
   v2 is gated on owner approval.** L2.6 reviewed and resolved the initial
@@ -130,10 +131,29 @@ L1 Control Flow & Collections (foundation)
   reuse `MAKE_FUNCTION` (no `MAKE_FUNCTION_V2`); retain `CALL_V2` only for the
   demonstrated keyword/expansion need; preserve positional `parameterCount`;
   use independent language versions and exact checkpoint identity.
-- **Compatibility:** PBC v1.0 remains byte-for-byte supported; all v2 features
-  remain DESIGN ONLY pending explicit owner approval.
+- **Compatibility:** PBC v1.0 remains byte-for-byte supported. This milestone
+  was design-only; L2.7 subsequently implemented the approved Phase A foundation.
 - **Acceptance:** all nine L2.6 investigations are answered with source
   evidence, and remaining implementation risks are explicit. L3 has not started.
+
+### L2.7 — PBC v2 Runtime Foundation — **PHASE A IMPLEMENTED WITH LIMITATIONS**
+- **Scope (delivered):** explicit V1/V2 format dispatch; V2 sections `0x0100`
+  and `0x0101`; signature and call-descriptor validation; reused `MAKE_FUNCTION`;
+  `CALL_V2`; centralized guest argument binding; closure defaults and GC roots;
+  legacy/host adapters; explicit V2 checkpoint refusal.
+- **Dependencies:** approved L2.6 architecture and L2 function runtime.
+- **Deliverable:** production PBC/VM changes plus V2 fixture and verifier/VM
+  tests. The normal compiler remains on PBC v1.0; test-only builders construct
+  V2 modules.
+- **Compatibility:** V1 golden fixtures and the existing regression suite pass;
+  V1 checkpoint version 1 is unchanged. No release or merge is performed.
+- **Limitations:** foreign-module invocation is rejected until a safe module
+  loader and per-module state design exists. V2 checkpoint encode/restore is
+  refused with `CHECKPOINT_NOT_ELIGIBLE`. Advanced source syntax and compiler
+  V2 emission remain for a later milestone.
+- **Acceptance:** verified V2 modules execute defaults, keywords, variadics,
+  expansions, and combined signatures through decode → verify → VM; malformed
+  metadata and resource-limit cases are rejected safely. L3 has not started.
 
 ### L3 — Iterators and Generators
 - **Scope:** user-defined iterators, `yield`, generator functions, resumable

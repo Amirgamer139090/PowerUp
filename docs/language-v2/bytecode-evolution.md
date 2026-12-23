@@ -1,10 +1,10 @@
 # Language v2 — Bytecode Evolution (PBC v1.0 → v2)
 
-> **Status:** L0 audit + L2.5 design. **PBC v1.0 is frozen and remains
-> readable.** This document audits v1.0 and summarizes the v2 direction; the
-> full PBC v2 architecture and migration specification is in
-> [pbc-v2-design.md](pbc-v2-design.md) (**DESIGN ONLY — not implemented**).
-> No v1.0 opcode or layout is modified.
+> **Status:** L0 audit + approved L2.5/L2.6 design + L2.7 Phase A runtime
+> foundation. **PBC v1.0 is frozen and remains readable.** The full architecture
+> and implementation boundary are in [pbc-v2-design.md](pbc-v2-design.md). V2
+> decoding/verification/execution is implemented for signatures and `CALL_V2`;
+> the normal compiler still emits v1.0, and no v1.0 opcode or layout is changed.
 
 ---
 
@@ -44,10 +44,10 @@ Stack ops (`LOAD_CONST`, `LOAD_NONE`, `POP`, `DUP`, `ROT`); variable ops
 `SETUP_FINALLY`, `RAISE`, `END_FINALLY`); modules/attrs (`IMPORT_MODULE`,
 `LOAD_ATTR`); `YIELD`, `HALT`.
 
-**Critical audit finding:** the collection opcodes and `IMPORT_MODULE` are
-**defined but not implemented** in the VM `execute()` switch; `YIELD` requires a
-scheduler-controlled session. The verifier admits them, but execution rejects
-them as `UNSUPPORTED_OPCODE`/`UNSUPPORTED_FEATURE`.
+**Audit finding:** the L0 collection opcodes were dead code and were implemented
+in L1. `IMPORT_MODULE` remains unavailable, and `YIELD` requires a
+scheduler-controlled session. The verifier admits supported instructions, but
+execution rejects unavailable ones as `UNSUPPORTED_OPCODE`/`UNSUPPORTED_FEATURE`.
 
 ### 1.4 Verification (`PbcVerifier`)
 
@@ -72,8 +72,8 @@ them as `UNSUPPORTED_OPCODE`/`UNSUPPORTED_FEATURE`.
 
 > The complete PBC v2 format, versioning, signature layout, CALL encoding,
 > verifier, compatibility, and migration specification is in
-> [pbc-v2-design.md](pbc-v2-design.md) (**DESIGN ONLY**). This section
-> summarizes the direction; the design doc is authoritative.
+> [pbc-v2-design.md](pbc-v2-design.md). This section summarizes the approved
+> direction and L2.7 implementation status; the design doc is authoritative.
 
 ### 2.1 Goals
 
@@ -114,14 +114,13 @@ them as `UNSUPPORTED_OPCODE`/`UNSUPPORTED_FEATURE`.
     generators.
   - Modules: implement `IMPORT_MODULE` with allow-list.
   - New: `BUILD_TUPLE`, `BUILD_SET`, `MATCH_*` (pattern matching), async opcodes.
-  - **Function signatures & calls (proposed, pending approval):** dense signature
-    descriptors in new section `0x0100`; the existing `MAKE_FUNCTION` is reused
+  - **Function signatures & calls (L2.7 runtime implemented):** dense signature
+    descriptors in section `0x0100`; the existing `MAKE_FUNCTION` is reused
     with a signature-derived stack effect (no `MAKE_FUNCTION_V2`). Keyword and
-    expansion calls use `CALL_V2` (`0x63`) with call descriptors in new section
+    expansion calls use `CALL_V2` (`0x63`) with call descriptors in section
     `0x0101`. Sections 7–8 remain source-map/debug metadata. See
     [pbc-v2-design.md](pbc-v2-design.md) §2 and §5–§8 for the exact layouts and
-    opcode necessity analysis, and [functions.md](functions.md) §3 for the v1.0
-    incompatibility.
+    [functions.md](functions.md) §6 for implemented semantics and limitations.
 
 ### 2.4 Module metadata
 
@@ -162,7 +161,18 @@ them as `UNSUPPORTED_OPCODE`/`UNSUPPORTED_FEATURE`.
 
 ---
 
-## 3. Explicit non-goals for L0
+## 3. L2.7 implementation boundary
+
+- V1 decoding, verification, execution, golden fixtures, and optional opaque
+  sections remain supported.
+- V2 sections `0x0100` and `0x0101`, signature validation, reused
+  `MAKE_FUNCTION`, `CALL_V2`, centralized binding, closure defaults, and GC
+  retention are implemented and tested with V2 fixtures.
+- Compiler-wide V2 emission is not enabled. V2 checkpoint restore is rejected;
+  V2 sessions cannot be checkpointed under checkpoint version 1. Foreign-module
+  calls remain explicitly unavailable until a safe module loader exists.
+
+## 4. Explicit non-goals for L0
 
 - Do **not** modify PBC v1.0 opcode definitions or layout.
 - Do **not** change the compiler to emit v2 during L0.

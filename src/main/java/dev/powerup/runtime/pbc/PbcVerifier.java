@@ -90,6 +90,7 @@ public final class PbcVerifier {
         private boolean allFunctionsMetadataValid = true;
         private boolean allRangesValid = true;
         private boolean exceptionStructureValid = true;
+        private boolean v2MetadataValid = true;
         private Map<Long, Integer> normalHeights = Map.of();
 
         private Verifier(PbcModule module, PbcVerificationProfile profile) {
@@ -102,6 +103,7 @@ public final class PbcVerifier {
             validateHeaderAndSections();
             validateConstantsAndNames();
             validateFunctions();
+            validateV2Metadata();
             validateCaptureRelationships();
             validateModuleRequirements();
             int exceptionDiagnosticStart = diagnostics.size();
@@ -113,7 +115,7 @@ public final class PbcVerifier {
             validateExceptionControlFlow();
             exceptionStructureValid &= diagnostics.size() == exceptionDiagnosticStart;
             validateFeatures();
-            if (decodeComplete && allFunctionsMetadataValid && allRangesValid && exceptionStructureValid) {
+            if (decodeComplete && allFunctionsMetadataValid && allRangesValid && exceptionStructureValid && v2MetadataValid) {
                 verifyControlFlow();
             }
             return diagnostics.result();
@@ -121,10 +123,13 @@ public final class PbcVerifier {
 
         private void validateHeaderAndSections() {
             PbcModule.Header header = module.header();
-            if (header.formatVersion() != 0x0100) {
+            boolean v2 = header.formatVersion() == PbcModule.FORMAT_V2;
+            if (header.formatVersion() != PbcModule.FORMAT_V1 && !v2) {
                 report(PbcDiagnosticCodes.VERSION_UNSUPPORTED, "Unsupported PBC format version", NO_FUNCTION, -1);
             }
-            if (header.languageVersion() != 0x0100) {
+            if (header.formatVersion() == PbcModule.FORMAT_V1 && header.languageVersion() != PbcModule.FORMAT_V1
+                    || v2 && header.languageVersion() != PbcModule.FORMAT_V1
+                    && header.languageVersion() != PbcModule.FORMAT_V2) {
                 report(PbcDiagnosticCodes.VERSION_UNSUPPORTED, "Unsupported language version", NO_FUNCTION, -1);
             }
             if (header.compilerVersion() <= 0 || header.compilerVersion() > 0xFFFF || header.reserved16() != 0
@@ -133,7 +138,7 @@ public final class PbcVerifier {
                         NO_FUNCTION, -1);
             }
             long expectedHeaderSize = 32L + 20L * header.sectionCount();
-            if (header.sectionCount() < 0 || header.sectionCount() > 0xFFFF
+            if (header.sectionCount() < (v2 ? 8 : 6) || header.sectionCount() > 0xFFFF
                     || header.sectionCount() != module.sections().size() || header.headerSize() != expectedHeaderSize
                     || header.sectionCount() > limits.maxSections()) {
                 report(PbcDiagnosticCodes.HEADER_INVALID, "Invalid header size or section count", NO_FUNCTION, -1);
@@ -150,6 +155,7 @@ public final class PbcVerifier {
         }
 
         private void validateSections(PbcModule.Header header) {
+            boolean v2 = header.formatVersion() == PbcModule.FORMAT_V2;
             Map<Integer, PbcModule.Section> byId = new HashMap<>();
             int optionalExtensions = 0;
             long footerOffset = module.fileSize() >= 8 ? module.fileSize() - 8 : -1;
@@ -180,7 +186,13 @@ public final class PbcVerifier {
                     report(PbcDiagnosticCodes.SECTION_INVALID, "Invalid section flags", NO_FUNCTION,
                             section.offset());
                 }
-                if (section.id() >= 0x0100) {
+                if (v2 && (section.id() == PbcModule.SECTION_SIGNATURES
+                        || section.id() == PbcModule.SECTION_CALL_DESCRIPTORS)) {
+                    if (section.flags() != 1) {
+                        report(PbcDiagnosticCodes.SECTION_INVALID, "Required V2 section is not mandatory", NO_FUNCTION,
+                                section.offset());
+                    }
+                } else if (section.id() >= 0x0100) {
                     optionalExtensions++;
                     if (section.flags() != 2 || section.elementCount() != 0) {
                         report(PbcDiagnosticCodes.SECTION_UNSUPPORTED,
@@ -233,6 +245,18 @@ public final class PbcVerifier {
                             section.offset());
                 }
             }
+            if (v2) {
+                for (int id : new int[] {PbcModule.SECTION_SIGNATURES, PbcModule.SECTION_CALL_DESCRIPTORS}) {
+                    PbcModule.Section section = byId.get(id);
+                    if (section == null) {
+                        report(PbcDiagnosticCodes.SECTION_MISSING, "Required V2 section is missing: " + id,
+                                NO_FUNCTION, -1);
+                    } else if (section.flags() != 1) {
+                        report(PbcDiagnosticCodes.SECTION_INVALID, "Required V2 section is not mandatory", NO_FUNCTION,
+                                section.offset());
+                    }
+                }
+            }
             for (int id = 7; id <= 8; id++) {
                 PbcModule.Section section = byId.get(id);
                 if (section != null && (section.flags() != 2 || section.elementCount() != 0)) {
@@ -254,6 +278,21 @@ public final class PbcVerifier {
                                 section.offset());
                     }
                 }
+            }
+            if (v2) {
+                for (int id : new int[] {PbcModule.SECTION_SIGNATURES, PbcModule.SECTION_CALL_DESCRIPTORS}) {
+                    PbcModule.Section section = byId.get(id);
+                    if (section != null) {
+                        long expectedLength = expectedSectionLength(id);
+                        if (expectedLength >= 0 && section.length() != expectedLength) {
+                            report(PbcDiagnosticCodes.SECTION_INVALID,
+                                    "Section payload length does not match its decoded records", NO_FUNCTION,
+                                    section.offset());
+                        }
+                    }
+                }
+                checkSectionCount(PbcModule.SECTION_SIGNATURES, module.signatures().size());
+                checkSectionCount(PbcModule.SECTION_CALL_DESCRIPTORS, module.callDescriptors().size());
             }
             checkSectionCount(1, module.constants().size());
             checkSectionCount(2, module.names().size());
@@ -321,6 +360,39 @@ public final class PbcVerifier {
                     total = size;
                 }
                 case 6 -> total = module.instructionStreamLength();
+                case PbcModule.SECTION_SIGNATURES -> {
+                    if (module.header().formatVersion() != PbcModule.FORMAT_V2) {
+                        return -1;
+                    }
+                    for (PbcModule.FunctionSignature signature : module.signatures()) {
+                        if (signature == null || signature.declaredParameterCount() < 0
+                                || signature.positionalParameterCount() < 0) {
+                            return -1;
+                        }
+                        long recordSize = 8;
+                        if ((signature.signatureFlags() & PbcModule.SIGNATURE_EXTENDED) != 0) {
+                            recordSize = saturatedAdd(recordSize,
+                                    saturatedMultiply(signature.declaredParameterCount(), 2));
+                        }
+                        if (recordSize < 0 || (total = saturatedAdd(total, recordSize)) < 0) {
+                            return -1;
+                        }
+                    }
+                }
+                case PbcModule.SECTION_CALL_DESCRIPTORS -> {
+                    if (module.header().formatVersion() != PbcModule.FORMAT_V2) {
+                        return -1;
+                    }
+                    for (PbcModule.CallDescriptor descriptor : module.callDescriptors()) {
+                        if (descriptor == null || descriptor.keywordCount() < 0) {
+                            return -1;
+                        }
+                        long recordSize = saturatedAdd(8, saturatedMultiply(descriptor.keywordCount(), 4));
+                        if (recordSize < 0 || (total = saturatedAdd(total, recordSize)) < 0) {
+                            return -1;
+                        }
+                    }
+                }
                 default -> {
                     return -1;
                 }
@@ -562,6 +634,180 @@ public final class PbcVerifier {
                 }
             }
             return Integer.compare(leftBytes.length, rightBytes.length);
+        }
+
+        private void validateV2Metadata() {
+            boolean v2 = module.header().formatVersion() == PbcModule.FORMAT_V2;
+            if (!v2) {
+                if (!module.signatures().isEmpty() || !module.callDescriptors().isEmpty()) {
+                    v2MetadataValid = false;
+                    report(PbcDiagnosticCodes.SECTION_UNSUPPORTED,
+                            "V1 modules cannot contain typed V2 metadata", NO_FUNCTION, -1);
+                }
+                return;
+            }
+            if (module.signatures().size() != module.functions().size()) {
+                v2MetadataValid = false;
+                report(PbcDiagnosticCodes.METADATA_COUNT_MISMATCH,
+                        "V2 signature count must equal the function count", NO_FUNCTION, -1);
+            }
+            if (module.callDescriptors().size() > limits.maxInstructions()) {
+                v2MetadataValid = false;
+                report(PbcDiagnosticCodes.COUNT_LIMIT, "V2 call descriptor table exceeds the limit", NO_FUNCTION, -1);
+            }
+            int signatureScan = boundedSize(module.signatures().size(), limits.maxFunctions());
+            for (int index = 0; index < signatureScan; index++) {
+                PbcModule.FunctionSignature signature = module.signatures().get(index);
+                PbcModule.Function function = index < module.functions().size() ? module.functions().get(index) : null;
+                int functionId = index < functions.size() ? functions.get(index).id : index;
+                long offset = function == null ? -1 : function.codeOffset();
+                if (signature == null || function == null) {
+                    invalidateV2(PbcDiagnosticCodes.SIGNATURE_INVALID, "Missing function signature record",
+                            functionId, offset);
+                    continue;
+                }
+                validateSignature(signature, function, functionId, offset);
+            }
+            int descriptorScan = boundedSize(module.callDescriptors().size(), limits.maxInstructions());
+            for (int index = 0; index < descriptorScan; index++) {
+                validateCallDescriptor(module.callDescriptors().get(index), index);
+            }
+            if (module.header().languageVersion() == PbcModule.FORMAT_V1) {
+                for (PbcModule.FunctionSignature signature : module.signatures()) {
+                    if (signature != null && signature.extended()) {
+                        invalidateV2(PbcDiagnosticCodes.FEATURE_UNSUPPORTED,
+                                "V1 language modules require non-extended signatures", NO_FUNCTION, -1);
+                        break;
+                    }
+                }
+            }
+        }
+
+        private void validateSignature(PbcModule.FunctionSignature signature, PbcModule.Function function,
+                                       int functionId, long offset) {
+            int flags = signature.signatureFlags();
+            int declared = signature.declaredParameterCount();
+            int positional = signature.positionalParameterCount();
+            boolean valid = true;
+            if ((flags & ~PbcModule.SIGNATURE_EXTENDED) != 0 || signature.reserved() != 0
+                    || declared < 0 || positional < 0 || declared > limits.maxParameters()
+                    || positional > limits.maxParameters() || declared < positional
+                    || positional != function.parameterCount() || declared > function.localCount()
+                    || declared > function.localSlots().size()) {
+                valid = false;
+            }
+            if (functionId == 0 && (signature.extended() || declared != 0 || positional != 0)) {
+                valid = false;
+            }
+            if (!signature.extended()) {
+                if (declared != positional || !signature.parameterFlags().isEmpty()) {
+                    valid = false;
+                }
+            } else {
+                if (signature.parameterFlags().size() != declared) {
+                    valid = false;
+                } else {
+                    valid &= validateParameterFlags(signature.parameterFlags(), declared, positional);
+                }
+            }
+            if (!valid) {
+                invalidateV2(PbcDiagnosticCodes.SIGNATURE_INVALID,
+                        "Invalid function signature counts, flags, or parameter ordering", functionId, offset);
+            }
+        }
+
+        private boolean validateParameterFlags(List<Integer> parameterFlags, int declared, int positional) {
+            boolean valid = true;
+            int variadicPositional = -1;
+            int variadicKeyword = -1;
+            boolean defaultSeen = false;
+            for (int index = 0; index < declared; index++) {
+                Integer boxed = parameterFlags.get(index);
+                if (boxed == null || (boxed & ~0x001FL) != 0) {
+                    valid = false;
+                    continue;
+                }
+                int flags = boxed;
+                boolean positionalOnly = (flags & PbcModule.PARAM_POSITIONAL_ONLY) != 0;
+                boolean hasDefault = (flags & PbcModule.PARAM_HAS_DEFAULT) != 0;
+                boolean variadicPos = (flags & PbcModule.PARAM_VARIADIC_POSITIONAL) != 0;
+                boolean variadicKeywordFlag = (flags & PbcModule.PARAM_VARIADIC_KEYWORD) != 0;
+                boolean keywordOnly = (flags & PbcModule.PARAM_KEYWORD_ONLY) != 0;
+                if (positionalOnly && keywordOnly || variadicPos && variadicKeywordFlag) {
+                    valid = false;
+                }
+                if (variadicPos) {
+                    if (variadicPositional >= 0 || index != positional - 1 || positionalOnly || hasDefault
+                            || keywordOnly || index >= positional) {
+                        valid = false;
+                    }
+                    variadicPositional = index;
+                }
+                if (variadicKeywordFlag) {
+                    if (variadicKeyword >= 0 || index != declared - 1 || declared <= positional || positionalOnly
+                            || hasDefault || variadicPos || keywordOnly) {
+                        valid = false;
+                    }
+                    variadicKeyword = index;
+                }
+                if (index < positional) {
+                    if (keywordOnly || variadicKeywordFlag) {
+                        valid = false;
+                    }
+                    if (!variadicPos) {
+                        if (defaultSeen && !hasDefault) {
+                            valid = false;
+                        }
+                        if (hasDefault) {
+                            defaultSeen = true;
+                        }
+                    }
+                } else {
+                    if (positionalOnly || variadicPos || !keywordOnly && !variadicKeywordFlag) {
+                        valid = false;
+                    }
+                }
+                if (hasDefault && (variadicPos || variadicKeywordFlag)) {
+                    valid = false;
+                }
+            }
+            return valid;
+        }
+
+        private void validateCallDescriptor(PbcModule.CallDescriptor descriptor, int index) {
+            if (descriptor == null) {
+                invalidateV2(PbcDiagnosticCodes.CALL_DESCRIPTOR_INVALID, "Missing call descriptor", NO_FUNCTION, index);
+                return;
+            }
+            boolean valid = (descriptor.flags() & ~0x0003) == 0 && descriptor.reserved() == 0
+                    && descriptor.positionalCount() >= 0 && descriptor.keywordCount() >= 0
+                    && descriptor.positionalCount() <= limits.maxCallArguments()
+                    && descriptor.keywordCount() <= limits.maxCallArguments()
+                    && descriptor.keywordCount() <= limits.maxParameters()
+                    && descriptor.keywordNameIndexes().size() == descriptor.keywordCount();
+            long argumentSlots = (long) descriptor.positionalCount() + descriptor.keywordCount()
+                    + (descriptor.expandPositional() ? 1 : 0) + (descriptor.expandKeyword() ? 1 : 0);
+            if (argumentSlots > limits.maxCallArguments()) {
+                valid = false;
+            }
+            Set<Long> names = new HashSet<>();
+            int scan = boundedSize(descriptor.keywordNameIndexes().size(), limits.maxParameters());
+            for (int keyword = 0; keyword < scan; keyword++) {
+                Long nameIndex = descriptor.keywordNameIndexes().get(keyword);
+                if (nameIndex == null || !indexValid(nameIndex, module.names().size())
+                        || decodedName(nameIndex) == null || !names.add(nameIndex)) {
+                    valid = false;
+                }
+            }
+            if (!valid) {
+                invalidateV2(PbcDiagnosticCodes.CALL_DESCRIPTOR_INVALID,
+                        "Invalid call descriptor flags, counts, or keyword references", NO_FUNCTION, index);
+            }
+        }
+
+        private void invalidateV2(String code, String message, int functionId, long offset) {
+            v2MetadataValid = false;
+            report(code, message, functionId, offset);
         }
 
         private void validateFunctions() {
@@ -1218,6 +1464,16 @@ public final class PbcVerifier {
                         if (operand > limits.maxCallArguments()) {
                             report(PbcDiagnosticCodes.RESOURCE_LIMIT, "Call argument count exceeds the limit",
                                     functionId, instruction.offset());
+                        }
+                    }
+                    case CALL_V2 -> {
+                        if (module.header().languageVersion() == PbcModule.FORMAT_V1) {
+                            report(PbcDiagnosticCodes.FEATURE_UNSUPPORTED,
+                                    "CALL_V2 requires V2 language semantics", functionId, instruction.offset());
+                        }
+                        if (!indexValid(operand, module.callDescriptors().size())) {
+                            report(PbcDiagnosticCodes.CALL_DESCRIPTOR_INVALID,
+                                    "Invalid call descriptor reference", functionId, instruction.offset());
                         }
                     }
                     case MAKE_FUNCTION -> {
@@ -1919,7 +2175,21 @@ public final class PbcVerifier {
             long operand = instruction.operand();
             return switch (instruction.opcode()) {
                 case LOAD_CONST, LOAD_NONE, LOAD_LOCAL, LOAD_CELL, LOAD_FREE, LOAD_GLOBAL, LOAD_BUILTIN,
-                        MAKE_FUNCTION, IMPORT_MODULE -> increment(height, 1);
+                        IMPORT_MODULE -> increment(height, 1);
+                case MAKE_FUNCTION -> {
+                    if (module.header().formatVersion() != PbcModule.FORMAT_V2) {
+                        yield increment(height, 1);
+                    }
+                    if (!indexValid(operand, module.signatures().size())) {
+                        yield -1;
+                    }
+                    PbcModule.FunctionSignature signature = module.signatures().get((int) operand);
+                    if (signature == null) {
+                        yield -1;
+                    }
+                    int defaults = signature.defaultCount();
+                    yield height >= defaults ? height - defaults + 1 : -1;
+                }
                 case POP, STORE_LOCAL, STORE_CELL, STORE_GLOBAL -> decrement(height, 1);
                 case DUP -> height >= 1 ? increment(height, 1) : -1;
                 case ROT -> height >= 2 && operand >= 2 && operand <= height ? height : -1;
@@ -1943,6 +2213,20 @@ public final class PbcVerifier {
                 case CALL -> {
                     long needed = operand + 1;
                     yield height >= needed ? (int) (height - operand) : -1;
+                }
+                case CALL_V2 -> {
+                    if (module.header().formatVersion() != PbcModule.FORMAT_V2
+                            || !indexValid(operand, module.callDescriptors().size())) {
+                        yield -1;
+                    }
+                    PbcModule.CallDescriptor descriptor = module.callDescriptors().get((int) operand);
+                    if (descriptor == null) {
+                        yield -1;
+                    }
+                    long slots = (long) descriptor.positionalCount() + descriptor.keywordCount()
+                            + (descriptor.expandPositional() ? 1 : 0) + (descriptor.expandKeyword() ? 1 : 0);
+                    long needed = slots + 1;
+                    yield height >= needed ? (int) (height - slots) : -1;
                 }
                 case RETURN -> height == 1 ? 0 : -1;
                 case RAISE -> height >= 1 ? decrement(height, 1) : -1;

@@ -12,6 +12,7 @@ import dev.powerup.runtime.NoneValue;
 import dev.powerup.runtime.RangeValue;
 import dev.powerup.runtime.StringValue;
 import dev.powerup.runtime.Value;
+import dev.powerup.runtime.pbc.PbcModule;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -113,6 +114,9 @@ final class VmCheckpointGraph {
                 return existing;
             }
             typeOf(value);
+            if (value instanceof VmClosure closure && closure.moduleView().formatVersion() == PbcModule.FORMAT_V2) {
+                throw new IllegalArgumentException("V2 closure state cannot be represented by checkpoint version 1");
+            }
             if (objects.size() >= maximumObjects) {
                 throw new IllegalArgumentException("Checkpoint object limit exceeded");
             }

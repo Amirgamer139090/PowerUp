@@ -38,6 +38,10 @@ public final class VmCheckpointCodec {
                 return VmCheckpointResult.failure(List.of(diagnostic("CHECKPOINT_NOT_ELIGIBLE",
                         "VM session is not at a checkpointable suspension point")));
             }
+            if (context.moduleView().formatVersion() == PbcModule.FORMAT_V2) {
+                return VmCheckpointResult.failure(List.of(diagnostic("CHECKPOINT_NOT_ELIGIBLE",
+                        "V2 suspended execution state requires a future checkpoint representation")));
+            }
             PbcModule module = context.moduleView().module();
             PbcEncodingResult encoded = PbcCodec.encode(module, context.profile().verificationProfile());
             if (!encoded.isSuccess()) {
@@ -91,6 +95,10 @@ public final class VmCheckpointCodec {
         Objects.requireNonNull(module, "module");
         Objects.requireNonNull(vmProfile, "vmProfile");
         Objects.requireNonNull(checkpointProfile, "checkpointProfile");
+        if (module.header().formatVersion() == PbcModule.FORMAT_V2) {
+            return VmSessionCreationResult.failure(List.of(diagnostic("CHECKPOINT_NOT_ELIGIBLE",
+                    "V2 suspended execution state requires a future checkpoint representation")));
+        }
         try {
             DecodedEnvelope envelope = decodeEnvelope(record, checkpointProfile.maxBytes());
             PbcEncodingResult encoded = PbcCodec.encode(module, vmProfile.verificationProfile());

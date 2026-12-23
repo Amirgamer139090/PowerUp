@@ -1,8 +1,8 @@
 # Language v2 — Grammar Roadmap
 
-> **Status:** L0. Compares the grammar the parser actually accepts today with the
-> target grammar, and orders grammar features by dependency. Evidence:
-> [feature-matrix.md](feature-matrix.md).
+> **Status:** grammar audit with L2.7 runtime-status notes. The parser and normal
+> compiler have not been migrated for advanced V2 argument syntax; L2.7 changes
+> only verified V2 runtime support. Evidence: [feature-matrix.md](feature-matrix.md).
 
 ---
 
@@ -82,9 +82,9 @@ support. The order below follows dependency, not syntax convenience.
    removes parser/compiler mismatches.
 4. **Bitwise operators & `is`/`in`** — `IS`/`IS_NOT` opcodes already execute;
    add bitwise opcodes + `VmOperators` support.
-5. **Functions: defaults, keyword args, `*args`/`**kwargs`** — **require PBC
-   v2** (see [functions.md](functions.md) §3); deferred pending the v2 format
-   migration approval.
+5. **Functions: defaults, keyword args, `*args`/`**kwargs`** — the V2 runtime
+   representation is implemented (L2.7), but parser/AST/compiler lowering and
+   V2 emission remain deferred (see [functions.md](functions.md) §6).
 6. **`global` / `nonlocal`** — resolver + compiler store-category changes.
 7. **Modules: `import` / `from`** — module loader + `IMPORT_MODULE` + allow-list.
 8. **Classes & inheritance** — object value kind, `__init__`, method dispatch,

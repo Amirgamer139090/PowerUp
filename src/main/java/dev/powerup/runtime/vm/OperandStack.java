@@ -82,6 +82,31 @@ final class OperandStack {
         values.set(values.size() - depth, top);
     }
 
+    void replaceDefaultsWithValue(int count, Value value) {
+        if (count == 0) {
+            push(value);
+            return;
+        }
+        if (count < 0 || count > values.size()) {
+            throw context.failure(VmExecutionStatus.FAILED, "STACK_UNDERFLOW",
+                    "Operand stack underflow");
+        }
+        values.set(values.size() - 1, value);
+        removeBelowTop(count - 1);
+    }
+
+    void removeBelowTop(int count) {
+        if (count < 0 || count >= values.size()) {
+            throw context.failure(VmExecutionStatus.FAILED, "STACK_UNDERFLOW",
+                    "Operand stack underflow");
+        }
+        int first = values.size() - 1 - count;
+        for (int index = first; index < values.size() - 1; index++) {
+            context.accounting().objectReleased(SLOT_BYTES);
+        }
+        values.subList(first, values.size() - 1).clear();
+    }
+
     void clear() {
         while (!values.isEmpty()) {
             values.remove(values.size() - 1);
