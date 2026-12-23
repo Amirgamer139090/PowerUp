@@ -566,7 +566,8 @@ final class CompilerEngine {
     }
 
     private void checkOptions() throws CompilationException {
-        if (limits.maxSections() < 6 || options.recursionLimit() > limits.maxRecursionDeclaration()
+        int requiredSections = hasGeneratorFunctions() ? 8 : 6;
+        if (limits.maxSections() < requiredSections || options.recursionLimit() > limits.maxRecursionDeclaration()
                 || options.recursionLimit() > limits.maxCallDepth()) {
             throw error(CompilationDiagnosticCodes.COMPILATION_LIMIT, program.location(),
                     "Compiler options exceed the active PBC verification profile.");
@@ -591,7 +592,26 @@ final class CompilerEngine {
                 plan.emitter.emit(PbcOpcode.RETURN, plan.definition.location());
             }
             plan.relocated = plan.emitter.relocate();
+            if (plan.functionId > 0 && plan.definition.generator()) {
+                if (!containsGeneratorYield(plan)) {
+                    plan.emitter.prependGeneratorAnchor(plan.definition.location());
+                    plan.relocated = plan.emitter.relocate();
+                }
+                if (!containsGeneratorYield(plan)) {
+                    throw error(CompilationDiagnosticCodes.INVALID_CONTROL_FLOW,
+                            plan.definition.location(), "Generator function has no yield instruction after relocation.");
+                }
+            }
         }
+    }
+
+    private boolean containsGeneratorYield(FunctionPlan plan) {
+        for (InstructionEmitter.Instruction instruction : plan.relocated.instructions()) {
+            if (instruction.opcode() == PbcOpcode.YIELD_VALUE) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private int forLoopDepth(ArrayDeque<LoopContext> loops) {
@@ -662,9 +682,18 @@ final class CompilerEngine {
                 }
                 emitter.emit(PbcOpcode.RETURN, returnStatement.location());
             }
-            case YieldStatement yieldStatement -> throw error(
-                    CompilationDiagnosticCodes.GENERATOR_EXECUTION_UNAVAILABLE, yieldStatement.location(),
-                    "Generator execution requires the approved V2 compiler path.");
+            case YieldStatement yieldStatement -> {
+                if (plan.functionId == 0 || plan.definition == null || !plan.definition.generator()) {
+                    throw error(CompilationDiagnosticCodes.INVALID_CONTROL_FLOW,
+                            yieldStatement.location(), "Yield is only valid inside a generator function.");
+                }
+                if (yieldStatement.value().isPresent()) {
+                    emitExpression(yieldStatement.value().orElseThrow(), plan);
+                } else {
+                    emitter.emit(PbcOpcode.LOAD_NONE, yieldStatement.location());
+                }
+                emitter.emit(PbcOpcode.YIELD_VALUE, yieldStatement.location());
+            }
             case BreakStatement breakStatement -> {
                 LoopContext loop = loops.peek();
                 if (loop == null) {
@@ -1069,37 +1098,70 @@ final class CompilerEngine {
             featureFlags |= function.resourceFlags();
             codeOffset += function.code().length;
         }
+
+        boolean v2 = hasGeneratorFunctions();
+        List<PbcModule.FunctionSignature> signatures = new ArrayList<>();
+        if (v2) {
+            for (FunctionPlan plan : allPlans) {
+                signatures.add(PbcModule.FunctionSignature.legacy(
+                        plan.functionId == 0 ? 0 : plan.definition.parameters().size()));
+            }
+        }
         long constantSize = tables.constantPayloadSize();
         long nameSize = tables.namePayloadSize();
         long functionSize = functionPayloadSize(functions);
         long exceptionSize = totalExceptions * 28;
-        long headerSize = 32L + 20L * 6;
-        long fileSize = headerSize + constantSize + nameSize + functionSize + exceptionSize + totalCodeSize + 8;
+        long signatureSize = v2 ? 8L * signatures.size() : 0;
+        int sectionCount = v2 ? 8 : 6;
+        long headerSize = 32L + 20L * sectionCount;
+        long fileSize = headerSize + constantSize + nameSize + functionSize + exceptionSize + totalCodeSize
+                + signatureSize + 8;
         if (constantSize > limits.maxSectionSize() || nameSize > limits.maxSectionSize()
                 || functionSize > limits.maxSectionSize() || exceptionSize > limits.maxSectionSize()
-                || fileSize > limits.maxFileSize()) {
+                || signatureSize > limits.maxSectionSize() || fileSize > limits.maxFileSize()) {
             throw error(CompilationDiagnosticCodes.COMPILATION_LIMIT, program.location(),
                     "PBC module exceeds a section or file-size limit.");
         }
-        long[] lengths = {constantSize, nameSize, functionSize, 0, exceptionSize, totalCodeSize};
-        long[] counts = {tables.constants().size(), tables.names().size(), functions.size(), 0,
-                exceptionRecords.size(), totalInstructions};
+        long[] lengths = v2
+                ? new long[] {constantSize, nameSize, functionSize, 0, exceptionSize, totalCodeSize, signatureSize, 0}
+                : new long[] {constantSize, nameSize, functionSize, 0, exceptionSize, totalCodeSize};
+        long[] counts = v2
+                ? new long[] {tables.constants().size(), tables.names().size(), functions.size(), 0,
+                        exceptionRecords.size(), totalInstructions, signatures.size(), 0}
+                : new long[] {tables.constants().size(), tables.names().size(), functions.size(), 0,
+                        exceptionRecords.size(), totalInstructions};
         List<PbcModule.Section> sections = new ArrayList<>();
         long offset = headerSize;
-        for (int index = 0; index < 6; index++) {
-            sections.add(new PbcModule.Section(index + 1, 1, offset, lengths[index], counts[index], 0));
+        for (int index = 0; index < sectionCount; index++) {
+            int id = index < 6 ? index + 1 : index == 6 ? PbcModule.SECTION_SIGNATURES
+                    : PbcModule.SECTION_CALL_DESCRIPTORS;
+            sections.add(new PbcModule.Section(id, 1, offset, lengths[index], counts[index], 0));
             offset += lengths[index];
         }
-        PbcModule.Header header = new PbcModule.Header(0x0100, 0x0100, 0x0100, 0, featureFlags,
-                headerSize, 6, 20, 0, 0);
+        int formatVersion = v2 ? PbcModule.FORMAT_V2 : PbcModule.FORMAT_V1;
+        PbcModule.Header header = new PbcModule.Header(formatVersion, formatVersion, 0x0100, 0, featureFlags,
+                headerSize, sectionCount, 20, 0, 0);
         byte[] stream = new byte[Math.toIntExact(totalCodeSize)];
         int streamOffset = 0;
         for (EncodedFunction function : encoded) {
             System.arraycopy(function.code(), 0, stream, streamOffset, function.code().length);
             streamOffset += function.code().length;
         }
+        if (v2) {
+            return new PbcModule(header, fileSize, sections, tables.constants(), tables.names(), functions,
+                    List.of(), exceptionRecords, stream, totalInstructions, signatures, List.of());
+        }
         return new PbcModule(header, fileSize, sections, tables.constants(), tables.names(), functions,
                 List.of(), exceptionRecords, stream, totalInstructions);
+    }
+
+    private boolean hasGeneratorFunctions() {
+        for (FunctionPlan plan : allPlans) {
+            if (plan.functionId > 0 && plan.definition.generator()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private EncodedFunction encode(FunctionPlan plan, int exceptionBase) throws CompilationException {

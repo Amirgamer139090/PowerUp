@@ -89,8 +89,8 @@ more complete language, runtime, and toolchain. Goals:
 - **V2 runtime binding (L2.7):** verified V2 modules support default parameter
   values, keyword arguments, `*args`, and `**kwargs` through dense signatures,
   `CALL_V2`, and the centralized binder. The normal compiler still emits v1.0
-  and does not lower the advanced source syntax; see [functions.md](functions.md)
-  §6 for semantics and limitations.
+  for this advanced argument syntax and does not lower it; see
+  [functions.md](functions.md) §6 for semantics and limitations.
 
 ## 7. Object model direction
 
@@ -155,16 +155,17 @@ more complete language, runtime, and toolchain. Goals:
 
 - **Current state:** host-driven cooperative scheduler (`Scheduler`) with
   tasks, ready queue, wait/cancel, instruction budgets, and checkpointing. The
-  VM supports incremental `runSlice` and cooperative `YIELD`; verified V2
-  fixtures also execute synchronous generator suspension with shared budgets.
+  VM supports incremental `runSlice` and cooperative `YIELD`; source-compiled
+  generator modules and verified V2 fixtures execute synchronous generator
+  suspension with shared budgets.
 - **Direction:**
   - Keep **cooperative, deterministic** scheduling. No preemptive threads in
     the guest.
   - Add language-level `async`/`await` (or `spawn`/`join`) only after generators
     and the scheduler surface stabilize; map them onto the existing task model.
-  - `yield`/generators use resumable frames in the verified-V2 runtime foundation;
-    normal source compiler emission and checkpoint/cross-module support remain
-    separately gated.
+  - `yield`/generators use resumable frames in the verified-V2 runtime and the
+    source-to-VM V2 path; checkpoint/cross-module support and stronger static
+    proofs remain separately gated.
 
 ## 12. Memory and resource model
 

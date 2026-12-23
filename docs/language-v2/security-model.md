@@ -2,10 +2,11 @@
 
 > **Status:** L0 audit + L2.7 Phase A hardening + L2.8 adversarial validation
 > + L3.0 generator design + L3.1 frontend/verifier foundation + the Stage 3
-> generator runtime foundation. The deterministic, capability-based, default-deny
-> sandbox is **preserved**. V2 metadata and call binding receive pre-execution
-> validation; unsupported checkpoint/module states fail closed. Verified-V2
-> generator resumes share the existing budgets and boundaries; compiler emission,
+> generator runtime and source-to-VM path. The deterministic, capability-based,
+> default-deny sandbox is **preserved**. V2 metadata and call binding receive
+> pre-execution validation; unsupported checkpoint/module states fail closed.
+> Source-compiled generator modules and verified-V2 generator resumes share the
+> existing budgets and boundaries; compiler-wide emission for other features,
 > cross-module execution, and checkpoint restoration remain gated. See
 > [generators.md](generators.md).
 
@@ -146,6 +147,7 @@ Any new host capability (e.g. a new device API, file access, network) must:
 - Generator-containing V2 checkpoint states remain rejected with
   `CHECKPOINT_NOT_ELIGIBLE`; no suspended frame or generator state is silently
   omitted. V1 checkpoint behavior is unchanged. The verifier rejects V1
-  `YIELD_VALUE`, module-function yield, and invalid stack/control flow; verified
-  V2 fixtures execute through the same managed VM boundary. See
-  [generators.md](generators.md) §§7–10 for the complete design and open gates.
+  `YIELD_VALUE`, module-function yield, and invalid stack/control flow; source-
+  compiled generator modules and verified V2 fixtures execute through the same
+  managed VM boundary. See [generators.md](generators.md) §§7–10 for the complete
+  design and open gates.

@@ -1,8 +1,9 @@
 # Language v2 — Evidence-Based Feature Matrix
 
 > **Status:** architecture audit updated through the Stage 3 generator runtime
-> foundation. This matrix classifies every language feature by inspecting actual
-> source code and tests — never by reading design documents alone.
+> foundation and source-to-VM V2 compiler path for generator-containing modules.
+> This matrix classifies every language feature by inspecting actual source code
+> and tests — never by reading design documents alone.
 > Original audit base: commit `a96c102` on branch `vibe/feat/parser-ast-225498`.
 >
 > **Classification labels:**
@@ -131,9 +132,9 @@ gap is called out explicitly.
   in insertion order) via the existing `GET_ITER`/`FOR_ITER` opcodes and the
   `IteratorValue` protocol. Nested and repeated iteration work; `break`/
   `continue` behave normally; exhaustion raises `StopIteration`.
-- Verified V2 generator fixtures also support `iter(generator)`, `next(generator)`,
-  and `for` consumption with deterministic exhaustion. Normal source compiler
-  emission for generator functions remains gated.
+- Source-compiled generator modules and verified V2 fixtures support
+  `iter(generator)`, `next(generator)`, `close(generator)`, and `for` consumption
+  with deterministic exhaustion. Ordinary source modules remain V1.
 - **Fail-fast invalidation:** structural dict insertion during iteration raises
   `RuntimeError`; non-structural list replacement does not invalidate.
 - No user-defined `__iter__`/`__next__` (no user objects yet).
@@ -212,7 +213,7 @@ gap is called out explicitly.
   (`buildFreeMetadata`, `buildLocalMetadata`), `runtime/vm/VmClosure.java`,
   `runtime/vm/VmCell.java`, `runtime/vm/VmCaptureEnvironment.java`.
 
-### 2.15 Generators (yield and resumable execution) — **PARTIAL (runtime foundation; source compiler pending)**
+### 2.15 Generators (yield and resumable execution) — **PARTIAL (source-to-VM implemented; checkpoint/cross-module/static proofs pending)**
 
 - The frontend implements statement `yield` / `yield expression`, immutable
   `YieldStatement` nodes with source locations, and per-function generator
@@ -222,24 +223,26 @@ gap is called out explicitly.
   semantics. `PbcVerificationResult` exposes generator function IDs derived from
   each function's own verified instructions. V1 decoding rejects `0x92`; scheduler
   `YIELD = 0x90` is unchanged.
-- Verified V2 fixtures execute lazy generator objects with `CREATED`, `RUNNING`,
-  `SUSPENDED`, `COMPLETED`, `FAILED`, and `CLOSED` states. `next`, `iter`, and
-  `close` are implemented; `hasNext()` is non-speculative. Private frames preserve
-  instruction pointers, operand stacks, locals, captures, exception regions, and
-  pending `finally` actions across yields.
+- Source-compiled generator modules and verified V2 fixtures execute lazy
+  generator objects with `CREATED`, `RUNNING`, `SUSPENDED`, `COMPLETED`, `FAILED`,
+  and `CLOSED` states. `next`, `iter`, and `close` are implemented; `hasNext()` is
+  non-speculative. Private frames preserve instruction pointers, operand stacks,
+  locals, captures, exception regions, and pending `finally` actions across yields.
 - The runtime enforces 64 suspended generators and 64 nested generator drivers,
   shares the instruction budget across yields, integrates with scheduler pauses,
   and performs resource-only GC cleanup without running guest `finally` code.
-- **Limitations:** normal source compilation still fails explicitly with
-  `GENERATOR_EXECUTION_UNAVAILABLE`; compiler-wide V2 output, V2 checkpoint
-  restoration, cross-module execution, and static proof of every non-`None`
-  generator return remain pending. See [generators.md](generators.md).
+- **Limitations:** generator-containing source modules compile to V2 and execute
+  through the full source-to-VM path, but compiler-wide V2 output for other
+  features, V2 checkpoint restoration, cross-module execution, and static proof
+  of every non-`None` generator return remain pending. See
+  [generators.md](generators.md).
 - **Evidence:** `language/ast/Ast.java`, `language/ast/GeneratorAnalysis.java`,
   `language/Parser.java`, `language/Validator.java`, `language/NameResolver.java`,
   `runtime/pbc/PbcOpcode.java`, `runtime/pbc/PbcVerifier.java`,
   `runtime/vm/VmGenerator.java`, `runtime/vm/VmGeneratorRuntime.java`,
   `runtime/vm/VmExecutionContext.java`, `GeneratorFrontendTest.java`,
-  `PbcGeneratorVerifierTest.java`, and `GeneratorRuntimeTest.java`.
+  `PbcGeneratorVerifierTest.java`, `GeneratorRuntimeTest.java`, and
+  `GeneratorSourceIntegrationTest.java`.
 
 ### 2.16 Decorators — **MISSING**
 
@@ -331,12 +334,12 @@ gap is called out explicitly.
 
 Features are counted by their **strongest** classification; features that are
 partial on one axis and missing on another are listed once under their dominant
-status, with the split noted. *Updated through the Stage 3 runtime foundation; the Functions row remains PARTIAL because V2 is not yet compiler-emitted, and generators are PARTIAL because the verified-V2 runtime works but normal source compiler emission, checkpoints, and cross-module execution remain gated.*
+status, with the split noted. *Updated through the Stage 3 source-to-VM generator path; the Functions row remains PARTIAL because advanced V2 source syntax is not compiler-emitted, and generators are PARTIAL because checkpoints, cross-module execution, and stronger static proofs remain gated.*
 
 | Classification | Count | Features |
 |---|---|---|
 | IMPLEMENTED | 9 | Conditions; Loops; Recursion; Exceptions (supported subset); Closures; Serialization (format level); **Collections (list + dict)**; **Iteration (list + dict)**; (Variables/scope — see §2.1) |
-| PARTIAL | 9 | Variables/constants; Expressions; Functions; Modules (device namespace only); Async/await (host scheduler only); File I/O (capability-mediated); Standard library; Debugging; Generators (verified-V2 runtime foundation; source compiler pending) |
+| PARTIAL | 9 | Variables/constants; Expressions; Functions; Modules (device namespace only); Async/await (host scheduler only); File I/O (capability-mediated); Standard library; Debugging; Generators (source-to-VM implemented; checkpoint/cross-module/static proofs pending) |
 | SPECIFICATION ONLY | 1 | User module system (format records exist; no loader) |
 | MISSING | 8 | Slicing (deferred); Classes; Inheritance; Decorators; Type annotations; Generics; Pattern matching; Async/await (language surface) |
 

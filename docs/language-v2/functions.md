@@ -143,8 +143,9 @@ two calling conventions remain cleanly separated.
 
 The following requested features **cannot be represented in PBC v1.0**. L2.7
 implements their approved V2 runtime representation, but the normal compiler
-has not been migrated to emit V2 or to lower the corresponding source syntax;
-those frontend changes remain deferred.
+has not been migrated for these advanced argument features or enabled for
+compiler-wide V2 output; those frontend changes remain deferred. The separate
+generator-specific V2 source path is documented in [generators.md](generators.md).
 
 | Feature | Why PBC v1.0 cannot represent it |
 |---|---|

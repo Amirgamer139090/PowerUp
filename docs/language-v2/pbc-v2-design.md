@@ -2,12 +2,13 @@
 
 > **Status: architecture approved (L2.5/L2.6); Phase A runtime foundation
 > implemented in L2.7, independently audited/hardened in L2.8, and extended by
-> the Stage 3 generator runtime foundation.** This document remains the
+> the Stage 3 generator runtime and source-to-VM path.** This document remains the
 > authoritative format and semantics specification. L2.7 implements verified V2
 > decoding, verification, and execution for function signatures, defaults,
-> variadics, and `CALL_V2`; L2.8 records adversarial findings and fixes. The
-> normal compiler still emits PBC v1.0. Cross-module loader execution and V2
-> checkpoint restore remain limited as described in §16. PBC v1.0
+> variadics, and `CALL_V2`; L2.8 records adversarial findings and fixes. Ordinary
+> source emits PBC v1.0, while generator-containing source modules use the
+> explicitly versioned V2 path. Cross-module loader execution and V2 checkpoint
+> restore remain limited as described in §16. PBC v1.0
 > (`formatVersion = 0x0100`) is frozen and remains permanently supported.
 >
 > The authoritative v1 contract is
@@ -16,8 +17,8 @@
 > conflict. The L2.6 architecture was approved for Phase A; later compiler,
 > module-loader, and checkpoint extensions still require their own milestones.
 > L3.1 reserves V2-only `YIELD_VALUE = 0x92` and implements its verified frontend
-> metadata; the Stage 3 runtime foundation executes that opcode in verified V2
-> fixtures without enabling normal V2 compiler output.
+> metadata; the Stage 3 runtime executes that opcode in verified V2 fixtures and
+> source-compiled generator modules without enabling compiler-wide V2 output.
 
 ---
 
@@ -153,8 +154,8 @@ scheduler `YIELD = 0x90` and `HALT = 0x91` are unchanged. Generator function IDs
 are derived from each non-module function's own verified instructions and returned
 in `PbcVerificationResult`; no caller-controlled generator flag or reserved field
 is introduced. Feature bit `0x08` remains scheduler-only. Verified V2 fixtures
-execute `YIELD_VALUE` through the Stage 3 runtime foundation; the normal compiler
-does not emit it.
+and source-compiled generator modules execute `YIELD_VALUE`; ordinary source
+continues to emit V1.
 
 ## 3. Container, header, and version dispatch
 
@@ -667,14 +668,15 @@ raw host object or unrestricted callable crosses the boundary.
 
 L2.6 identified the following implementation requirements. L2.7 implemented
 the decoder, verifier, VM, closure, and binder foundations; L2.8 audited and
-hardened them. Compiler migration, foreign-module loading, and checkpoint V2
-remain future work:
+hardened them. The Stage 3 source-to-VM path implemented generator-specific V2
+compilation; compiler migration for other features, foreign-module loading, and
+checkpoint V2 remain future work:
 
 | Component | Required future work |
 |---|---|
 | `PbcDecoder` / `PbcEncoder` | **L2.7 implemented; L2.8 audited:** explicit format/language dispatch, typed v2 sections, fixed `CALL_V2` decoding, canonical encoding, and complete bounds/CRC validation. |
 | `PbcVerifier` | **L2.7 implemented; L2.8 audited:** v2 headers/sections/signatures/descriptors, signature-derived stack effects, and retained v1 checks. |
-| `CompilerEngine` / `InstructionEmitter` | **Phase B:** emit default expressions at definition sites, emit signature and call descriptor sections, and share the verifier's stack-effect rules when computing `max_stack`. Normal output remains v1 in L2.8. |
+| `CompilerEngine` / `InstructionEmitter` | **Generator path implemented:** emit verified V2 for generator-containing modules and lower `yield` to `YIELD_VALUE`; ordinary output remains v1. Advanced argument/default Phase B migration remains future work. |
 | `VmModuleView` / `VirtualMachine` | **L2.7 implemented:** typed v2 metadata and defining-module identity; reused `MAKE_FUNCTION` and `CALL_V2`; centralized binder/adapters. Foreign-module loading remains future work. |
 | `VmClosure` / frame binding | **L2.7 implemented; L2.8 hardened:** default values and defining-module identity, GC retention, all parameter categories, and failure-safe capture cleanup. |
 | Host/device adapters | **Current boundary:** explicit positional/keyword conventions and capability checks; never bypass guest validation. |
@@ -877,8 +879,9 @@ future implementation must include at least:
 - **D4:** Add only `CALL_V2` (`0x63`, U32 descriptor index) for keyword and
   expansion calls; its necessity is demonstrated by the existing CALL operand
   and VM call path. L3.1 separately reserves the generator-only `YIELD_VALUE`
-  (`0x92`); the Stage 3 runtime foundation subsequently enabled its verified-V2
-  execution without enabling normal compiler output.
+  (`0x92`); the Stage 3 runtime and source-to-VM path enable its verified-V2
+  execution for generator-containing modules without enabling compiler-wide
+  output.
 - **D5:** Use dense signature records with an extended/non-extended flag,
   separate declared and positional parameter counts, and per-parameter flags;
   preserve the existing function record's positional `parameterCount` meaning
@@ -916,10 +919,10 @@ future implementation must include at least:
   evaluation remains deferred rather than being given ambiguous semantics.
 
 **L2.7 authorized the backward-compatible Phase A runtime foundation. L3.1
-authorized the generator frontend/verifier foundation, and the Stage 3 runtime
-milestone authorized the verified-V2 generator runtime foundation. Compiler-wide
-V2 emission, checkpoint restoration, cross-module execution, releases, and
-merges remain unauthorized.**
+authorized the generator frontend/verifier foundation, and the Stage 3 milestones
+authorized the verified-V2 generator runtime and source-to-VM path. Compiler-wide
+V2 emission for other features, checkpoint restoration, cross-module execution,
+releases, and merges remain unauthorized.**
 
 ---
 
@@ -940,14 +943,15 @@ The following behavior is implemented and covered by JDK-only tests:
   expansion normalization, a centralized guest binder, deterministic guest
   errors, legacy/host adapters, and pre-allocation argument limits.
 - V1 golden fixtures and the existing PBC/VM regression suite remain valid.
-  The normal compiler does not emit V2; test-only builders construct V2
-  fixtures.
+  Ordinary source remains V1; generator-containing source uses the implemented
+  V2 path, and test-only builders construct additional V2 fixtures.
 - L3.1 implements V2-only `YIELD_VALUE = 0x92` decoding, `[value] -> []`
   verification, module/version rejection, and verified generator-function IDs.
-  The Stage 3 runtime foundation executes lazy generator creation, suspension,
-  resumption, iteration, close, exception/`finally` handling, GC ownership, and
-  resource limits for verified V2 fixtures. Generator source compilation and
-  compiler-wide V2 emission remain explicitly unavailable.
+  The Stage 3 runtime executes lazy generator creation, suspension, resumption,
+  iteration, close, exception/`finally` handling, GC ownership, and resource
+  limits for verified V2 fixtures and source-compiled generator modules. The
+  source-to-VM path emits V2 for generator-containing modules; compiler-wide V2
+  emission for other features remains unavailable.
 
 Explicit limitations:
 
@@ -959,8 +963,9 @@ Explicit limitations:
 - Checkpoint version 1 remains unchanged for V1. V2 sessions are refused with
   `CHECKPOINT_NOT_ELIGIBLE`, and V2 restore is rejected before graph
   interpretation. No default or module identity is silently omitted.
-- Source grammar/compiler support for advanced argument syntax and V2 emission
-  is not part of Phase A or the Stage 3 runtime foundation. Generator checkpoint
+- Source grammar/compiler support for advanced argument syntax and compiler-wide
+  V2 emission remains outside Phase A and the Stage 3 runtime foundation. The
+  generator-specific source path is implemented separately. Generator checkpoint
   restoration remains outside the implemented runtime foundation; the runtime
   rejects unsupported suspended state rather than omitting it.
 - L2.8 confirmed and fixed partial capture-cleanup, normalized-call-limit

@@ -2,12 +2,13 @@
 
 > **Status:** L0 audit + approved L2.5/L2.6 design + L2.7 Phase A runtime
 > foundation + L2.8 independent audit/hardening + L3.0 generator design + L3.1
-> frontend/verifier foundation + the Stage 3 generator runtime foundation.
-> **PBC v1.0 is frozen and remains readable.** V2 `YIELD_VALUE = 0x92` decoding,
-> stack verification, derived generator metadata, and verified-V2 execution are
-> implemented; compiler-wide V2 emission, V2 checkpoint restoration, and
-> cross-module execution remain gated. The full architecture and implementation
-> boundary are in [pbc-v2-design.md](pbc-v2-design.md),
+> frontend/verifier foundation + the Stage 3 generator runtime and source-to-VM
+> path. **PBC v1.0 is frozen and remains readable.** V2 `YIELD_VALUE = 0x92`
+> decoding, stack verification, derived generator metadata, verified-V2 execution,
+> and V2 source compilation for generator-containing modules are implemented;
+> ordinary source remains V1. Compiler-wide V2 emission for other features, V2
+> checkpoint restoration, and cross-module execution remain gated. The full
+> architecture and implementation boundary are in [pbc-v2-design.md](pbc-v2-design.md),
 > [pbc-v2-audit.md](pbc-v2-audit.md), and [generators.md](generators.md).
 
 ---
@@ -117,9 +118,10 @@ rejects unavailable operations as `UNSUPPORTED_OPCODE`/`UNSUPPORTED_FEATURE`.
     `LOAD_METHOD`, `CALL_METHOD`.
   - Generators: scheduler `YIELD` remains unchanged; the frontend/verifier
     reserves and verifies V2-only `YIELD_VALUE = 0x92` with `[value] -> []`.
-    V1 rejects it. Verified V2 fixtures execute lazy generator creation,
-    suspension/resumption, `GET_ITER`/`FOR_ITER`, `next`, and `close`; normal
-    compiler emission remains gated. See [generators.md](generators.md) §7.
+    V1 rejects it. Source-compiled generator modules and verified V2 fixtures
+    execute lazy generator creation, suspension/resumption, `GET_ITER`/`FOR_ITER`,
+    `next`, and `close`; ordinary source remains V1. See
+    [generators.md](generators.md) §7.
   - Modules: implement `IMPORT_MODULE` with allow-list.
   - New: `BUILD_TUPLE`, `BUILD_SET`, `MATCH_*` (pattern matching), async opcodes.
   - **Function signatures & calls (L2.7 runtime implemented):** dense signature
@@ -166,7 +168,8 @@ rejects unavailable operations as `UNSUPPORTED_OPCODE`/`UNSUPPORTED_FEATURE`.
 - **v1.0 modules** continue to load and execute unchanged on a v2-capable VM
   (backward compatibility).
 - **Newly enabled V2 features** compile to v2 modules only after their explicit
-  compiler path is approved; generator source is currently rejected.
+  compiler path is approved; generator-containing source now uses its implemented
+  V2 path, while other features remain gated.
 - **Conversion** v1.0 → v2 is an explicit tool step (re-emit with v2 header and
   any added sections); it is not automatic.
 - See [migration-strategy.md](migration-strategy.md).
@@ -180,21 +183,24 @@ rejects unavailable operations as `UNSUPPORTED_OPCODE`/`UNSUPPORTED_FEATURE`.
 - V2 sections `0x0100` and `0x0101`, signature validation, reused
   `MAKE_FUNCTION`, `CALL_V2`, centralized binding, closure defaults, and GC
   retention are implemented and tested with V2 fixtures.
-- Compiler-wide V2 emission is not enabled. V2 checkpoint restore is rejected;
-  V2 sessions cannot be checkpointed under checkpoint version 1. Foreign-module
-  calls remain explicitly unavailable until a safe module loader exists.
+- Compiler-wide V2 emission for non-generator features is not enabled; the
+  generator-containing source path is explicitly versioned. V2 checkpoint restore
+  is rejected; V2 sessions cannot be checkpointed under checkpoint version 1.
+  Foreign-module calls remain explicitly unavailable until a safe module loader
+  exists.
 - L2.8 added adversarial container, signature, descriptor, call, GC, and
   checkpoint coverage and fixed the confirmed cleanup and diagnostic-precedence
   defects documented in [pbc-v2-audit.md](pbc-v2-audit.md).
 - L3.0 recorded the generator architecture. L3.1 implemented the yield frontend
   and V2 verifier foundation: `YIELD_VALUE = 0x92` is V2-only, generator IDs are
   derived from verified instructions, malformed stack/control flow is rejected,
-  and V1 behavior is unchanged. The Stage 3 runtime foundation then implemented
-  lazy generator objects, suspension/resumption, iteration, close, exception/`finally`
-  preservation, GC ownership, scheduler integration, and resource limits for
-  verified V2 fixtures. Compiler emission, checkpoint restoration, and cross-module
-  execution remain gated; the normal compiler still rejects generator source.
-  See [generators.md](generators.md) §7.
+  and V1 behavior is unchanged. The Stage 3 runtime implemented lazy generator
+  objects, suspension/resumption, iteration, close, exception/`finally`
+  preservation, GC ownership, scheduler integration, and resource limits. The
+  source-to-VM path now compiles generator-containing modules to V2 and executes
+  them through decode → verify → VM; ordinary source remains V1. Checkpoint
+  restoration, cross-module execution, and compiler-wide V2 emission for other
+  features remain gated. See [generators.md](generators.md) §7.
 
 ## 4. Explicit non-goals for L0
 

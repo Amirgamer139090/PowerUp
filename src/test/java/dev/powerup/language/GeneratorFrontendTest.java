@@ -8,7 +8,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import dev.powerup.compiler.CompilationDiagnosticCodes;
 import dev.powerup.compiler.CompilationResult;
 import dev.powerup.compiler.Compiler;
+import dev.powerup.compiler.CompilerOptions;
+import dev.powerup.language.BuiltinRegistry;
 import dev.powerup.language.ast.Ast.*;
+import dev.powerup.runtime.pbc.PbcLimits;
+import dev.powerup.runtime.pbc.PbcModule;
+import dev.powerup.runtime.pbc.PbcVerificationProfile;
+import dev.powerup.runtime.pbc.PbcVerifier;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -129,13 +135,28 @@ class GeneratorFrontendTest {
     }
 
     @Test
-    void generatorCompilationFailsWithoutPublishingBytecode() {
+    void generatorCompilationUsesVersionedV2Bytecode() {
         CompilationResult result = Compiler.compile(program("def f():\n    yield 1\n"));
+
+        assertTrue(result.isSuccess(), result.diagnostics().toString());
+        PbcModule module = result.moduleOrThrow();
+        assertEquals(PbcModule.FORMAT_V2, module.header().formatVersion());
+        assertEquals(PbcModule.FORMAT_V2, module.header().languageVersion());
+        assertTrue(PbcVerifier.verify(module).isGeneratorFunction(1),
+                PbcVerifier.verify(module).diagnostics().toString());
+    }
+
+    @Test
+    void generatorCompilationHonorsSectionLimit() {
+        PbcVerificationProfile profile = PbcVerificationProfile.defaults().withLimits(
+                PbcLimits.builder().maxSections(6).build());
+
+        CompilationResult result = Compiler.compile(program("def f():\n    yield 1\n"),
+                new CompilerOptions(BuiltinRegistry.defaults(), profile, 64));
 
         assertFalse(result.isSuccess());
         assertTrue(result.module().isEmpty());
-        assertEquals(CompilationDiagnosticCodes.GENERATOR_EXECUTION_UNAVAILABLE,
-                result.diagnostics().get(0).code());
+        assertEquals(CompilationDiagnosticCodes.COMPILATION_LIMIT, result.diagnostics().get(0).code());
     }
 
     @Test

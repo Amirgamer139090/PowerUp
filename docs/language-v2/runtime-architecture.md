@@ -2,12 +2,13 @@
 
 > **Status:** L0 audit + L2.7 Phase A runtime foundation + L2.8 independent
 > audit/hardening + L3.0 generator design + L3.1 frontend/verifier foundation +
-> the Stage 3 generator runtime foundation. The custom stack VM and deterministic
-> model are **preserved**. Verified V2 fixtures execute lazy generators, frame
-> suspension/resumption, `next`/`iter`/`close`, exception cleanup, GC ownership,
-> scheduler pauses, and resource limits. Normal compiler migration, foreign-module
-> execution, and V2 checkpoint restoration remain explicit limitations. See
-> [generators.md](generators.md).
+> the Stage 3 generator runtime and source-to-VM V2 path. The custom stack VM and
+> deterministic model are **preserved**. Generator-containing source modules and
+> verified V2 fixtures execute lazy generators, frame suspension/resumption,
+> `next`/`iter`/`close`, exception cleanup, GC ownership, scheduler pauses, and
+> resource limits; ordinary source remains V1. Compiler-wide migration for other
+> features, foreign-module execution, and V2 checkpoint restoration remain
+> explicit limitations. See [generators.md](generators.md).
 
 ---
 
@@ -131,7 +132,7 @@ serialization in the execution path.
 | Gap | Guidance |
 |---|---|
 | ~~Collection opcodes unimplemented~~ | **Resolved in L1:** `BUILD_LIST`, `BUILD_DICT`, `GET_ITEM`, `SET_ITEM` are implemented in `VmExecutionContext.execute()` and emitted by the compiler. `APPEND_LIST`/`REMOVE_ITEM`/`GET_SLICE`/`BUILD_SLICE` remain deferred. |
-| Generator source/checkpoint gates | **Runtime foundation implemented for verified V2 fixtures:** lazy lifecycle, suspension/resumption, `next`/`iter`/`close`, exception/`finally` preservation, resource-only GC cleanup, scheduler pauses, and 64/64 limits work. Normal compiler emission remains rejected with `GENERATOR_EXECUTION_UNAVAILABLE`; V2 checkpoint restoration and cross-module execution remain unavailable. See [generators.md](generators.md). |
+| Generator source/checkpoint gates | **Source-to-VM path implemented:** generator-containing modules compile to V2 and execute lazy lifecycle, suspension/resumption, `next`/`iter`/`close`, exception/`finally` preservation, resource-only GC cleanup, scheduler pauses, and 64/64 limits. Ordinary source remains V1; V2 checkpoint restoration and cross-module execution remain unavailable. See [generators.md](generators.md). |
 | No object model | Add an object value kind + attribute storage + method dispatch before classes. |
 | No source maps | Add a PBC v2 source-map section for debugger/diagnostics. |
 | Scheduler is host-only | Expose task spawn/wait at the language level after generators stabilize. |
@@ -154,7 +155,8 @@ serialization in the execution path.
 - V1 behavior and checkpoint version 1 are preserved. V2 checkpoint sessions
   are refused with `CHECKPOINT_NOT_ELIGIBLE`; foreign-module calls are rejected
   with `MODULE_IMPORT_UNAVAILABLE` until a safe loader and per-module state
-  design exists. The normal compiler remains V1-only.
+  design exists. Normal compiler output remains V1 except for the explicitly
+  versioned generator-containing V2 path documented below.
 - L2.8 verified cyclic defaults and GC at suspension points, and fixed partial
   capture-chain cleanup on failed closure construction. `CALL_V2` checks the
   complete normalized argument count before expansion copies or keyword-key
@@ -170,10 +172,12 @@ serialization in the execution path.
 
 ---
 
-## 6. Stage 3 generator runtime foundation
+## 6. Stage 3 generator runtime and source-to-VM path
 
 - The frontend implements statement yield parsing/AST classification and V2-only
   `YIELD_VALUE = 0x92` decoding, stack verification, and derived generator IDs.
+- The compiler emits V2 only for modules containing generator functions and lowers
+  `yield`/`yield expression` to `YIELD_VALUE`; ordinary modules retain V1 output.
 - `VmGenerator` implements the existing `IteratorValue` protocol. A generator call
   returns a lazy object; `next()` drives its private invocation-frame stack, while
   `iter(generator)` returns the same object. `hasNext()` only queries lifecycle
@@ -189,9 +193,9 @@ serialization in the execution path.
   automatically without changing the generator to `SUSPENDED`.
 - `VmGeneratorRuntime` enforces 64 suspended generators and 64 nested drivers.
   Suspended frames are deactivated for active-recursion accounting and reactivated
-  on resume. The complete JDK-only suite currently passes 904 tests, including 27
-  focused generator runtime tests.
-- **Remaining gates:** normal compiler V2 emission and source-level generator
-  acceptance require separate approval; V2 checkpoint restoration and cross-module
-  execution remain unavailable. The verifier does not yet statically prove every
-  generator return is `None`; the runtime rejects violations with `RUNTIME_ERROR`.
+  on resume. The complete JDK-only suite passes 924 tests, including 27 focused
+  generator runtime tests and 19 source-to-VM integration tests.
+- **Remaining gates:** V2 checkpoint restoration and cross-module execution remain
+  unavailable; compiler-wide V2 emission for other features remains deferred. The
+  verifier does not yet statically prove every generator return is `None`; the
+  runtime rejects violations with `RUNTIME_ERROR`.

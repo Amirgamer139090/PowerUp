@@ -2,9 +2,11 @@
 # Language v2 — PBC v2 Independent Audit
 
 > **Status:** L2.8 independent audit and hardening of the L2.7 Phase A runtime.
-> This is not a feature-expansion milestone. PBC v1.0 remains supported, the
-> normal compiler remains on PBC v1.0, V2 checkpoint restoration remains
-> unsupported, and no module loader or L3 feature is introduced.
+> This is not a feature-expansion milestone. PBC v1.0 remains supported, V2
+> checkpoint restoration remains unsupported, and no module loader is introduced
+> by this audit. The normal-compiler and no-L3 statements describe the L2.8
+> baseline; Stage 3 later added the generator runtime and generator-specific V2
+> source-to-VM path documented in [generators.md](generators.md).
 
 ---
 

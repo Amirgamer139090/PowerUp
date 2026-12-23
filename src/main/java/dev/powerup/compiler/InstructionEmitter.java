@@ -73,6 +73,19 @@ final class InstructionEmitter {
         instructions.add(new Instruction(opcode, 0, target, location, -1));
     }
 
+    void prependGeneratorAnchor(SourceLocation location) {
+        Objects.requireNonNull(location, "location");
+        Label originalStart = new Label(nextLabel++);
+        instructions.add(0, new Instruction(PbcOpcode.LOAD_NONE, 0, null, location, -1));
+        instructions.add(1, new Instruction(PbcOpcode.JUMP_IF_FALSE, 0, originalStart, location, -1));
+        instructions.add(2, new Instruction(PbcOpcode.LOAD_NONE, 0, null, location, -1));
+        instructions.add(3, new Instruction(PbcOpcode.YIELD_VALUE, 0, null, location, -1));
+        for (Map.Entry<Label, Integer> entry : labels.entrySet()) {
+            entry.setValue(entry.getValue() + 4);
+        }
+        labels.put(originalStart, 4);
+    }
+
     ExceptionRegion exceptionRegion(PbcOpcode opcode, Label start, Label end, Label handler, Label cleanup,
                                     String exceptionName, SourceLocation location) {
         return new ExceptionRegion(opcode, start, end, handler, cleanup, exceptionName, location);
