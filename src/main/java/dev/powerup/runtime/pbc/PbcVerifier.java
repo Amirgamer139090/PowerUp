@@ -763,14 +763,23 @@ public final class PbcVerifier {
                     continue;
                 }
                 long functionId = classRecord.classFunctionId();
-                boolean crossModuleBase = classRecord.reserved() > 0;
-                boolean validBase = crossModuleBase
-                        ? classRecord.baseClassId() >= 0
-                                && classRecord.baseClassId() < module.moduleRequirements().size()
-                                && indexValid(classRecord.reserved() - 1, module.names().size())
-                        : classRecord.baseClassId() == PbcModule.NO_CLASS
-                                || classRecord.baseClassId() <= Integer.MAX_VALUE;
-                boolean valid = indexValid(classRecord.nameIndex(), module.names().size())
+                long reserved = classRecord.reserved();
+                boolean reservedValid = reserved >= 0 && reserved <= module.names().size();
+                boolean crossModuleBase = reserved > 0;
+                boolean validBase;
+                if (!reservedValid) {
+                    validBase = false;
+                } else if (crossModuleBase) {
+                    validBase = classRecord.baseClassId() >= 0
+                            && classRecord.baseClassId() < module.moduleRequirements().size()
+                            && indexValid(reserved - 1, module.names().size());
+                } else {
+                    validBase = classRecord.baseClassId() == PbcModule.NO_CLASS
+                            || (classRecord.baseClassId() >= 0
+                                    && classRecord.baseClassId() < classId);
+                }
+                boolean valid = reservedValid
+                        && indexValid(classRecord.nameIndex(), module.names().size())
                         && functionId > 0 && functionId < module.functions().size()
                         && classRecord.firstMemberIndex() == expectedMember
                         && classRecord.memberCount() >= 0

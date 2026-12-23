@@ -1879,11 +1879,11 @@ final class VmExecutionContext {
                     || candidate.state() != VmClassValue.State.READY) {
                 throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR", "Class base is not a ready class");
             }
-            if (!crossModuleBase) {
-                if (candidate.classId() != record.baseClassId() || candidate.moduleView() != view) {
-                    throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR",
-                            "Class base is not a ready class in this module");
-                }
+            if (crossModuleBase) {
+                validateCrossModuleBase(frame, view, record, candidate);
+            } else if (candidate.classId() != record.baseClassId() || candidate.moduleView() != view) {
+                throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR",
+                        "Class base is not a ready class in this module");
             }
             base = candidate;
         }
@@ -1922,6 +1922,55 @@ final class VmExecutionContext {
             classValue.fail();
             accounting.objectReleased(bytes);
             throw error;
+        }
+    }
+
+    private void validateCrossModuleBase(VmFrame frame, VmModuleView view, PbcModule.ClassRecord record,
+            VmClassValue candidate) {
+        PbcModule module = view.module();
+        int requirementIndex = Math.toIntExact(record.baseClassId());
+        if (requirementIndex < 0 || requirementIndex >= module.moduleRequirements().size()) {
+            throw failure(VmExecutionStatus.FAILED, "REFERENCE_INVALID",
+                    "Cross-module base requirement index is invalid");
+        }
+        PbcModule.ModuleRequirement requirement = module.moduleRequirements().get(requirementIndex);
+        String expectedModuleName = view.name(requirement.nameIndex());
+        long reserved = record.reserved();
+        if (reserved <= 0 || reserved - 1 >= view.module().names().size()) {
+            throw failure(VmExecutionStatus.FAILED, "REFERENCE_INVALID",
+                    "Cross-module base class name index is invalid");
+        }
+        String expectedClassName = view.name(reserved - 1);
+        VmModuleState expectedState = findModuleStateByName(expectedModuleName);
+        if (expectedState == null) {
+            throw failure(VmExecutionStatus.FAILED, "IMPORT_ERROR",
+                    "Base class module '" + expectedModuleName + "' is not loaded");
+        }
+        if (expectedState.initState() != VmModuleState.InitState.INITIALIZED) {
+            throw failure(VmExecutionStatus.FAILED, "IMPORT_ERROR",
+                    "Base class module '" + expectedModuleName + "' is not initialized");
+        }
+        Value exported = null;
+        for (VmExecutionContext.VmGlobal global : expectedState.globals()) {
+            if (global.name.equals(expectedClassName) && global.exported) {
+                exported = global.value;
+                break;
+            }
+        }
+        if (exported == null) {
+            throw failure(VmExecutionStatus.FAILED, "ATTRIBUTE_ERROR",
+                    "Module '" + expectedModuleName + "' does not export class '" + expectedClassName + "'");
+        }
+        if (exported != candidate) {
+            throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR",
+                    "Class base does not match the encoded module and class identity");
+        }
+        VmModuleView candidateView = candidate.moduleView();
+        PbcModule.ClassRecord candidateRecord = candidate.record();
+        String candidateClassName = candidateView.name(candidateRecord.nameIndex());
+        if (!candidateClassName.equals(expectedClassName)) {
+            throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR",
+                    "Class base name does not match the encoded class name");
         }
     }
 

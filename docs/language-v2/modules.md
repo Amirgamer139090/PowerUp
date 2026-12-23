@@ -119,12 +119,29 @@ field (previously always 0):
 | 0 | local class index | Local base class (existing behavior) |
 | > 0 | module requirement index | Cross-module base. The base class name is at names-table index `reserved - 1`, and the defining module is at module-requirements index `baseClassId`. |
 
+**Validation rules:**
+- `reserved` must be in `[0, names.size()]`. Negative values are invalid.
+- `reserved == 0`: local base. `baseClassId` must be `NO_CLASS` or a valid
+  local class index `< classId`.
+- `reserved > 0`: cross-module base. `baseClassId` must be a valid module
+  requirement index, and `reserved - 1` must be a valid name index.
+- Invalid combinations are rejected by the PBC verifier.
+
 This is byte-for-byte compatible: existing modules always have `reserved = 0`.
 
-At runtime, the base class expression (an imported name) is evaluated to a
-`VmClassValue` before `BUILD_CLASS` executes. The VM accepts any ready
-`VmClassValue` as the base for cross-module classes, and the MRO is computed
-at runtime from the actual class object graph.
+**Runtime identity enforcement:** At runtime, `buildClass()` verifies that
+the candidate base class exactly matches the encoded identity:
+1. The module at the encoded requirement index is loaded and `INITIALIZED`.
+2. The class with the encoded name is exported by that module.
+3. The candidate base class IS the exact class object exported by that
+   module under that name (identity comparison, not display name).
+4. The candidate class's own name matches the encoded name.
+
+Mismatches produce guest-facing `TYPE_ERROR`, `IMPORT_ERROR`, or
+`ATTRIBUTE_ERROR`. Re-exports work correctly: the encoded identity refers
+to the immediate source module, and the runtime resolves the class through
+that module's export table, which may contain a re-exported class from a
+different defining module.
 
 ### 3.3 Compatibility
 
@@ -307,6 +324,17 @@ No host exceptions escape to guest code.
 - Cross-module properties and visibility
 - Invalid base class produces guest error
 - Cross-module static methods and bound methods
+
+**`PbcHardeningTest`** (9 tests):
+- Valid cross-module base reference accepted
+- Negative `ClassRecord.reserved` rejected by verifier
+- Invalid module requirement index rejected
+- Invalid class-name index rejected
+- Local-base record with nonzero reserved rejected
+- Re-exported base class with valid identity accepted
+- Runtime base from wrong module rejected (identity mismatch)
+- Runtime base with wrong class name rejected (identity mismatch)
+- PBC V1 records remain accepted
 
 Plus parser tests for import/from/export syntax.
 
