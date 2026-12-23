@@ -291,6 +291,20 @@ public final class NameResolver {
                     resolveExpression(subscript.object(), scope);
                     resolveExpression(subscript.index(), scope);
                 }
+                case LambdaExpression lambda -> {
+                    FunctionDefinition definition = lambda.definition();
+                    ScopeBuilder lambdaScope = newScope(ScopeKind.FUNCTION, scope, definition.location());
+                    scope.children.add(lambdaScope);
+                    functionDefinitions.put(lambdaScope, definition);
+                    for (Name parameter : definition.parameters()) {
+                        if (lambdaScope.declarations.containsKey(parameter.name())) {
+                            report(parameter.location(), INVALID_BINDING_STRUCTURE,
+                                    "Duplicate lambda parameter '" + parameter.name() + "'.");
+                        }
+                        declare(lambdaScope, parameter, SymbolKind.PARAMETER);
+                    }
+                    resolveStatements(definition.body(), lambdaScope);
+                }
                 default -> reportUnsupported(expression);
             }
         }

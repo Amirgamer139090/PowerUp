@@ -12,6 +12,7 @@ public final class Parser {
     private final List<Token> tokens;
     private final List<ParserDiagnostic> diagnostics = new ArrayList<>();
     private int current;
+    private int lambdaCounter;
 
     private Parser(List<Token> tokens) {
         List<Token> copy = new ArrayList<>(List.copyOf(tokens));
@@ -85,7 +86,7 @@ public final class Parser {
         Token token = peek();
         return switch (token.type()) {
             case IDENTIFIER -> parseIdentifierStatement();
-            case INTEGER, FLOAT, STRING, TRUE, FALSE, NONE, LPAREN, LBRACKET, LBRACE, PLUS, MINUS, NOT ->
+            case INTEGER, FLOAT, STRING, TRUE, FALSE, NONE, LPAREN, LBRACKET, LBRACE, LAMBDA, PLUS, MINUS, NOT ->
                     parseExpressionStatement();
             case RETURN -> parseReturn();
             case BREAK -> parseBreak();
@@ -97,7 +98,7 @@ public final class Parser {
             case DEF -> parseFunctionDefinition();
             case TRY -> parseTry();
             case RAISE -> parseRaise();
-            case CLASS, IMPORT, FROM, AS, EXCEPT, FINALLY, WITH, LAMBDA, YIELD, GLOBAL,
+            case CLASS, IMPORT, FROM, AS, EXCEPT, FINALLY, WITH, YIELD, GLOBAL,
                     NONLOCAL, ASSERT, DEL, IN, IS, AT ->
                     throw unsupported(token, "Unsupported syntax '" + token.lexeme() + "'.");
             default -> throw unexpected(token);
@@ -482,7 +483,8 @@ public final class Parser {
             case LPAREN -> parseParenthesizedExpression();
             case LBRACKET -> parseListLiteral();
             case LBRACE -> parseDictLiteral();
-            case CLASS, LAMBDA, YIELD -> throw unsupported(token, "Unsupported expression '" + token.lexeme() + "'.");
+            case LAMBDA -> parseLambda();
+            case CLASS, YIELD -> throw unsupported(token, "Unsupported expression '" + token.lexeme() + "'.");
             default -> throw fail(token, "EXPECTED_EXPRESSION", "Expected an expression.");
         };
     }
@@ -528,6 +530,36 @@ public final class Parser {
         }
         expect(TokenType.RBRACE, "EXPECTED_CLOSING_BRACE", "Expected '}' after the dictionary literal.");
         return new DictLiteral(entries, brace.location());
+    }
+
+    private Expression parseLambda() {
+        Token lambdaToken = advance();
+        List<Name> parameters = new ArrayList<>();
+        Set<String> parameterNames = new HashSet<>();
+        if (!check(TokenType.COLON)) {
+            while (true) {
+                if (!check(TokenType.IDENTIFIER)) {
+                    throw fail(peek(), "INVALID_PARAMETER", "Lambda parameters must be identifiers.");
+                }
+                Name parameter = parseName();
+                if (!parameterNames.add(parameter.name())) {
+                    throw fail(peek(), "INVALID_PARAMETER",
+                            "Duplicate lambda parameter '" + parameter.name() + "'.");
+                }
+                parameters.add(parameter);
+                if (!match(TokenType.COMMA)) {
+                    break;
+                }
+            }
+        }
+        expect(TokenType.COLON, "EXPECTED_COLON", "Expected ':' after the lambda parameters.");
+        Expression bodyExpression = parseExpression();
+        Name syntheticName = new Name("<lambda:" + (lambdaCounter++) + ">", lambdaToken.location());
+        List<Statement> syntheticBody = List.of(
+                new ReturnStatement(Optional.of(bodyExpression), lambdaToken.location()));
+        FunctionDefinition synthetic = new FunctionDefinition(syntheticName, parameters, syntheticBody,
+                lambdaToken.location());
+        return new LambdaExpression(synthetic, lambdaToken.location());
     }
 
     private Name parseName() {

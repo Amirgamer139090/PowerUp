@@ -19,7 +19,8 @@ public final class Ast {
     }
 
     public sealed interface Expression extends Node permits Literal, Name, UnaryExpression, BinaryExpression,
-            ComparisonExpression, FunctionCall, AttributeAccess, ListLiteral, DictLiteral, Subscript {
+            ComparisonExpression, FunctionCall, AttributeAccess, ListLiteral, DictLiteral, Subscript,
+            LambdaExpression {
     }
 
     public enum LiteralKind {
@@ -276,6 +277,19 @@ public final class Ast {
         public Subscript {
             object = required(object);
             index = required(index);
+            location = required(location);
+        }
+    }
+
+    /**
+     * An anonymous function expression. {@code definition} is a synthetic
+     * {@link FunctionDefinition} (generated name, the lambda's parameters, and a
+     * single {@code return} statement wrapping the lambda body expression) so the
+     * existing function scoping and compilation pipeline applies unchanged.
+     */
+    public record LambdaExpression(FunctionDefinition definition, SourceLocation location) implements Expression {
+        public LambdaExpression {
+            definition = required(definition);
             location = required(location);
         }
     }

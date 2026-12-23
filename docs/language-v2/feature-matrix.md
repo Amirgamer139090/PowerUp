@@ -73,16 +73,24 @@ gap is called out explicitly.
 - **Evidence:** `language/Parser.java`, `compiler/CompilerEngine.java`,
   `language/Validator.java`.
 
-### 2.5 Functions — **PARTIAL**
+### 2.5 Functions — **PARTIAL (positional def + lambda; advanced binding deferred)**
 
 - `def name(params):` with **positional parameters only**; `return [expr]`.
-  No default values, no keyword arguments, no `*args`/`**kwargs`, no
-  positional-only markers, no trailing commas (`Parser.parseFunctionDefinition`,
-  `parseArguments` reject variadic and keyword arguments).
-- Functions are first-class values (`MAKE_FUNCTION` → `VmClosure`) and are
-  callable (`CALL`).
-- **Evidence:** `language/Parser.java`, `runtime/vm/VmExecutionContext.java`
-  (`call`, `invokeClosure`), `runtime/vm/VmClosure.java`.
+  Functions are first-class values (`MAKE_FUNCTION` → `VmClosure`) and callable
+  (`CALL`) — verified by dedicated tests.
+- **Lambda expressions** (`lambda params: expr`) are **implemented (L2)**:
+  desugared into a synthetic `FunctionDefinition` and compiled through the
+  existing function pipeline. See [functions.md](functions.md).
+- **Deferred (require PBC v2):** default parameter values, keyword arguments,
+  `*args`, and `**kwargs`. The PBC v1.0 `Function` record cannot store default
+  values or variadic markers, and `CALL` conveys only an argument count (no
+  keyword names). See [functions.md](functions.md) §3 for the exact
+  incompatibility and the proposed v2 migration (awaiting owner approval).
+- **Evidence:** `language/Parser.java` (`parseFunctionDefinition`,
+  `parseLambda`), `language/ast/Ast.java` (`FunctionDefinition`,
+  `LambdaExpression`), `compiler/CompilerEngine.java`,
+  `runtime/vm/VmExecutionContext.java` (`call`, `invokeClosure`),
+  `FunctionSemanticsTest.java`.
 
 ### 2.6 Recursion — **IMPLEMENTED**
 

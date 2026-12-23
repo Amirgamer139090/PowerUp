@@ -51,7 +51,7 @@ work is parser + AST + compiler + VM, not lexing.
 | Slicing | `[` `]` `:` | **no** | **no** | `GET_SLICE`/`BUILD_SLICE` defined, semantics "planned" — deferred |
 | `import` / `from` | `IMPORT` `FROM` `AS` | **no** | **no** | `IMPORT_MODULE` throws |
 | `class` / methods / inheritance | `CLASS` `(` `)` | **no** | **no** | no object model |
-| `lambda` | `LAMBDA` | **no** | **no** | closures exist |
+| `lambda` | `LAMBDA` | **yes (L2)** | **yes (L2)** | desugars to synthetic `FunctionDefinition` + `MAKE_FUNCTION` (v1.0) |
 | `yield` / generators | `YIELD` | **no** | **no** | `YIELD` opcode (scheduler-only) |
 | `global` / `nonlocal` | `GLOBAL` `NONLOCAL` | **no** | **no** | scope model exists |
 | `assert` | `ASSERT` | **no** | **no** | — |
@@ -76,20 +76,23 @@ support. The order below follows dependency, not syntax convenience.
 1. **Collections surface — DONE (L1).** List/dict literals, subscript
    read/write are implemented end-to-end (see [collections.md](collections.md)).
    Slicing is deferred (PBC v1.0 list-slice semantics are "planned").
-2. **Augmented assignment & unary `+`** — small desugaring/compiler fixes;
+2. **Lambda expressions — DONE (L2).** `lambda params: expr` is implemented
+   (see [functions.md](functions.md)).
+3. **Augmented assignment & unary `+`** — small desugaring/compiler fixes;
    removes parser/compiler mismatches.
-3. **Bitwise operators & `is`/`in`** — `IS`/`IS_NOT` opcodes already execute;
+4. **Bitwise operators & `is`/`in`** — `IS`/`IS_NOT` opcodes already execute;
    add bitwise opcodes + `VmOperators` support.
-4. **Functions: defaults, keyword args, `*args`/`**kwargs`** — extends
-   `FunctionDefinition` and `CALL` operand encoding.
-5. **`global` / `nonlocal`** — resolver + compiler store-category changes.
-6. **Modules: `import` / `from`** — module loader + `IMPORT_MODULE` + allow-list.
-7. **Classes & inheritance** — object value kind, `__init__`, method dispatch,
+5. **Functions: defaults, keyword args, `*args`/`**kwargs`** — **require PBC
+   v2** (see [functions.md](functions.md) §3); deferred pending the v2 format
+   migration approval.
+6. **`global` / `nonlocal`** — resolver + compiler store-category changes.
+7. **Modules: `import` / `from`** — module loader + `IMPORT_MODULE` + allow-list.
+8. **Classes & inheritance** — object value kind, `__init__`, method dispatch,
    attribute opcodes. *Depends on:* collections + modules.
-8. **Lambdas & decorators** — built on functions + classes.
-9. **Generators (`yield`)** — resumable frames; design with the scheduler.
-10. **Type annotations** — parser + optional checker; independent of runtime.
-11. **`async`/`await`, `with`, `assert`, `del`, pattern matching** — later
+9. **Decorators** — built on functions + classes.
+10. **Generators (`yield`)** — resumable frames; design with the scheduler.
+11. **Type annotations** — parser + optional checker; independent of runtime.
+12. **`async`/`await`, `with`, `assert`, `del`, pattern matching** — later
     milestones once their substrates exist.
 
 > **Rule:** never add grammar ahead of its compiler/VM support. The current

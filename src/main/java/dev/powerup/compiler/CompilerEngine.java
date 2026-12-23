@@ -255,6 +255,10 @@ final class CompilerEngine {
                 collectExpression(subscript.object());
                 collectExpression(subscript.index());
             }
+            case LambdaExpression lambda -> {
+                collectName(lambda.definition().name());
+                collectStatements(lambda.definition().body());
+            }
             default -> throw error(CompilationDiagnosticCodes.UNSUPPORTED_AST, expression.location(),
                     "Unsupported expression for compilation: " + expression.getClass().getSimpleName() + ".");
         }
@@ -902,6 +906,14 @@ final class CompilerEngine {
                 emitExpression(subscript.object(), plan);
                 emitExpression(subscript.index(), plan);
                 emitter.emit(PbcOpcode.GET_ITEM, subscript.location());
+            }
+            case LambdaExpression lambda -> {
+                FunctionPlan lambdaPlan = plansByDefinition.get(lambda.definition());
+                if (lambdaPlan == null || lambdaPlan.functionId > 0xFFFF) {
+                    throw error(CompilationDiagnosticCodes.INVALID_BINDING, lambda.location(),
+                            "Lambda has no valid PBC function identifier.");
+                }
+                emitter.emit(PbcOpcode.MAKE_FUNCTION, lambdaPlan.functionId, lambda.location());
             }
             default -> throw error(CompilationDiagnosticCodes.UNSUPPORTED_AST, expression.location(),
                     "Unsupported expression for compilation: " + expression.getClass().getSimpleName() + ".");

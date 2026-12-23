@@ -74,12 +74,23 @@ more complete language, runtime, and toolchain. Goals:
 
 ## 6. Function semantics
 
-- **Positional parameters today.** v2 adds: default values, keyword arguments,
-  `*args`/`**kwargs`, and positional-only markers — in that dependency order.
-- **First-class functions** (implemented via `VmClosure`). v2 keeps this and
-  builds lambdas (`lambda`, token exists) on top.
-- **Recursion** with declared per-function limits and a global call-depth cap
-  (implemented). v2 documents these as resource controls, not language errors.
+- **Positional `def` and first-class functions** are implemented and verified:
+  functions are values (`VmClosure`), usable in variables, collections,
+  arguments, and return positions; higher-order functions and composition work
+  through the existing `MAKE_FUNCTION`/`CALL` opcodes.
+- **Lambda expressions** are implemented (L2): `lambda params: expr` desugars
+  into a synthetic `FunctionDefinition` and compiles through the existing
+  function pipeline. Parameters are plain positional identifiers; the body is a
+  single expression. See [functions.md](functions.md).
+- **Closures** capture lexically; the enclosing function may mutate a captured
+  variable (all closures observe it); each call gets an independent cell.
+  Assignments inside a nested function hoist a local that shadows the enclosing
+  variable (no `nonlocal`; read-then-write raises `UnboundLocalError`).
+- **Deferred (require PBC v2):** default parameter values, keyword arguments,
+  `*args`, and `**kwargs`. The v1.0 `Function` record cannot store defaults or
+  variadic markers and `CALL` conveys no keyword names. See
+  [functions.md](functions.md) §3 for the exact incompatibility and proposed v2
+  migration (awaiting owner approval).
 
 ## 7. Object model direction
 

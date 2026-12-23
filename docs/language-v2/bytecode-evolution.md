@@ -105,6 +105,10 @@ them as `UNSUPPORTED_OPCODE`/`UNSUPPORTED_FEATURE`.
     generators.
   - Modules: implement `IMPORT_MODULE` with allow-list.
   - New: `BUILD_TUPLE`, `BUILD_SET`, `MATCH_*` (pattern matching), async opcodes.
+  - **Function signatures & calls (proposed, pending approval):** per-parameter
+    default values and variadic/keyword flags in the function record, plus a
+    keyword-aware call form. See [functions.md](functions.md) §3 for the exact
+    v1.0 incompatibility and the proposed v2 design.
 
 ### 2.4 Module metadata
 

@@ -73,15 +73,26 @@ L1 Control Flow & Collections (foundation)
 - **Acceptance (met):** `x = [1,2,3]; y = x[0]; x[1] = 9` compiles and runs;
   dict insert/lookup/replace works; iteration and guest exceptions verified.
 
-### L2 — Advanced Functions, Arguments, Closures, Recursion
-- **Scope:** default parameter values, keyword arguments, `*args`/`**kwargs`,
-  positional-only markers; confirm closure capture under new param forms.
+### L2 — Advanced Functions, Closures, Lambda (partially complete)
+- **Delivered (L2):** lambda expressions implemented (v1.0-compatible, via
+  synthetic `FunctionDefinition`); first-class functions, higher-order
+  functions, closures, recursion, and composition verified with dedicated tests
+  and documented semantics (including the hoisting / no-`nonlocal` scoping
+  rule). See [functions.md](functions.md).
+- **Deferred (require PBC v2, awaiting owner approval):** default parameter
+  values, keyword arguments, `*args`, `**kwargs`. The v1.0 `Function` record
+  cannot store defaults/variadic markers and `CALL` conveys no keyword names.
+  The exact incompatibility and a proposed v2 migration are in
+  [functions.md](functions.md) §3.
 - **Dependencies:** L1.
-- **Expected modules:** `language/ast/Ast.java` (`FunctionDefinition`),
-  `language/Parser.java`, `compiler/CompilerEngine.java`, PBC function record.
-- **Test strategy:** call-convention tests, closure-under-default tests.
-- **Compatibility:** PBC v2 calling-convention extension (v1.0 readable).
-- **Acceptance:** `def f(a, b=2, *rest, **kw)` compiles and calls correctly.
+- **Test strategy (delivered):** 37 new tests (lambda parser + function
+  semantics: first-class, higher-order, lambda, closures, composition, GC).
+  All 774 JDK-only tests pass.
+- **Compatibility:** PBC v1.0 unchanged; no format or opcode changes.
+- **Acceptance (partial):** `lambda x: x * 2` compiles and runs, captures
+  lexically, and nests; first-class/higher-order/closure semantics verified.
+  Advanced argument binding (defaults/kwargs/variadic) awaits the PBC v2
+  decision.
 
 ### L3 — Iterators and Generators
 - **Scope:** user-defined iterators, `yield`, generator functions, resumable
