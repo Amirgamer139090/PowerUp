@@ -21,7 +21,7 @@ class TypeMetadataTest {
         byte[] typePayload = module.optionalSectionPayloads().get(PbcModule.SECTION_TYPES);
         assertTrue(typePayload != null, "Expected type metadata section");
         List<TypeMetadata.FunctionTypes> records = TypeMetadata.decode(typePayload,
-                module.names().size());
+                module.names());
         assertEquals(1, records.size());
         TypeMetadata.FunctionTypes record = records.get(0);
         assertTrue(record.hasAnnotations());
@@ -45,7 +45,7 @@ class TypeMetadataTest {
         byte[] typePayload = decodedModule.optionalSectionPayloads().get(PbcModule.SECTION_TYPES);
         assertTrue(typePayload != null, "Expected type metadata after round-trip");
         List<TypeMetadata.FunctionTypes> records = TypeMetadata.decode(typePayload,
-                decodedModule.names().size());
+                decodedModule.names());
         assertEquals(1, records.size());
         TypeMetadata.FunctionTypes record = records.get(0);
         assertTrue(record.parameterTypes().get(0) instanceof TypeDescriptor.Union);
@@ -59,10 +59,26 @@ class TypeMetadataTest {
     }
 
     @Test
+    void classRefRoundTripsThroughCodec() {
+        PbcModule module = compile("class Foo:\n    pass\ndef bar(x: Foo) -> Foo:\n    return x\n");
+        byte[] typePayload = module.optionalSectionPayloads().get(PbcModule.SECTION_TYPES);
+        assertTrue(typePayload != null, "Expected type metadata section");
+        List<TypeMetadata.FunctionTypes> records = TypeMetadata.decode(typePayload, module.names());
+        assertEquals(1, records.size());
+        TypeMetadata.FunctionTypes record = records.get(0);
+        assertTrue(record.parameterTypes().get(0) instanceof TypeDescriptor.ClassRef,
+                "Expected ClassRef, got: " + record.parameterTypes().get(0));
+        TypeDescriptor.ClassRef paramRef = (TypeDescriptor.ClassRef) record.parameterTypes().get(0);
+        assertFalse(paramRef.className().equals("<unresolved>"),
+                "ClassRef should not be unresolved after round-trip");
+        assertTrue(record.returnType() instanceof TypeDescriptor.ClassRef);
+    }
+
+    @Test
     void malformedTypeMetadataIsRejected() {
         byte[] malformed = {0, 0, 0, 1, 0, 0, 0, 1, 99};
         try {
-            TypeMetadata.decode(malformed, 10);
+            TypeMetadata.decode(malformed, List.of());
             assertTrue(false, "Expected exception for malformed metadata");
         } catch (IllegalArgumentException expected) {
         }

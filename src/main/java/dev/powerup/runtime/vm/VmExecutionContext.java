@@ -1188,7 +1188,7 @@ final class VmExecutionContext {
         }
         try {
             List<dev.powerup.runtime.pbc.TypeMetadata.FunctionTypes> records =
-                    dev.powerup.runtime.pbc.TypeMetadata.decode(typePayload, module.names().size());
+                    dev.powerup.runtime.pbc.TypeMetadata.decode(typePayload, module.names());
             Map<Integer, dev.powerup.runtime.pbc.TypeMetadata.FunctionTypes> map = new HashMap<>();
             for (dev.powerup.runtime.pbc.TypeMetadata.FunctionTypes record : records) {
                 map.put(record.functionId(), record);

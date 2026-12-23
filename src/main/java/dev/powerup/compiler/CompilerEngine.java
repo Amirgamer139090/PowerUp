@@ -98,6 +98,15 @@ final class CompilerEngine {
                                 diagnostic.code() + ": " + diagnostic.message()))
                         .toList());
             }
+            dev.powerup.language.types.TypeChecker.TypeCheckResult typeCheck =
+                    dev.powerup.language.types.TypeChecker.check(program);
+            if (typeCheck.hasErrors()) {
+                return CompilationResult.failure(typeCheck.diagnostics().stream()
+                        .map(diagnostic -> new CompilationDiagnostic(diagnostic.location(),
+                                CompilationDiagnosticCodes.TYPE_CHECK_FAILED,
+                                diagnostic.code() + ": " + diagnostic.message()))
+                        .toList());
+            }
             return new CompilerEngine(program, resolution, options).run();
         } catch (CompilationException exception) {
             return CompilationResult.failure(List.of(exception.diagnostic()));
@@ -381,7 +390,7 @@ final class CompilerEngine {
         tables.addName(name.name(), name.location());
     }
 
-    private void collectTypeMetadata() {
+    private void collectTypeMetadata() throws CompilationException {
         for (FunctionPlan plan : allPlans) {
             if (plan.functionId <= 0 || plan.definition == null) {
                 continue;
@@ -396,16 +405,42 @@ final class CompilerEngine {
                 if (ann.isPresent()) {
                     var result = dev.powerup.language.types.TypeResolver.resolve(ann.orElseThrow());
                     paramTypes.add(result.descriptor());
+                    collectClassRefNames(result.descriptor());
                 } else {
                     paramTypes.add(dev.powerup.language.types.TypeDescriptor.unknown());
                 }
             }
             dev.powerup.language.types.TypeDescriptor returnType =
-                    func.returnAnnotation()
-                            .map(ann -> dev.powerup.language.types.TypeResolver.resolve(ann).descriptor())
-                            .orElse(dev.powerup.language.types.TypeDescriptor.unknown());
+                    dev.powerup.language.types.TypeDescriptor.unknown();
+            if (func.returnAnnotation().isPresent()) {
+                var r = dev.powerup.language.types.TypeResolver.resolve(
+                        func.returnAnnotation().orElseThrow());
+                collectClassRefNames(r.descriptor());
+                returnType = r.descriptor();
+            }
             typeRecords.add(new dev.powerup.runtime.pbc.TypeMetadata.FunctionTypes(
                     plan.functionId, paramTypes, returnType, true));
+        }
+    }
+
+    private void collectClassRefNames(dev.powerup.language.types.TypeDescriptor type)
+            throws CompilationException {
+        if (type instanceof dev.powerup.language.types.TypeDescriptor.ClassRef cr) {
+            tables.addName(cr.displayName(), program.location());
+            tables.addName(cr.className(), program.location());
+        } else if (type instanceof dev.powerup.language.types.TypeDescriptor.Union union) {
+            for (dev.powerup.language.types.TypeDescriptor member : union.members()) {
+                collectClassRefNames(member);
+            }
+        } else if (type instanceof dev.powerup.language.types.TypeDescriptor.Collection collection) {
+            for (dev.powerup.language.types.TypeDescriptor element : collection.elementTypes()) {
+                collectClassRefNames(element);
+            }
+        } else if (type instanceof dev.powerup.language.types.TypeDescriptor.Function func) {
+            for (dev.powerup.language.types.TypeDescriptor param : func.parameterTypes()) {
+                collectClassRefNames(param);
+            }
+            collectClassRefNames(func.returnType());
         }
     }
 
@@ -1567,7 +1602,7 @@ final class CompilerEngine {
         long signatureSize = v2 ? signaturePayloadSize(signatures) : 0;
         long callDescriptorSize = v2 ? callDescriptorPayloadSize(callDescriptors) : 0;
         byte[] typeMetadataBytes = typeRecords.isEmpty() ? null
-                : dev.powerup.runtime.pbc.TypeMetadata.encode(typeRecords);
+                : dev.powerup.runtime.pbc.TypeMetadata.encode(typeRecords, tables.names());
         long typeMetadataSize = typeMetadataBytes == null ? 0 : typeMetadataBytes.length;
         long oopSize = oop ? 12L + 32L * classes.size() + 24L * members.size() : 0;
         int sectionCount = 6 + (v2 ? 2 : 0) + (oop ? 1 : 0) + (typeMetadataBytes != null ? 1 : 0);

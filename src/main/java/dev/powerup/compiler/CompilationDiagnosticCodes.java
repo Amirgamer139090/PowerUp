@@ -14,6 +14,7 @@ public final class CompilationDiagnosticCodes {
     public static final String STACK_MERGE = "STACK_MERGE";
     public static final String JUMP_RELOCATION_FAILED = "JUMP_RELOCATION_FAILED";
     public static final String VERIFICATION_FAILED = "VERIFICATION_FAILED";
+    public static final String TYPE_CHECK_FAILED = "TYPE_CHECK_FAILED";
     public static final String INTERNAL_COMPILATION_ERROR = "INTERNAL_COMPILATION_ERROR";
 
     private CompilationDiagnosticCodes() {

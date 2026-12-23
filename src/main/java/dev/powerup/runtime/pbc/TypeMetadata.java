@@ -2,10 +2,10 @@ package dev.powerup.runtime.pbc;
 
 import dev.powerup.language.types.TypeDescriptor;
 import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
+import java.util.Optional;
 
 /**
  * Serializes and deserializes type metadata for PBC modules.
@@ -24,7 +24,7 @@ import java.util.Map;
  *   primitive: u8 primitiveKind (0=int, 1=float, 2=bool, 3=str, 4=none)
  *   union: u8 memberCount, then memberCount type descriptors
  *   collection: u8 collectionKind (0=list, 1=dict), then element type descriptors
- *   classRef: u32 nameIndex (into module names table, 0xFFFFFFFF = unresolved)
+ *   classRef: u32 nameIndex (into module names table)
  *   function: u32 paramCount, paramCount type descriptors, return type descriptor
  *   unknown: (no additional data)
  */
@@ -36,26 +36,26 @@ public final class TypeMetadata {
                                 TypeDescriptor returnType, boolean hasAnnotations) {
     }
 
-    public static byte[] encode(List<FunctionTypes> records) {
+    public static byte[] encode(List<FunctionTypes> records, List<PbcModule.Text> names) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         writeU32(out, records.size());
         for (FunctionTypes record : records) {
             writeU32(out, record.functionId());
             if (!record.hasAnnotations()) {
                 writeU32(out, 0xFFFFFFFFL);
-                writeTypeDescriptor(out, TypeDescriptor.unknown());
+                writeTypeDescriptor(out, TypeDescriptor.unknown(), names);
                 continue;
             }
             writeU32(out, record.parameterTypes().size());
             for (TypeDescriptor paramType : record.parameterTypes()) {
-                writeTypeDescriptor(out, paramType);
+                writeTypeDescriptor(out, paramType, names);
             }
-            writeTypeDescriptor(out, record.returnType());
+            writeTypeDescriptor(out, record.returnType(), names);
         }
         return out.toByteArray();
     }
 
-    public static List<FunctionTypes> decode(byte[] data, int nameCount) {
+    public static List<FunctionTypes> decode(byte[] data, List<PbcModule.Text> names) {
         List<FunctionTypes> records = new ArrayList<>();
         int[] pos = {0};
         long count = readU32(data, pos);
@@ -66,7 +66,7 @@ public final class TypeMetadata {
             int functionId = (int) readU32(data, pos);
             long paramCount = readU32(data, pos);
             if (paramCount == 0xFFFFFFFFL) {
-                TypeDescriptor returnType = readTypeDescriptor(data, pos, nameCount);
+                TypeDescriptor returnType = readTypeDescriptor(data, pos, names);
                 records.add(new FunctionTypes(functionId, List.of(), returnType, false));
                 continue;
             }
@@ -75,15 +75,16 @@ public final class TypeMetadata {
             }
             List<TypeDescriptor> params = new ArrayList<>();
             for (long p = 0; p < paramCount; p++) {
-                params.add(readTypeDescriptor(data, pos, nameCount));
+                params.add(readTypeDescriptor(data, pos, names));
             }
-            TypeDescriptor returnType = readTypeDescriptor(data, pos, nameCount);
+            TypeDescriptor returnType = readTypeDescriptor(data, pos, names);
             records.add(new FunctionTypes(functionId, List.copyOf(params), returnType, true));
         }
         return List.copyOf(records);
     }
 
-    private static void writeTypeDescriptor(ByteArrayOutputStream out, TypeDescriptor type) {
+    private static void writeTypeDescriptor(ByteArrayOutputStream out, TypeDescriptor type,
+            List<PbcModule.Text> names) {
         if (type instanceof TypeDescriptor.Primitive p) {
             out.write(0);
             out.write(switch (p.kind()) {
@@ -97,30 +98,43 @@ public final class TypeMetadata {
             out.write(1);
             out.write(u.members().size());
             for (TypeDescriptor member : u.members()) {
-                writeTypeDescriptor(out, member);
+                writeTypeDescriptor(out, member, names);
             }
         } else if (type instanceof TypeDescriptor.Collection c) {
             out.write(2);
             out.write(c.kind() == TypeDescriptor.CollectionKind.LIST ? 0 : 1);
             for (TypeDescriptor element : c.elementTypes()) {
-                writeTypeDescriptor(out, element);
+                writeTypeDescriptor(out, element, names);
             }
         } else if (type instanceof TypeDescriptor.ClassRef cr) {
             out.write(3);
-            writeU32(out, 0xFFFFFFFFL);
+            int nameIndex = findNameIndex(cr, names);
+            writeU32(out, nameIndex);
         } else if (type instanceof TypeDescriptor.Function f) {
             out.write(4);
             writeU32(out, f.parameterTypes().size());
             for (TypeDescriptor param : f.parameterTypes()) {
-                writeTypeDescriptor(out, param);
+                writeTypeDescriptor(out, param, names);
             }
-            writeTypeDescriptor(out, f.returnType());
+            writeTypeDescriptor(out, f.returnType(), names);
         } else {
             out.write(5);
         }
     }
 
-    private static TypeDescriptor readTypeDescriptor(byte[] data, int[] pos, int nameCount) {
+    private static int findNameIndex(TypeDescriptor.ClassRef classRef, List<PbcModule.Text> names) {
+        String fullName = classRef.displayName();
+        for (int i = 0; i < names.size(); i++) {
+            String name = new String(names.get(i).utf8(), StandardCharsets.UTF_8);
+            if (name.equals(fullName) || name.equals(classRef.className())) {
+                return i;
+            }
+        }
+        // If not found, return 0xFFFFFFFF to indicate unresolved
+        return 0xFFFFFFFF;
+    }
+
+    private static TypeDescriptor readTypeDescriptor(byte[] data, int[] pos, List<PbcModule.Text> names) {
         if (pos[0] >= data.length) {
             throw new IllegalArgumentException("Truncated type descriptor");
         }
@@ -144,7 +158,7 @@ public final class TypeMetadata {
                 }
                 List<TypeDescriptor> members = new ArrayList<>();
                 for (int i = 0; i < memberCount; i++) {
-                    members.add(readTypeDescriptor(data, pos, nameCount));
+                    members.add(readTypeDescriptor(data, pos, names));
                 }
                 yield new TypeDescriptor.Union(members);
             }
@@ -155,7 +169,7 @@ public final class TypeMetadata {
                 int elementCount = collectionKind == TypeDescriptor.CollectionKind.LIST ? 1 : 2;
                 List<TypeDescriptor> elements = new ArrayList<>();
                 for (int i = 0; i < elementCount; i++) {
-                    elements.add(readTypeDescriptor(data, pos, nameCount));
+                    elements.add(readTypeDescriptor(data, pos, names));
                 }
                 yield new TypeDescriptor.Collection(collectionKind, elements);
             }
@@ -164,10 +178,11 @@ public final class TypeMetadata {
                 if (nameIndex == 0xFFFFFFFFL) {
                     yield new TypeDescriptor.ClassRef("<unresolved>");
                 }
-                if (nameIndex >= nameCount) {
+                if (nameIndex >= names.size()) {
                     throw new IllegalArgumentException("Class name index out of bounds: " + nameIndex);
                 }
-                yield new TypeDescriptor.ClassRef("class@" + nameIndex);
+                String className = new String(names.get((int) nameIndex).utf8(), StandardCharsets.UTF_8);
+                yield new TypeDescriptor.ClassRef(className);
             }
             case 4 -> {
                 long paramCount = readU32(data, pos);
@@ -176,9 +191,9 @@ public final class TypeMetadata {
                 }
                 List<TypeDescriptor> params = new ArrayList<>();
                 for (long i = 0; i < paramCount; i++) {
-                    params.add(readTypeDescriptor(data, pos, nameCount));
+                    params.add(readTypeDescriptor(data, pos, names));
                 }
-                TypeDescriptor returnType = readTypeDescriptor(data, pos, nameCount);
+                TypeDescriptor returnType = readTypeDescriptor(data, pos, names);
                 yield new TypeDescriptor.Function(params, returnType);
             }
             case 5 -> TypeDescriptor.unknown();
