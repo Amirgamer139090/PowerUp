@@ -8,7 +8,8 @@
 > Source-compiled generator modules and verified-V2 generator resumes share the
 > existing budgets and boundaries; compiler-wide emission for other features,
 > cross-module execution, and checkpoint restoration remain gated. See
-> [generators.md](generators.md).
+> [generators.md](generators.md). The Stage 4 OOP security design is
+> **documentation only**; see [oop-runtime.md](oop-runtime.md) §9.
 
 ---
 
@@ -159,3 +160,26 @@ Any new host capability (e.g. a new device API, file access, network) must:
   compiled generator modules and verified V2 fixtures execute through the same
   managed VM boundary. See [generators.md](generators.md) §§7–10 for the complete
   design and open gates.
+
+---
+
+## 6. Stage 4 OOP security proposal (DESIGN ONLY)
+
+The proposed object model must preserve the boundaries above. In particular:
+
+- caller class, method owner, class frame, and super start class come only from
+  verified metadata and closure/frame identity, never guest-controlled flags;
+- object attribute instructions use validated names, while class-member
+  initialization uses verified member IDs; raw slot writes and fake class
+  contexts are forbidden;
+- class/instance/bound-method/super-proxy values remain managed guest values,
+  with no Java reflection, raw host object, or unrestricted callable path;
+- visibility is language encapsulation only and never grants a device
+  capability; all `powerup.*` operations retain default-deny adapter checks;
+- OOP/V2/suspended states remain checkpoint-ineligible until a separately
+  versioned complete object-graph checkpoint design exists.
+
+The complete proposed invariants and resource rules are in
+[oop-runtime.md](oop-runtime.md) §9 and the adversarial matrix is in
+[oop-test-matrix.md](oop-test-matrix.md). No OOP security implementation is
+claimed by this update.

@@ -8,7 +8,8 @@
 > `next`/`iter`/`close`, exception cleanup, GC ownership, scheduler pauses, and
 > resource limits; ordinary source remains V1. Compiler-wide migration for other
 > features, foreign-module execution, and V2 checkpoint restoration remain
-> explicit limitations. See [generators.md](generators.md).
+> explicit limitations. See [generators.md](generators.md). The Stage 4 OOP
+> runtime design is **documentation only**; see [oop-runtime.md](oop-runtime.md).
 
 ---
 
@@ -133,7 +134,7 @@ serialization in the execution path.
 |---|---|
 | ~~Collection opcodes unimplemented~~ | **Resolved in L1:** `BUILD_LIST`, `BUILD_DICT`, `GET_ITEM`, `SET_ITEM` are implemented in `VmExecutionContext.execute()` and emitted by the compiler. `APPEND_LIST`/`REMOVE_ITEM`/`GET_SLICE`/`BUILD_SLICE` remain deferred. |
 | Generator source/checkpoint gates | **Source-to-VM path implemented:** generator-containing modules compile to V2 and execute lazy lifecycle, suspension/resumption, `next`/`iter`/`close`, exception/`finally` preservation, resource-only GC cleanup, scheduler pauses, and 64/64 limits. Ordinary source remains V1; V2 checkpoint restoration and cross-module execution remain unavailable. See [generators.md](generators.md). |
-| No object model | Add an object value kind + attribute storage + method dispatch before classes. |
+| No object model | **Stage 4 DESIGN ONLY:** proposed object/class/bound-method/proxy values, class frames, GC roots, and method dispatch are specified in [oop-runtime.md](oop-runtime.md); no production object model exists yet. |
 | No source maps | Add a PBC v2 source-map section for debugger/diagnostics. |
 | Scheduler is host-only | Expose task spawn/wait at the language level after generators stabilize. |
 | Performance | `PbcVerifier` is cached (identity-keyed, bounded); consider caching compiled modules and interning constants. |
@@ -199,3 +200,11 @@ serialization in the execution path.
   unavailable; compiler-wide V2 emission for other features remains deferred. The
   verifier does not yet statically prove every generator return is `None`; the
   runtime rejects violations with `RUNTIME_ERROR`.
+
+## 7. Stage 4 OOP design boundary (DESIGN ONLY)
+
+[oop-runtime.md](oop-runtime.md) proposes class/instance/bound-method/super-proxy
+values, verified class-definition frames, fixed instance layouts, centralized
+receiver binding, GC roots/accounting, and checkpoint refusal. It does not add
+those values or instructions to the current runtime. The current `ValueKind`,
+`VmFrame`, call adapters, and checkpoint behavior remain as audited above.

@@ -2,6 +2,7 @@
 
 > **Status:** grammar audit with L2.7/L2.8 runtime-status notes, L3.0 generator
 > design, L3.1 frontend/verifier foundation, and the Stage 3 source-to-VM path.
+> The Stage 4 OOP grammar is **design only**; see [oop.md](oop.md).
 > Statement `yield` and its AST/classification are implemented; generator-
 > containing source modules compile to V2 and execute, while ordinary modules
 > remain V1. See [generators.md](generators.md) and [feature-matrix.md](feature-matrix.md).
@@ -53,7 +54,7 @@ work is parser + AST + compiler + VM, not lexing.
 | List/dict literals, subscript read/write | `[` `]` `{` `}` `:` | **yes (L1)** | **yes (L1)** | `BUILD_LIST`/`BUILD_DICT`/`GET_ITEM`/`SET_ITEM` implemented (L1) |
 | Slicing | `[` `]` `:` | **no** | **no** | `GET_SLICE`/`BUILD_SLICE` defined, semantics "planned" — deferred |
 | `import` / `from` | `IMPORT` `FROM` `AS` | **no** | **no** | `IMPORT_MODULE` throws |
-| `class` / methods / inheritance | `CLASS` `(` `)` | **no** | **no** | no object model |
+| `class` / methods / inheritance | `CLASS` `(` `)` | **no** | **proposed in [oop.md](oop.md) §4; not implemented** | no object model; PBC proposal in [oop-pbc-v2.md](oop-pbc-v2.md) |
 | `lambda` | `LAMBDA` | **yes (L2)** | **yes (L2)** | desugars to synthetic `FunctionDefinition` + `MAKE_FUNCTION` (v1.0) |
 | `yield` / generators | `YIELD` | **statement form (L3.1)** | **yes; `YieldStatement` + derived function classification** | V2 `YIELD_VALUE` source lowering and verified runtime implemented for generator-containing modules; ordinary source remains V1 |
 | `global` / `nonlocal` | `GLOBAL` `NONLOCAL` | **no** | **no** | scope model exists |
@@ -94,8 +95,11 @@ support. The order below follows dependency, not syntax convenience.
    verifier foundation; the Stage 3 runtime and source-to-VM V2 path execute
    generator-containing source modules. Checkpoint, cross-module, and stronger
    static-proof work remains before async/await. See [generators.md](generators.md).
-9. **Classes & inheritance** — object value kind, `__init__`, method dispatch,
-   attribute opcodes. *Depends on:* collections + generator iteration + modules.
+9. **Classes & inheritance — DESIGN ONLY.** The proposed grammar, object
+   model, and implementation phases are in [oop.md](oop.md) and
+   [oop-test-matrix.md](oop-test-matrix.md). *Depends on:* collections +
+   generator iteration + the approved PBC/runtime design; modules remain a
+   separate later milestone.
 10. **Decorators** — built on functions + classes.
 11. **Type annotations** — parser + optional checker; independent of runtime.
 12. **`async`/`await`, `with`, `assert`, `del`, pattern matching** — later

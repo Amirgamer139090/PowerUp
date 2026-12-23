@@ -1,8 +1,10 @@
 # Language v2 — Language Design
 
 > **Status:** L0 design contract. Based on the source audit in
-> [feature-matrix.md](feature-matrix.md). Where a decision is not yet settled,
-> alternatives and a recommendation are recorded instead of a false certainty.
+> [feature-matrix.md](feature-matrix.md). The Stage 4 OOP design is recorded in
+> [oop.md](oop.md) and is **documentation only**, not implemented. Where a
+> decision is not yet settled, alternatives and a recommendation are recorded
+> instead of a false certainty.
 
 ---
 
@@ -96,14 +98,17 @@ more complete language, runtime, and toolchain. Goals:
 
 - **Current state:** no classes. `class` is lexed but rejected; there is no
   object value kind.
-- **Direction:** introduce a nominal, class-based object model with:
-  - `class` definitions with `__init__` constructors;
-  - methods and instance attributes;
-  - single inheritance with method resolution order (recommend C3);
-  - `LOAD_ATTR`/`STORE_ATTR` opcodes in PBC v2 for attribute access.
-- **Recommendation:** defer classes until collections and the module system are
-  stable (see [roadmap.md](roadmap.md)); the runtime value model must gain an
-  object/reference kind first.
+- **Stage 4 proposal (DESIGN ONLY):** [oop.md](oop.md) specifies a nominal,
+  class-based model with `__init__`, declared instance fields, class attributes,
+  methods/static methods/properties, explicit read-only `self`, single
+  inheritance with a linear MRO, and restricted `super` proxies. Multiple
+  inheritance/C3 and dynamic attributes are deferred.
+- **Runtime/PBC:** [oop-runtime.md](oop-runtime.md) and
+  [oop-pbc-v2.md](oop-pbc-v2.md) preserve the stack VM, centralized binder,
+  managed GC, capability layer, and V1 compatibility. Existing `LOAD_ATTR`
+  remains module/device-specific; new OOP operations are proposals only.
+- **Recommendation:** review and approve the design before implementation; do
+  not mark classes or inheritance implemented from documentation alone.
 
 ## 8. Collection semantics
 

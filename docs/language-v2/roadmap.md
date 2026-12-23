@@ -9,7 +9,9 @@
 > other features, cross-module loading, and V2 checkpoint restore remain gated
 > follow-up work. The Stage 3 final acceptance audit is **CONDITIONALLY ACCEPTED**
 > after targeted hardening; the remaining limitations are explicitly non-blocking
-> for this stage and are documented in [generators.md](generators.md).
+> for this stage and are documented in [generators.md](generators.md). Stage 4
+> OOP is currently a **design-only** package; no OOP implementation has started.
+> See [oop.md](oop.md).
 
 ---
 
@@ -222,18 +224,26 @@ implementation stage must include positive, negative,
 boundary, resource-limit, security, and determinism tests; no stage is complete
 on syntax alone.
 
-### L4 — Object-Oriented Programming
-- **Scope:** `class`, `__init__`, methods, attributes, single inheritance
-  (C3), object value kind, attribute opcodes.
-- **Dependencies:** L1 (collections), L3 (iteration over objects), L5
-  (namespaces) — recommend L1+L3 first, L5 parallel.
-- **Expected modules:** `runtime/` (object value kind), `runtime/vm/`
-  (attribute/method opcodes), `language/ast/Ast.java` (`ClassDefinition`),
-  PBC v2 object opcodes.
-- **Test strategy:** instantiation, method dispatch, inheritance MRO,
-  attribute access.
-- **Compatibility:** PBC v2.
-- **Acceptance:** define a class, instantiate, call a method, use inheritance.
+### L4 — Object-Oriented Programming — **DESIGN ONLY**
+- **Scope:** the Stage 4 package proposes `class`, `__init__`, declared fields,
+  class attributes, methods/static methods/properties, explicit `self`,
+  single-inheritance linear MRO, `super` proxies, object values, and separate
+  PBC V2 OOP operations. Multiple inheritance/C3 and dynamic attributes are
+  deferred. See [oop.md](oop.md).
+- **Dependencies:** L1 (collections), L3 (generator/iteration foundation), and
+  the approved PBC/runtime design. L5 modules remain a separate later milestone;
+  cross-module OOP is not assumed.
+- **Expected modules after approval:** `runtime/` object values, `runtime/vm/`
+  class frames/attribute dispatch, `language/ast/Ast.java` OOP nodes, and the
+  explicitly versioned PBC metadata/opcode path in [oop-pbc-v2.md](oop-pbc-v2.md).
+- **Test strategy:** the adversarial matrix in [oop-test-matrix.md](oop-test-matrix.md)
+  covers construction, lookup, MRO, closures, generators, GC, malformed PBC,
+  compatibility, Blueprint, and device capabilities.
+- **Compatibility:** PBC v1.0 remains unchanged; any OOP format allocation
+  requires owner approval and remains unimplemented.
+- **Acceptance:** design review and owner approval first; then define a class,
+  instantiate, call a method, use inheritance, and pass all source-to-VM tests.
+  No OOP implementation has started in this documentation milestone.
 
 ### L5 — Modules and Imports
 - **Scope:** `import`/`from`, module loader/registry, allow-listing,

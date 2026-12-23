@@ -9,7 +9,8 @@
 > ordinary source remains V1. Compiler-wide V2 emission for other features, V2
 > checkpoint restoration, and cross-module execution remain gated. The full
 > architecture and implementation boundary are in [pbc-v2-design.md](pbc-v2-design.md),
-> [pbc-v2-audit.md](pbc-v2-audit.md), and [generators.md](generators.md).
+> [pbc-v2-audit.md](pbc-v2-audit.md), and [generators.md](generators.md). The
+> Stage 4 OOP PBC proposal is **design only**; see [oop-pbc-v2.md](oop-pbc-v2.md).
 
 ---
 
@@ -114,8 +115,10 @@ rejects unavailable operations as `UNSUPPORTED_OPCODE`/`UNSUPPORTED_FEATURE`.
 - **Candidate v2 opcodes:**
   - Collections: implement existing `BUILD_LIST`…`BUILD_SLICE` (IDs reserved in
     v1.0; implementing them is a VM fix, not a format change).
-  - Objects: `LOAD_ATTR`/`STORE_ATTR` (extend `LOAD_ATTR`), `BUILD_CLASS`,
-    `LOAD_METHOD`, `CALL_METHOD`.
+  - Objects: **Stage 4 DESIGN ONLY.** [oop-pbc-v2.md](oop-pbc-v2.md) proposes a
+    separate OOP instruction block and class metadata section under an explicit
+    V2 language minor. Existing `LOAD_ATTR` remains module/device-specific;
+    no `LOAD_METHOD`/`CALL_METHOD` or OOP opcode is implemented.
   - Generators: scheduler `YIELD` remains unchanged; the frontend/verifier
     reserves and verifies V2-only `YIELD_VALUE = 0x92` with `[value] -> []`.
     V1 rejects it. Source-compiled generator modules and verified V2 fixtures
@@ -153,7 +156,8 @@ rejects unavailable operations as `UNSUPPORTED_OPCODE`/`UNSUPPORTED_FEATURE`.
     signature-derived `MAKE_FUNCTION` stack effects;
   - call descriptor bounds, name references, expansion flags, and exact
     `CALL_V2` stack effects;
-  - object/attribute opcode stack-effect rules;
+  - proposed object/attribute opcode stack-effect and class-metadata rules
+    (Stage 4 design only; see [oop-pbc-v2.md](oop-pbc-v2.md) §7);
   - generator opcode/version and module-boundary checks, post-yield stack heights,
     and terminal/control-flow validation; the runtime preserves verified exception
     regions at suspension. Full static suspended-cleanup-edge, persistent
@@ -172,6 +176,8 @@ rejects unavailable operations as `UNSUPPORTED_OPCODE`/`UNSUPPORTED_FEATURE`.
   V2 path, while other features remain gated.
 - **Conversion** v1.0 → v2 is an explicit tool step (re-emit with v2 header and
   any added sections); it is not automatic.
+- The Stage 4 OOP version/section/opcode proposal is not approved or implemented;
+  see [oop-pbc-v2.md](oop-pbc-v2.md) for its compatibility matrix and owner gates.
 - See [migration-strategy.md](migration-strategy.md).
 
 ---

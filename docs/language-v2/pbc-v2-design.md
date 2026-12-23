@@ -20,6 +20,11 @@
 > metadata; the Stage 3 runtime executes that opcode in verified V2 fixtures and
 > source-compiled generator modules without enabling compiler-wide V2 output.
 
+> **Stage 4 design-only proposal:** [oop-pbc-v2.md](oop-pbc-v2.md) proposes an
+> OOP semantic minor and metadata/opcode allocation. It is not approved or
+> implemented and does not alter the format rules below. Owner approval is
+> required before any allocation is used.
+
 ---
 
 ## 1. Final recommended format

@@ -2,6 +2,8 @@
 
 > **Status:** architecture audit updated through the Stage 3 generator runtime
 > foundation and source-to-VM V2 compiler path for generator-containing modules.
+> The Stage 4 OOP package is **SPECIFICATION ONLY** and has no production source
+> implementation.
 > This matrix classifies every language feature by inspecting actual source code
 > and tests — never by reading design documents alone.
 > Original audit base: commit `a96c102` on branch `vibe/feat/parser-ast-225498`.
@@ -188,17 +190,21 @@ gap is called out explicitly.
   `runtime/device/DeviceVmBridge.java`, `runtime/pbc/PbcModule.java`
   (`ModuleRequirement`).
 
-### 2.12 Classes (constructors, methods, attributes) — **MISSING**
+### 2.12 Classes (constructors, methods, attributes) — **SPECIFICATION ONLY**
 
 - `class` is lexed but rejected by the parser. There is no `ClassDefinition`
   AST node, no object value kind, no method dispatch, and no attribute
   storage on user objects. `LOAD_ATTR` only resolves module/device attributes.
+- The Stage 4 language/runtime/PBC design is documented in [oop.md](oop.md),
+  [oop-runtime.md](oop-runtime.md), and [oop-pbc-v2.md](oop-pbc-v2.md). It is
+  not implemented and no OOP tests exist yet.
 - **Evidence:** `language/TokenType.java` (`CLASS`), `language/Parser.java`
   (`parseStatement` rejects `CLASS`), `runtime/ValueKind.java`.
 
-### 2.13 Inheritance — **MISSING**
+### 2.13 Inheritance — **SPECIFICATION ONLY**
 
-- No implementation of any kind.
+- No implementation of any kind. The proposed single-inheritance MRO and
+  multiple-inheritance deferral are design-only; see [oop.md](oop.md) §6.4.
 
 ### 2.14 Closures (lexical capture) — **IMPLEMENTED**
 
@@ -334,17 +340,18 @@ gap is called out explicitly.
 
 Features are counted by their **strongest** classification; features that are
 partial on one axis and missing on another are listed once under their dominant
-status, with the split noted. *Updated through the Stage 3 source-to-VM generator path; the Functions row remains PARTIAL because advanced V2 source syntax is not compiler-emitted, and generators are PARTIAL because checkpoints, cross-module execution, and stronger static proofs remain gated.*
+status, with the split noted. *Updated through the Stage 3 source-to-VM generator path and the Stage 4 OOP design package. The Functions row remains PARTIAL because advanced V2 source syntax is not compiler-emitted, generators are PARTIAL because checkpoints, cross-module execution, and stronger static proofs remain gated, and Classes/Inheritance are SPECIFICATION ONLY because Stage 4 has no production implementation.*
 
 | Classification | Count | Features |
 |---|---|---|
 | IMPLEMENTED | 9 | Conditions; Loops; Recursion; Exceptions (supported subset); Closures; Serialization (format level); **Collections (list + dict)**; **Iteration (list + dict)**; (Variables/scope — see §2.1) |
 | PARTIAL | 9 | Variables/constants; Expressions; Functions; Modules (device namespace only); Async/await (host scheduler only); File I/O (capability-mediated); Standard library; Debugging; Generators (source-to-VM implemented; checkpoint/cross-module/static proofs pending) |
-| SPECIFICATION ONLY | 1 | User module system (format records exist; no loader) |
-| MISSING | 8 | Slicing (deferred); Classes; Inheritance; Decorators; Type annotations; Generics; Pattern matching; Async/await (language surface) |
+| SPECIFICATION ONLY | 3 | User module system (format records exist; no loader); Classes (Stage 4 design only); Inheritance (Stage 4 design only) |
+| MISSING | 6 | Slicing (deferred); Decorators; Type annotations; Generics; Pattern matching; Async/await (language surface) |
 
 > The per-feature notes in §2 are authoritative; where a feature spans two
-> classifications, both are stated in its row.
+> classifications, both are stated in its row. Stage 4 OOP remains SPECIFICATION
+> ONLY until source-level implementation and integration tests exist.
 
 ---
 
