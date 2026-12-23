@@ -112,12 +112,16 @@ public final class Parser {
 
     private Statement parseIdentifierStatement() {
         rejectUnsupportedSoftKeyword(peek());
-        if (peek(1).type() == TokenType.ASSIGN) {
+        if (peek(1).type() == TokenType.ASSIGN || peek(1).type() == TokenType.COLON) {
             Name target = parseName();
-            advance();
+            Optional<TypeExpr> annotation = Optional.empty();
+            if (match(TokenType.COLON)) {
+                annotation = Optional.of(parseTypeExpr());
+            }
+            expect(TokenType.ASSIGN, "EXPECTED_ASSIGN", "Expected '=' after type annotation.");
             Expression value = parseExpression();
             expectStatementEnd();
-            return new Assignment(target, value, target.location());
+            return new Assignment(target, value, annotation, target.location());
         }
         if (isAssignmentOperator(peek(1).type())) {
             throw unsupported(peek(1), "Only plain identifier assignment is supported.");
@@ -348,6 +352,43 @@ public final class Parser {
         return parts;
     }
 
+    private TypeExpr parseTypeExpr() {
+        return parseTypeUnion();
+    }
+
+    private TypeExpr parseTypeUnion() {
+        TypeExpr left = parseTypePrimary();
+        if (match(TokenType.PIPE)) {
+            TypeExpr right = parseTypeUnion();
+            return new TypeExpr(TypeExpr.TypeExprKind.UNION, "|", List.of(left, right), left.location());
+        }
+        return left;
+    }
+
+    private TypeExpr parseTypePrimary() {
+        if (check(TokenType.NONE)) {
+            Token noneToken = advance();
+            return new TypeExpr("None", noneToken.location());
+        }
+        Token typeToken = expect(TokenType.IDENTIFIER, "EXPECTED_IDENTIFIER", "Expected a type name.");
+        Name name = new Name(typeToken.lexeme(), typeToken.location());
+        String typeName = name.name();
+        if (match(TokenType.LBRACKET)) {
+            List<TypeExpr> args = new ArrayList<>();
+            do {
+                args.add(parseTypeExpr());
+            } while (match(TokenType.COMMA));
+            expect(TokenType.RBRACKET, "EXPECTED_RBRACKET", "Expected ']' after type arguments.");
+            return switch (typeName) {
+                case "list" -> new TypeExpr(TypeExpr.TypeExprKind.LIST, "list", args, name.location());
+                case "dict" -> new TypeExpr(TypeExpr.TypeExprKind.DICT, "dict", args, name.location());
+                default -> throw fail(typeToken, "UNKNOWN_TYPE_CONSTRUCTOR",
+                        "Unknown type constructor '" + typeName + "'.");
+            };
+        }
+        return new TypeExpr(typeName, name.location());
+    }
+
     private ClassDefinition parseClassDefinition() {
         Token classToken = advance();
         Name name = parseName();
@@ -475,6 +516,7 @@ public final class Parser {
         List<Name> parameters = new ArrayList<>();
         List<Optional<Expression>> defaults = new ArrayList<>();
         List<ParameterKind> kinds = new ArrayList<>();
+        List<Optional<TypeExpr>> parameterAnnotations = new ArrayList<>();
         Set<String> parameterNames = new HashSet<>();
         boolean defaultSeen = false;
         boolean anyDefault = false;
@@ -501,6 +543,7 @@ public final class Parser {
                     parameters.add(parameter);
                     defaults.add(Optional.empty());
                     kinds.add(ParameterKind.VARIADIC_KEYWORD);
+                    parameterAnnotations.add(Optional.empty());
                     variadicKeywordSeen = true;
                     keywordOnly = true;
                     if (!match(TokenType.COMMA)) {
@@ -530,6 +573,7 @@ public final class Parser {
                     parameters.add(parameter);
                     defaults.add(Optional.empty());
                     kinds.add(ParameterKind.VARIADIC_POSITIONAL);
+                    parameterAnnotations.add(Optional.empty());
                     variadicPositionalSeen = true;
                     keywordOnly = true;
                 } else if (match(TokenType.SLASH)) {
@@ -565,6 +609,10 @@ public final class Parser {
                         throw fail(peek(), "INVALID_PARAMETER",
                                 "Duplicate function parameter '" + parameter.name() + "'.");
                     }
+                    Optional<TypeExpr> paramAnnotation = Optional.empty();
+                    if (match(TokenType.COLON)) {
+                        paramAnnotation = Optional.of(parseTypeExpr());
+                    }
                     ParameterKind kind = keywordOnly ? ParameterKind.KEYWORD_ONLY
                             : ParameterKind.POSITIONAL_OR_KEYWORD;
                     Optional<Expression> defaultValue = Optional.empty();
@@ -581,6 +629,7 @@ public final class Parser {
                     parameters.add(parameter);
                     defaults.add(defaultValue);
                     kinds.add(kind);
+                    parameterAnnotations.add(paramAnnotation);
                 }
                 if (!match(TokenType.COMMA)) {
                     break;
@@ -591,9 +640,13 @@ public final class Parser {
             }
         }
         expect(TokenType.RPAREN, "EXPECTED_CLOSING_PARENTHESIS", "Expected ')' after function parameters.");
+        Optional<TypeExpr> returnAnnotation = Optional.empty();
+        if (match(TokenType.ARROW)) {
+            returnAnnotation = Optional.of(parseTypeExpr());
+        }
         List<Statement> body = parseSuite();
         return new FunctionDefinition(name, parameters, body, defToken.location(), anyDefault ? defaults : List.of(),
-                kinds);
+                kinds, parameterAnnotations, returnAnnotation);
     }
 
     private List<Statement> parseSuite() {

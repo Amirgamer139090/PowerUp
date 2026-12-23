@@ -22,7 +22,7 @@ public final class Ast {
 
     public sealed interface Expression extends Node permits Literal, Name, UnaryExpression, BinaryExpression,
             ComparisonExpression, FunctionCall, AttributeAccess, ListLiteral, DictLiteral, Subscript,
-            LambdaExpression, SuperExpression {
+            LambdaExpression, SuperExpression, TypeExpr {
     }
 
     public sealed interface ClassItem extends Node permits FieldDeclaration, ClassAttribute, MethodDefinition,
@@ -93,11 +93,17 @@ public final class Ast {
         }
     }
 
-    public record Assignment(Name target, Expression value, SourceLocation location) implements Statement {
+    public record Assignment(Name target, Expression value, Optional<TypeExpr> annotation,
+            SourceLocation location) implements Statement {
         public Assignment {
             target = required(target);
             value = required(value);
+            annotation = Objects.requireNonNull(annotation, "annotation");
             location = required(location);
+        }
+
+        public Assignment(Name target, Expression value, SourceLocation location) {
+            this(target, value, Optional.empty(), location);
         }
     }
 
@@ -182,7 +188,8 @@ public final class Ast {
 
     public record FunctionDefinition(Name name, List<Name> parameters, List<Statement> body,
             SourceLocation location, List<Optional<Expression>> defaults,
-            List<ParameterKind> parameterKinds) implements Statement {
+            List<ParameterKind> parameterKinds, List<Optional<TypeExpr>> parameterAnnotations,
+            Optional<TypeExpr> returnAnnotation) implements Statement {
         public FunctionDefinition {
             name = required(name);
             parameters = immutableList(parameters);
@@ -202,16 +209,30 @@ public final class Ast {
                 throw new IllegalArgumentException("Parameter kind list must match the parameter list");
             }
             parameterKinds = immutableList(parameterKinds);
+            parameterAnnotations = Objects.requireNonNull(parameterAnnotations, "parameterAnnotations");
+            if (parameterAnnotations.isEmpty()) {
+                parameterAnnotations = java.util.Collections.nCopies(parameters.size(), Optional.empty());
+            } else if (parameterAnnotations.size() != parameters.size()) {
+                throw new IllegalArgumentException("Parameter annotation list must match the parameter list");
+            }
+            parameterAnnotations = immutableList(parameterAnnotations);
+            returnAnnotation = Objects.requireNonNull(returnAnnotation, "returnAnnotation");
+        }
+
+        public FunctionDefinition(Name name, List<Name> parameters, List<Statement> body,
+                SourceLocation location, List<Optional<Expression>> defaults,
+                List<ParameterKind> parameterKinds) {
+            this(name, parameters, body, location, defaults, parameterKinds, List.of(), Optional.empty());
         }
 
         public FunctionDefinition(Name name, List<Name> parameters, List<Statement> body,
                 SourceLocation location, List<Optional<Expression>> defaults) {
-            this(name, parameters, body, location, defaults, List.of());
+            this(name, parameters, body, location, defaults, List.of(), List.of(), Optional.empty());
         }
 
         public FunctionDefinition(Name name, List<Name> parameters, List<Statement> body,
                 SourceLocation location) {
-            this(name, parameters, body, location, List.of(), List.of());
+            this(name, parameters, body, location, List.of(), List.of(), List.of(), Optional.empty());
         }
 
         public boolean generator() {
@@ -220,6 +241,11 @@ public final class Ast {
 
         public boolean isGenerator() {
             return generator();
+        }
+
+        public boolean hasAnnotations() {
+            return returnAnnotation.isPresent()
+                    || parameterAnnotations.stream().anyMatch(Optional::isPresent);
         }
     }
 
@@ -527,6 +553,32 @@ public final class Ast {
     public record SuperExpression(SourceLocation location) implements Expression {
         public SuperExpression {
             location = required(location);
+        }
+    }
+
+    public record TypeExpr(TypeExprKind kind, String name, List<TypeExpr> arguments,
+            Optional<TypeExpr> unionRight, SourceLocation location) implements Expression {
+        public TypeExpr {
+            kind = required(kind);
+            name = required(name);
+            arguments = immutableList(arguments);
+            unionRight = Objects.requireNonNull(unionRight, "unionRight");
+            location = required(location);
+        }
+
+        public TypeExpr(String name, SourceLocation location) {
+            this(TypeExprKind.NAMED, name, List.of(), Optional.empty(), location);
+        }
+
+        public TypeExpr(TypeExprKind kind, String name, List<TypeExpr> arguments, SourceLocation location) {
+            this(kind, name, arguments, Optional.empty(), location);
+        }
+
+        public enum TypeExprKind {
+            NAMED,
+            LIST,
+            DICT,
+            UNION
         }
     }
 

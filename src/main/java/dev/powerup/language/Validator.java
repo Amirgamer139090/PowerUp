@@ -210,6 +210,8 @@ public final class Validator {
                 case LambdaExpression lambda -> validateStatements(lambda.definition().body(), context.lambdaContext());
                 case SuperExpression ignored -> {
                 }
+                case TypeExpr ignored -> {
+                }
             }
         }
 
@@ -478,6 +480,8 @@ public final class Validator {
                         report(superExpression.location(), "SUPER_OUTSIDE_METHOD",
                                 "super() is only valid directly inside an instance method.");
                     }
+                }
+                case TypeExpr ignored -> {
                 }
             }
         }
