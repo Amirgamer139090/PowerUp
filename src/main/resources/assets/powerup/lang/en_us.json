@@ -37,5 +37,9 @@
   "item.powerup.basic_motor": "Basic Robot Motor",
   "item.powerup.advanced_motor": "Advanced Robot Motor",
   "item.powerup.generic_tool_module": "Generic Robot Tool Module",
-  "item.powerup.advanced_tool_module": "Advanced Robot Tool Module"
+  "item.powerup.advanced_tool_module": "Advanced Robot Tool Module",
+  "item.powerup.basic_sensor_module": "Basic Sensor Module",
+  "item.powerup.advanced_sensor_module": "Advanced Sensor Module",
+  "item.powerup.basic_wireless_module": "Basic Wireless Module",
+  "item.powerup.advanced_wireless_module": "Advanced Wireless Module"
 }

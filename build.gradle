@@ -188,6 +188,13 @@ tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8' // Use the UTF-8 charset for Java compilation
 }
 
+// Environment-gated integration harnesses are development-only and must not
+// ship in the distributable JAR. They remain on the test runtime classpath.
+tasks.named('jar', Jar) {
+    exclude 'dev/powerup/integration/neoforge/RobotServerIntegrationTest*.class'
+    exclude 'dev/powerup/integration/neoforge/StressServerIntegrationTest*.class'
+}
+
 tasks.named('test', Test) {
     useJUnitPlatform()
 }

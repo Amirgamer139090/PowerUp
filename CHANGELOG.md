@@ -1,0 +1,63 @@
+# Changelog
+
+All notable changes to Power Up! are documented here.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows semantic versioning ideas where practical.
+
+## [0.1.0-alpha.1] - First public alpha
+
+First public alpha release of Power Up! for Minecraft 1.21.11 with NeoForge 21.11.48 on Java 21.
+
+### Added
+
+- **Language engine** — independent lexer, immutable AST, recursive-descent parser, contextual validation, compile-time name resolution, and a supported-subset AST-to-PBC compiler with a canonical bytecode codec and decoded-module verifier.
+- **Runtime** — bounded stack VM with incremental sessions, closures, guest exceptions and `finally`, cooperative host-driven scheduler with round-robin quanta, logical waits, cancellation, checkpoint/restore, bounded managed heap with mark-and-sweep garbage collection, and bounded persistent storage.
+- **Device API** — host-side unified device API with a default-deny capability layer, per-task quotas, and a guest `powerup` builtin namespace.
+- **Computers** — placeable computer block with persistent identity, hardware profiles, transactional energy, bounded round-robin server-tick scheduling, NBT persistence, explicit OFF/BOOTING/READY/RUNNING/WAITING/ERROR lifecycle, a server-authoritative in-game terminal, virtual filesystem with shell commands, replaceable operating system, and an in-game source editor.
+- **Energy system** — coal generators, solar panels, wind turbines, and hydroelectric generators; batteries, energy cables, and transformers with bounded distribution, FE capabilities, diagnostics, and CRC-checked renewable persistence.
+- **Wired networking (M27)** — server-authoritative cable topology with scoped identity and addressing, bounded typed packets and queues, TTL/backpressure, capability-checked guest APIs, and shell diagnostics.
+- **Programmable machines (M29)** — processor, sorter, and fabricator blocks running machine recipes and automation programs with persistent recovery.
+- **Blueprint system** — visual node-based editor with immutable editing, undo/redo, searchable palette, `BPG1` persistence, persistent ownership, read-only sessions, validated network requests, and server-side compile and PBC verification; graph-to-AST lowering with a node registry and typed pins.
+- **Robot construction (M30)** — modular chassis, processor, battery, motor, and tool module definitions with centralized compatibility validation, a bounded assembly station, robot identity and snapshots, persistent duplicate prevention, deployment and pickup, and a controlled hardware interface. Includes a Power Up! creative tab.
+- **Robot programming (M31)** — owner-checked program assignment and lifecycle on the existing VM, controlled `powerup.robot` guest APIs, bounded movement and behavior controllers, Blueprint nodes, persistence, and physical world movement with execution-preserving block relocation, collision checks, and energy costs.
+- **Robot lifecycle stabilization (M31.2)** — ownership, discovery, and placement lifecycle fixes, including adjacent robot discovery in all six directions and clear errors for missing, distant, or unauthorized robots.
+- **Sensors and automation (M32)** — platform-independent sensor architecture with NeoForge world adapters; block detection, entity proximity, energy, environment, and robot-state sensors; basic and advanced sensor modules; structured and scalar `powerup.sensor` guest APIs; Blueprint sensor nodes; and sensor-driven automation.
+- **Wireless and hybrid networking (M33)** — one unified transport system: `wired:` and `wireless:` addresses, basic and advanced wireless modules (32/128 block range, 16/64 message queue), channel configuration, signal quality, bounded discovery and delivery, transmission energy costs, and Blueprint network nodes. Computers have a built-in tier-1 wireless transceiver.
+- **Survival recipes and progression (M34)** — crafting recipes and recipe-unlock advancements for all 27 creative-tab devices and robot modules, plus a gameplay guide with progression, device interaction, and automation examples.
+- **Automation scenarios** — verified on a real server: programmable sorting, energy-gated fabrication, computer energy monitoring with wireless warnings, robot obstacle avoidance, and wireless robot control.
+- **Performance tooling (M35)** — repeatable runtime-core microbenchmarks and a real-server stress harness for 1–100 devices, with documented baselines.
+
+### Improved
+
+- Unified wired and wireless messaging under one transport architecture with shared addressing, encoding, queues, and delivery results.
+- Robot movement is physical and server-authoritative, with collision validation, energy costs, cooldowns, and client-synchronized orientation.
+- Computer ticking is bounded by a central round-robin scheduler (at most 4 computer ticks per server tick) instead of per-block ticking.
+- All creative-tab items have display names and item models.
+
+### Fixed
+
+- Computers beyond the bounded wired network scope no longer get deactivated; network endpoint registration now degrades gracefully per transport while duplicate device identity is still rejected.
+- Removed a computer block entity ticker that double-ticked computers alongside the central runtime loop.
+- Shapeless recipe ingredient conflicts between early-game modules.
+- Block registration crash from missing item/block IDs in early development.
+
+### Known limitations
+
+- Alpha quality: several systems are verified by automated tests on a real server but have not yet had extended manual gameplay verification.
+- No dedicated GUIs for programmable machines, the robot assembly station, or energy devices yet; configuration happens through device APIs, the computer terminal, and the Blueprint editor.
+- Programmable machines have no wireless radios (wired networks only).
+- Robot movement is one horizontal block per action and must follow or reverse the current orientation; no vertical or diagonal movement.
+- No cross-dimension wireless links; sensors and wireless discovery never force-load chunks.
+- Wired network scopes and energy networks are bounded at 64 nodes; wireless registrations at 256 devices. Overflow degrades networking gracefully.
+- Visual presentation uses simple vanilla-texture models.
+- The graphical client has not been manually playtested end-to-end; automated checks cover server behavior, resource loading, and a client startup smoke test.
+
+### Compatibility
+
+- Minecraft Java Edition 1.21.11
+- NeoForge 21.11.48
+- Java 21
+
+## [Unreleased]
+
+- Release preparation: public README, release workflow, packaging and clean-install verification.

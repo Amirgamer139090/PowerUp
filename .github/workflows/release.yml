@@ -1,0 +1,87 @@
+name: Release
+
+# Prepared release workflow. It only runs when a version tag (v*) is pushed
+# or when it is started manually. Do not push a release tag without explicit
+# release authorization; pushing a tag triggers a public GitHub Release.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: powerup-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build, test, and publish release
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Verify Gradle wrapper
+        uses: gradle/actions/wrapper-validation@v4
+
+      - name: Run clean build and full test suite
+        run: ./gradlew clean build --no-daemon --stacktrace
+
+      - name: Run robot server integration test
+        env:
+          POWERUP_ROBOT_IT: ${{ runner.temp }}/powerup-robot-it.txt
+        run: |
+          mkdir -p run
+          echo "eula=true" > run/eula.txt
+          timeout 420s ./gradlew runServer --no-daemon
+          grep -q "ROBOT_IT_RESULT=PASS" "$POWERUP_ROBOT_IT"
+
+      - name: Verify distributable JAR
+        run: |
+          test -f build/libs/powerup-0.1.0-alpha.1.jar
+          /usr/bin/env bash -c 'jar tf build/libs/powerup-0.1.0-alpha.1.jar | grep -q "META-INF/neoforge.mods.toml"'
+
+      - name: Generate SHA-256 checksums
+        run: |
+          cd build/libs
+          sha256sum powerup-0.1.0-alpha.1.jar > powerup-0.1.0-alpha.1.jar.sha256
+          cat powerup-0.1.0-alpha.1.jar.sha256
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: powerup-release-${{ github.ref_name }}
+          path: |
+            build/libs/powerup-0.1.0-alpha.1.jar
+            build/libs/powerup-0.1.0-alpha.1.jar.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            build/libs/powerup-0.1.0-alpha.1.jar \
+            build/libs/powerup-0.1.0-alpha.1.jar.sha256 \
+            --title "Power Up! ${GITHUB_REF_NAME#v}" \
+            --notes-file RELEASE-NOTES.md \
+            --latest
