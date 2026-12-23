@@ -1,10 +1,11 @@
 # Language v2 — Migration Strategy
 
-> **Status:** compatibility plan with L2.7 Phase A and L2.8 audit status.
-> **PBC v1.0 remains readable.** V2 runtime foundations are implemented for
-> verified fixtures and independently hardened; compiler-wide V2 emission and
-> persisted V2 checkpoint migration remain future work, and no user data is
-> silently rewritten.
+> **Status:** compatibility plan with L2.7 Phase A, L2.8 audit status, and L3.0
+> generator architecture/design. **PBC v1.0 remains readable.** V2 runtime
+> foundations are implemented for verified fixtures and independently hardened;
+> compiler-wide V2 emission and persisted V2 checkpoint migration remain future
+> work, and no user data is silently rewritten. Generator migration is
+> **DESIGN ONLY** in [generators.md](generators.md).
 
 ---
 
@@ -48,7 +49,7 @@ Language v2 source
 | `global` / `nonlocal` | v1.0 store categories | Resolver marks scope; compiler emits `STORE_GLOBAL`/`STORE_CELL` appropriately. No format change. |
 | Modules (`import`) | `IMPORT_MODULE` (reserved) + `ModuleRequirement` | Implement loader + allow-list; capability declaration in module requirements. |
 | Classes / objects | v2 opcodes (`BUILD_CLASS`, `LOAD/STORE_ATTR`, `CALL_METHOD`) | Requires object value kind; v2 format addition. |
-| Generators (`yield`) | `YIELD` (generalize) | VM suspension support; scheduler-controlled today. |
+| Generators (`yield`) | Separate V2 `YIELD_VALUE` candidate; scheduler `YIELD` unchanged | **L3.0 DESIGN ONLY.** Lazy generator values and suspension require owner-approved opcode/version and runtime work; see [generators.md](generators.md) §7. |
 | Type annotations | none (compile-time only) | No bytecode impact; optional checker runs pre-compile. |
 | `async`/`await` | v2 async opcodes | Built on generators + scheduler tasks. |
 | Source maps | v2 optional section | Additive; absent maps are valid. |

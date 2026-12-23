@@ -1,9 +1,11 @@
 # Language v2 — Security Model
 
-> **Status:** L0 audit + L2.7 Phase A hardening + L2.8 adversarial validation.
-> The deterministic, capability-based, default-deny sandbox is **preserved**.
-> V2 metadata and call binding receive pre-execution validation and resource
-> boundaries; unsupported checkpoint/module states fail closed.
+> **Status:** L0 audit + L2.7 Phase A hardening + L2.8 adversarial validation
+> + L3.0 generator architecture/design. The deterministic, capability-based,
+> default-deny sandbox is **preserved**. V2 metadata and call binding receive
+> pre-execution validation and resource boundaries; unsupported
+> checkpoint/module states fail closed. Generator security requirements are
+> **DESIGN ONLY** in [generators.md](generators.md).
 
 ---
 
@@ -81,8 +83,9 @@ Scheduler adds per-cycle instruction/work budgets and task/queue limits
   this phase; V2 sessions are refused with `CHECKPOINT_NOT_ELIGIBLE`, and foreign
   module calls are rejected rather than executed with the wrong module state.
 - Dictionary keys are restricted to int/str/bool/None on restore
-  (`ValueRuntime.restoreDictionaryContents`). The L2.8 adversarial evidence and
-  remaining module/checkpoint boundaries are recorded in
+  (`ValueRuntime.restoreDictionaryContents`). Generator-containing V2 execution
+  states are also refused rather than serialized with omitted frames. The L2.8
+  adversarial evidence and remaining module/checkpoint boundaries are recorded in
   [pbc-v2-audit.md](pbc-v2-audit.md).
 
 ### 2.5 Host access restrictions
@@ -117,3 +120,26 @@ Any new host capability (e.g. a new device API, file access, network) must:
   adapters.
 - Deterministic execution (no host randomness or time leaks into guest
   semantics except through explicit, capability-gated APIs).
+
+---
+
+## 5. L3.0 generator security design (not implemented)
+
+- Generators remain guest `Value`/`IteratorValue` objects. Suspended frames,
+  captured cells, closures, and module identity stay inside the managed VM
+  boundary; no raw frame or host callable is exposed to guest code.
+- Generator resumes share the owning context's instruction, memory, call-depth,
+  recursion, and capability limits. L3.0 proposes bounded suspended-generator
+  count and nested-depth limits, but does not implement or assign production
+  constants. Recommended starting values are 64/64, subject to device-profile
+  approval; there is no unlimited mode.
+- Current `ManagedHeap.sweep()` does not invoke `VmFrame.close()` and operand
+  slots are not independent heap records. Abandoned generators require a
+  cleanup-aware teardown phase or eager abandonment queue before collection;
+  dropping roots alone is not a safe security or accounting strategy.
+- Generator yield is not scheduler cancellation or async task suspension. It
+  preserves the existing deterministic budget and capability model.
+- Generator-containing V2 checkpoint states are rejected with
+  `CHECKPOINT_NOT_ELIGIBLE`; no suspended frame or generator state is silently
+  omitted. V1 checkpoint behavior is unchanged. See
+  [generators.md](generators.md) §§8–10 for the complete design and open gates.

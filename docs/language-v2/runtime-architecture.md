@@ -1,9 +1,11 @@
 # Language v2 — Runtime Architecture
 
 > **Status:** L0 audit + L2.7 Phase A runtime foundation + L2.8 independent
-> audit/hardening. The custom stack VM and deterministic model are **preserved**.
-> Verified V2 signature/call support is documented in §4; compiler migration and
-> foreign-module/checkpoint support remain explicit limitations.
+> audit/hardening + L3.0 generator architecture/design. The custom stack VM and
+> deterministic model are **preserved**. Verified V2 signature/call support is
+> documented in §4; compiler migration and foreign-module/checkpoint support
+> remain explicit limitations. Generator semantics are **DESIGN ONLY** in
+> [generators.md](generators.md); no generator implementation is claimed.
 
 ---
 
@@ -120,7 +122,7 @@ serialization in the execution path.
 | Gap | Guidance |
 |---|---|
 | ~~Collection opcodes unimplemented~~ | **Resolved in L1:** `BUILD_LIST`, `BUILD_DICT`, `GET_ITEM`, `SET_ITEM` are implemented in `VmExecutionContext.execute()` and emitted by the compiler. `APPEND_LIST`/`REMOVE_ITEM`/`GET_SLICE`/`BUILD_SLICE` remain deferred. |
-| No generator suspension | Add resumable-frame support; design `yield` together with the scheduler. |
+| Generator suspension | **L3.0 design only:** use generator-owned invocation frames and a separate V2 generator-yield instruction; see [generators.md](generators.md). Scheduler `YIELD` is not generator suspension, and abandoned-frame GC needs cleanup-aware teardown. |
 | No object model | Add an object value kind + attribute storage + method dispatch before classes. |
 | No source maps | Add a PBC v2 source-map section for debugger/diagnostics. |
 | Scheduler is host-only | Expose task spawn/wait at the language level after generators stabilize. |
@@ -156,3 +158,24 @@ serialization in the execution path.
 - No JVM-object exposure to guest values (all guest values are first-class
   `Value` implementations).
 - No replacement of the stack VM; evolve it.
+
+---
+
+## 6. L3.0 generator architecture (design only)
+
+- Generator values implement the existing `IteratorValue` protocol. A generator
+  call returns a lazy object; `next()` drives a private invocation-frame stack,
+  while `iter(generator)` returns the same object. See [generators.md](generators.md).
+- The lifecycle is `CREATED`, `RUNNING`, `SUSPENDED`, `COMPLETED`, `FAILED`, and
+  `CLOSED`. A yield transfers the popped value to the caller and preserves the
+  remaining frame, locals, cells, exception regions, and pending actions.
+- Scheduler `YIELD` remains unchanged. Generator yield does not reset instruction
+  budgets or create an asynchronous task; quantum pauses resume the attached
+  session automatically.
+- The current GC sweep does not call `VmFrame.close()` and does not independently
+  account for operand-slot records. Abandoned-generator collection therefore
+  requires a cleanup-aware teardown phase or an equivalent eager abandonment
+  mechanism; dropping roots alone is not considered safe.
+- PBC V2 proposals, including the candidate `YIELD_VALUE` opcode and derived
+  suspension stack maps, are design-only and require owner approval. V2
+  generator checkpoint states remain explicitly rejected.

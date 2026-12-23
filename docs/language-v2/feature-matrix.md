@@ -207,14 +207,17 @@ gap is called out explicitly.
   (`buildFreeMetadata`, `buildLocalMetadata`), `runtime/vm/VmClosure.java`,
   `runtime/vm/VmCell.java`, `runtime/vm/VmCaptureEnvironment.java`.
 
-### 2.15 Generators (yield and resumable execution) — **MISSING (language) / PARTIAL (opcode)**
+### 2.15 Generators (yield and resumable execution) — **MISSING (language) / SPECIFICATION ONLY (L3.0 design)**
 
 - `yield` is lexed but rejected by the parser; there is no generator AST or
-  function flag. The `YIELD` opcode exists in PBC v1.0 and the VM can suspend
-  on it **only** in scheduler-controlled sessions (`schedulerControlled`), but
-  no source-level path reaches it.
+  generator function classification. The existing `YIELD` opcode is scheduler-only
+  and does not provide lazy generator objects or resumable generator frames.
+- L3.0 specifies statement-only `yield`, lazy generator iterator values, a
+  six-state lifecycle, private invocation-frame suspension, and a separate V2-only
+  generator-yield instruction proposal. See [generators.md](generators.md).
 - **Evidence:** `language/Parser.java` (`YIELD` rejected), `runtime/pbc/PbcOpcode.java`
-  (`YIELD`), `runtime/vm/VmExecutionContext.java` (`YIELD`).
+  (`YIELD`), `runtime/vm/VmExecutionContext.java` (`YIELD`), and the L3.0 source
+  audit in [generators.md](generators.md) §1.
 
 ### 2.16 Decorators — **MISSING**
 
@@ -306,7 +309,7 @@ gap is called out explicitly.
 
 Features are counted by their **strongest** classification; features that are
 partial on one axis and missing on another are listed once under their dominant
-status, with the split noted. *Updated through L2.8; the Functions row remains PARTIAL because V2 is not yet compiler-emitted.*
+status, with the split noted. *Updated through L3.0; the Functions row remains PARTIAL because V2 is not yet compiler-emitted, and generators remain specification-only.*
 
 | Classification | Count | Features |
 |---|---|---|

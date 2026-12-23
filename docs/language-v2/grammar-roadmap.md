@@ -1,9 +1,10 @@
 # Language v2 — Grammar Roadmap
 
-> **Status:** grammar audit with L2.7/L2.8 runtime-status notes. The parser and
-> normal compiler have not been migrated for advanced V2 argument syntax; L2.7
-> added verified V2 runtime support and L2.8 hardened it without frontend
-> changes. Evidence: [feature-matrix.md](feature-matrix.md).
+> **Status:** grammar audit with L2.7/L2.8 runtime-status notes and L3.0
+> generator architecture/design. The parser and normal compiler have not been
+> migrated for advanced V2 argument syntax or generators. Generator semantics
+> are **DESIGN ONLY** in [generators.md](generators.md). Evidence:
+> [feature-matrix.md](feature-matrix.md).
 
 ---
 
@@ -53,7 +54,7 @@ work is parser + AST + compiler + VM, not lexing.
 | `import` / `from` | `IMPORT` `FROM` `AS` | **no** | **no** | `IMPORT_MODULE` throws |
 | `class` / methods / inheritance | `CLASS` `(` `)` | **no** | **no** | no object model |
 | `lambda` | `LAMBDA` | **yes (L2)** | **yes (L2)** | desugars to synthetic `FunctionDefinition` + `MAKE_FUNCTION` (v1.0) |
-| `yield` / generators | `YIELD` | **no** | **no** | `YIELD` opcode (scheduler-only) |
+| `yield` / generators | `YIELD` | **no** | **no; statement AST proposed in L3.0** | Scheduler `YIELD` only; separate V2 generator-yield instruction is design-only |
 | `global` / `nonlocal` | `GLOBAL` `NONLOCAL` | **no** | **no** | scope model exists |
 | `assert` | `ASSERT` | **no** | **no** | — |
 | `del` | `DEL` | **no** | **no** | — |
@@ -88,10 +89,12 @@ support. The order below follows dependency, not syntax convenience.
    V2 emission remain deferred (see [functions.md](functions.md) §6).
 6. **`global` / `nonlocal`** — resolver + compiler store-category changes.
 7. **Modules: `import` / `from`** — module loader + `IMPORT_MODULE` + allow-list.
-8. **Classes & inheritance** — object value kind, `__init__`, method dispatch,
-   attribute opcodes. *Depends on:* collections + modules.
-9. **Decorators** — built on functions + classes.
-10. **Generators (`yield`)** — resumable frames; design with the scheduler.
+8. **Generators (`yield`)** — L3.0 design is complete; implement the staged
+   L3.1–L3.6 runtime and V2 compiler path before async/await. See
+   [generators.md](generators.md).
+9. **Classes & inheritance** — object value kind, `__init__`, method dispatch,
+   attribute opcodes. *Depends on:* collections + generator iteration + modules.
+10. **Decorators** — built on functions + classes.
 11. **Type annotations** — parser + optional checker; independent of runtime.
 12. **`async`/`await`, `with`, `assert`, `del`, pattern matching** — later
     milestones once their substrates exist.

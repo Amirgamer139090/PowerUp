@@ -1,10 +1,10 @@
 # Language v2 — Implementation Roadmap
 
-> **Status:** L0 plan with implementation history through L2.7 Phase A and the
-> L2.8 independent audit/hardening milestone. **No dates are estimated.** L2.7
-> implements the verified V2 runtime foundation; L2.8 confirms and fixes
-> adversarial findings. Compiler-wide V2 emission, cross-module loading, and V2
-> checkpoint restore remain gated follow-up work. L3 has not started.
+> **Status:** L0 plan with implementation history through L2.8 and the L3.0
+> generator architecture/design milestone. **No dates are estimated.** L3.0 is
+> documentation only; generator implementation has not started. Compiler-wide
+> V2 emission, cross-module loading, and V2 checkpoint restore remain gated
+> follow-up work.
 
 ---
 
@@ -32,10 +32,12 @@ L1 Control Flow & Collections (foundation)
   │           └─ L2.6 PBC v2 Design Review & Final Decisions (docs only)
   │                 └─ L2.7 PBC v2 Runtime Foundation (Phase A)
   │                       └─ L2.8 Independent PBC V2 Audit & Hardening
-  │                             └─ (compiler migration and remaining runtime gates)
+  │                             ├─ (compiler migration and remaining runtime gates)
+  │                             └─ L3.0 Generator Architecture & Design (docs only)
+  │                                   └─ L3.1–L3.6 Generator implementation
   ├─ L10 Virtual File I/O & Serialization (storage APIs)
   └─ L12 Debugging & Diagnostics (source maps)
-        └─ L3 Iterators & Generators
+        └─ L3.1–L3.6 Generator implementation (after L3.0)
               └─ L9 Async/Await & Concurrency
                     └─ L4 Object-Oriented Programming
                           └─ L5 Modules & Imports
@@ -52,9 +54,10 @@ L1 Control Flow & Collections (foundation)
 > the **critical path**; independent tracks (debugging, file I/O) can proceed in
 > parallel once their foundations exist. **L2.5/L2.6 are documentation-only
 > design and review milestones**; L2.7 implements their approved Phase A runtime
-> foundation, and L2.8 independently audits and hardens it. Later PBC-v2 features
-> (L3, L4, L9, compiler migration, module loading, and checkpoint extension)
-> remain gated on their own milestones.
+> foundation, L2.8 independently audits and hardens it, and L3.0 records the
+> generator architecture design. Later PBC-v2 features (L3.1–L3.6, L4, L9,
+> compiler migration, module loading, and checkpoint extension) remain gated on
+> their own milestones and owner approvals.
 
 ---
 
@@ -176,18 +179,35 @@ L1 Control Flow & Collections (foundation)
   signature sweeps pass, GC/checkpoint regressions pass, and the complete
   verification/CI results are reported with the delivery. L3 has not started.
 
-### L3 — Iterators and Generators
-- **Scope:** user-defined iterators, `yield`, generator functions, resumable
-  frames.
-- **Gate:** requires owner approval of the reviewed PBC v2 design (L2.5/L2.6) —
-  `YIELD` generalization and generator suspension target PBC v2.
-- **Dependencies:** L2 (functions), scheduler substrate (present).
-- **Expected modules:** `runtime/vm/` (suspension), `runtime/scheduler/`,
-  `language/ast/Ast.java` (`Yield`), PBC `YIELD` generalization.
-- **Test strategy:** generator execution, suspend/resume, scheduler
-  interaction, checkpoint of suspended generators.
-- **Compatibility:** PBC v2.
-- **Acceptance:** `def gen(): yield 1; yield 2` iterates `[1,2]` via `for`.
+### L3.0 — Generator Architecture & Design — **COMPLETE (design only)**
+- **Scope (delivered):** generator grammar, lazy semantics, six-state lifecycle,
+  iterator protocol, private frame suspension, exceptions/cleanup, PBC V2
+  integration, GC/resource model, scheduling, checkpoints, tests, and staged
+  implementation plan in [generators.md](generators.md).
+- **Dependencies:** L2 functions/closures, L2.7 V2 runtime foundation, L2.8
+  adversarial audit, and the existing cooperative scheduler substrate.
+- **Compatibility:** PBC v1.0 and existing programs remain unchanged. Generator
+  execution targets an explicitly approved PBC V2 path; normal compiler output
+  remains V1.
+- **Acceptance:** documentation validated and pushed. **No generator source,
+  opcode, compiler, VM, module-loader, or checkpoint implementation has started.**
+
+### L3.1–L3.6 — Generator implementation stages — **PLANNED, NOT STARTED**
+
+| Stage | Scope and dependencies | Expected modules and required specifications | Test strategy, compatibility, and acceptance |
+|---|---|---|---|
+| **L3.1 Frontend and verifier foundation** | Depends on L3.0 and owner approval of the candidate V2 opcode allocation. Add yield AST/parser/static generator analysis and V2 fixture support. | `language/ast/Ast.java`, `Parser.java`, `NameResolver.java`, `CompilerEngine.java`, PBC decoder/verifier; `generators.md` §§2 and 7. | Parser/AST and malformed-PBC tests, derived stack/suspension-map tests, V1 golden compatibility. No normal V2 compiler output yet. |
+| **L3.2 Generator value and lifecycle** | Depends on L3.1. Add lazy generator values, centralized call adaptation, `next`/`close`, and the six-state machine. | `runtime/IteratorValue.java`, new generator value/driver, `VmBuiltins.java`, `VmExecutionContext.java`; `generators.md` §§2–4. | Lazy call, first/repeated yield, completion/return, close, and reentrancy integration tests. V1 behavior unchanged. |
+| **L3.3 Suspension, exceptions, and GC** | Depends on L3.2. Add private frame-stack detach/attach, pending-finally preservation, and cleanup-aware abandoned-generator teardown. | `VmFrame.java`, `OperandStack.java`, `VmExceptionRegion.java`, `ManagedHeap.java`, generator ownership; `generators.md` §§5–8. | Suspension/finally/close tests, GC cycles and abandonment tests, exact allocation accounting, malformed-state rejection. No leaked frames or charges. |
+| **L3.4 Nested execution and resource limits** | Depends on L3.3. Add nested/recursive resume chains, suspended count/depth limits, scheduler integration, and safe-point checks. | `VmExecutionContext.java`, `runtime/scheduler/`, execution profiles; `generators.md` §9. | Budget, fairness, recursion, nested-depth, memory-exhaustion, and device-safe-point tests. Existing task and capability boundaries remain intact. |
+| **L3.5 Explicit V2 compiler path** | Depends on L3.4 and separate owner approval. Enable versioned generator compilation without automatic migration of existing data. | `CompilerEngine.java`, PBC encoder, versioned compiler profile; `generators.md` §§7 and 10 and `bytecode-evolution.md`. | V1 golden compatibility and V2 source → AST → PBC → verifier → VM integration tests. Normal V1 output remains available. |
+| **L3.6 Checkpoint extension, if requested** | Separate owner approval and checkpoint design; not implied by PBC V2. Define generator-aware checkpoint versioning and restoration. | `VmCheckpointCodec.java`, `VmCheckpointGraph.java`, `VmCheckpointRestorer.java`, scheduler checkpoints; `generators.md` §10. | Exact module/profile identity, malformed-state rejection, no partial mutation, V1 checkpoint compatibility. No restoration before this gate. |
+
+Generator expressions, `yield from`, send/throw channels, custom guest iterable
+objects, and cross-module generator execution remain later, separately specified
+features. Each implementation stage must include positive, negative, boundary,
+resource-limit, security, and determinism tests; no stage is complete on syntax
+alone.
 
 ### L4 — Object-Oriented Programming
 - **Scope:** `class`, `__init__`, methods, attributes, single inheritance
