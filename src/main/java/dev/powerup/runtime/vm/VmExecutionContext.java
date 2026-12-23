@@ -53,6 +53,7 @@ final class VmExecutionContext {
     private final VmBuiltins builtins;
     private final VmArgumentBinder argumentBinder;
     private final VmGeneratorRuntime generators = new VmGeneratorRuntime(this);
+    private Map<Integer, dev.powerup.runtime.pbc.TypeMetadata.FunctionTypes> functionTypeMetadata = Map.of();
     private final Set<VmObjectValue> pendingObjects = Collections.newSetFromMap(new IdentityHashMap<>());
     private final ArrayDeque<VmFrame> callStack = new ArrayDeque<>();
     private final Map<Integer, Integer> activeCalls = new HashMap<>();
@@ -126,6 +127,7 @@ final class VmExecutionContext {
         accounting.checkAllocation((long) constantCount * (ResourceAccounting.REFERENCE_BYTES + 1));
         this.constants = new Value[constantCount];
         this.constantLoaded = new boolean[constantCount];
+        loadTypeMetadata(module);
         VmModuleState primaryState = new VmModuleState(moduleView, globals, constants, constantLoaded);
         primaryState.requiredCaptures(computeRequiredCaptures(moduleView));
         primaryState.environment(moduleEnvironment);
@@ -1178,6 +1180,26 @@ final class VmExecutionContext {
         global.value = value;
     }
 
+    private void loadTypeMetadata(PbcModule module) {
+        byte[] typePayload = module.optionalSectionPayloads().get(PbcModule.SECTION_TYPES);
+        if (typePayload == null) {
+            functionTypeMetadata = Map.of();
+            return;
+        }
+        try {
+            List<dev.powerup.runtime.pbc.TypeMetadata.FunctionTypes> records =
+                    dev.powerup.runtime.pbc.TypeMetadata.decode(typePayload, module.names().size());
+            Map<Integer, dev.powerup.runtime.pbc.TypeMetadata.FunctionTypes> map = new HashMap<>();
+            for (dev.powerup.runtime.pbc.TypeMetadata.FunctionTypes record : records) {
+                map.put(record.functionId(), record);
+            }
+            functionTypeMetadata = Map.copyOf(map);
+        } catch (RuntimeException error) {
+            throw failure(VmExecutionStatus.FAILED, "TYPE_METADATA_INVALID",
+                    "Invalid type metadata: " + error.getMessage());
+        }
+    }
+
     private VmModuleState moduleStateFor(VmModuleView view) {
         VmModuleState state = moduleStates.get(view);
         if (state == null) {
@@ -1515,6 +1537,81 @@ final class VmExecutionContext {
         }
     }
 
+    private void validateArgumentTypes(int functionId, List<Value> bound) {
+        dev.powerup.runtime.pbc.TypeMetadata.FunctionTypes typeInfo = functionTypeMetadata.get(functionId);
+        if (typeInfo == null || !typeInfo.hasAnnotations()) {
+            return;
+        }
+        List<dev.powerup.language.types.TypeDescriptor> paramTypes = typeInfo.parameterTypes();
+        int count = Math.min(paramTypes.size(), bound.size());
+        for (int i = 0; i < count; i++) {
+            dev.powerup.language.types.TypeDescriptor expected = paramTypes.get(i);
+            if (expected.isUnknown()) {
+                continue;
+            }
+            dev.powerup.language.types.TypeDescriptor actual = valueToTypeDescriptor(bound.get(i));
+            if (!expected.isAssignableFrom(actual)) {
+                throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR",
+                        "Argument " + i + " expects " + expected.displayName() + " but got "
+                                + actual.displayName());
+            }
+        }
+    }
+
+    private void validateReturnType(int functionId, Value result) {
+        dev.powerup.runtime.pbc.TypeMetadata.FunctionTypes typeInfo = functionTypeMetadata.get(functionId);
+        if (typeInfo == null || !typeInfo.hasAnnotations()) {
+            return;
+        }
+        dev.powerup.language.types.TypeDescriptor expected = typeInfo.returnType();
+        if (expected.isUnknown()) {
+            return;
+        }
+        dev.powerup.language.types.TypeDescriptor actual = valueToTypeDescriptor(result);
+        if (!expected.isAssignableFrom(actual)) {
+            throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR",
+                    "Function returns " + actual.displayName() + " but expected "
+                            + expected.displayName());
+        }
+    }
+
+    private dev.powerup.language.types.TypeDescriptor valueToTypeDescriptor(Value value) {
+        if (value == null || value.kind() == ValueKind.NONE) {
+            return dev.powerup.language.types.TypeDescriptor.noneType();
+        }
+        return switch (value.kind()) {
+            case INT -> dev.powerup.language.types.TypeDescriptor.intType();
+            case FLOAT -> dev.powerup.language.types.TypeDescriptor.floatType();
+            case BOOL -> dev.powerup.language.types.TypeDescriptor.boolType();
+            case STRING -> dev.powerup.language.types.TypeDescriptor.strType();
+            case LIST -> dev.powerup.language.types.TypeDescriptor.listOf(
+                    dev.powerup.language.types.TypeDescriptor.unknown());
+            case DICT -> dev.powerup.language.types.TypeDescriptor.dictOf(
+                    dev.powerup.language.types.TypeDescriptor.unknown(),
+                    dev.powerup.language.types.TypeDescriptor.unknown());
+            case OBJECT -> {
+                if (value instanceof VmObjectValue obj) {
+                    String className = obj.classValue().record() != null
+                            ? obj.classValue().moduleView().name(
+                                    obj.classValue().record().nameIndex())
+                            : "<object>";
+                    yield new dev.powerup.language.types.TypeDescriptor.ClassRef(className);
+                }
+                yield dev.powerup.language.types.TypeDescriptor.unknown();
+            }
+            case CLASS -> {
+                if (value instanceof VmClassValue cls) {
+                    String className = cls.record() != null
+                            ? cls.moduleView().name(cls.record().nameIndex())
+                            : "<class>";
+                    yield new dev.powerup.language.types.TypeDescriptor.ClassRef(className);
+                }
+                yield dev.powerup.language.types.TypeDescriptor.unknown();
+            }
+            default -> dev.powerup.language.types.TypeDescriptor.unknown();
+        };
+    }
+
     private void invokeCallable(VmFrame caller, Value callable, VmCallArguments arguments) {
         long maximum = Math.min(profile.maxCallArguments(), profile.verificationProfile().limits().maxCallArguments());
         if (arguments.totalCount() > maximum) {
@@ -1616,6 +1713,7 @@ final class VmExecutionContext {
             bound = arguments.positional();
         } else {
             bound = argumentBinder.bind(closure, arguments);
+            validateArgumentTypes(closure.functionId(), bound);
         }
         if (classRecord == null && function.generator()) {
             VmGenerator generator = generators.create(closure, bound);
@@ -2503,6 +2601,9 @@ final class VmExecutionContext {
         }
         if (callStack.peek() != frame) {
             throw failure(VmExecutionStatus.INTERNAL_ERROR, "INTERNAL_ERROR", "Return frame is not active");
+        }
+        if (frame.function().id() > 0) {
+            validateReturnType(frame.function().id(), result);
         }
         if (frame.classObject() != null) {
             frame.classObject().markReady();
