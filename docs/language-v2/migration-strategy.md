@@ -1,0 +1,85 @@
+# Language v2 — Migration Strategy
+
+> **Status:** L0. How language-v2 features migrate onto the bytecode/runtime
+> without breaking existing programs. **PBC v1.0 remains readable.**
+
+---
+
+## 1. Compatibility principles
+
+1. **Backward readable.** Any PBC v1.0 module must still load, verify, and
+   execute on a v2-capable VM.
+2. **Forward additive.** New features compile to PBC v2 (`0x0200`); v2 adds
+   sections/opcodes without altering v1.0.
+3. **Source superset.** Language v2 is a superset of today's grammar; programs
+   valid today remain valid and mean the same thing.
+4. **Explicit conversion.** v1.0 → v2 conversion is a tool step, never silent.
+
+---
+
+## 2. Layering the migration
+
+```text
+Language v2 source
+  → (same) Lexer → Parser → AST → Validator → NameResolver
+  → Compiler (emits PBC v2 when new features are used, else v1.0)
+  → PBC Verifier (v1.0 or v2 profile)
+  → VM (reads v1.0 and v2)
+  → Scheduler / devices (unchanged contracts)
+```
+
+- The **front end is shared**. Blueprint and textual source both produce the
+  same `Ast.Program`; new AST nodes lower to new opcodes.
+- The **VM is version-tolerant**: it dispatches on the module's `formatVersion`
+  and supports both opcode sets.
+
+---
+
+## 3. Per-feature migration notes
+
+| Feature | Target PBC | Migration note |
+|---|---|---|
+| Collections (list/dict/subscript/slice) | v1.0 opcodes already reserved | **VM fix, not format change.** Implement `BUILD_LIST`…`BUILD_SLICE`; existing v1.0 decoders that never emitted them are unaffected. |
+| `is` / `in` / bitwise | `IS`/`IS_NOT` exist; bitwise need new opcodes | `IS`/`IS_NOT` execute today; bitwise opcodes are v2 additions. |
+| Function defaults / keyword args | v1.0 `CALL` operand is arg count | Extend calling convention (v2): encode keyword/default metadata in function record. |
+| `global` / `nonlocal` | v1.0 store categories | Resolver marks scope; compiler emits `STORE_GLOBAL`/`STORE_CELL` appropriately. No format change. |
+| Modules (`import`) | `IMPORT_MODULE` (reserved) + `ModuleRequirement` | Implement loader + allow-list; capability declaration in module requirements. |
+| Classes / objects | v2 opcodes (`BUILD_CLASS`, `LOAD/STORE_ATTR`, `CALL_METHOD`) | Requires object value kind; v2 format addition. |
+| Generators (`yield`) | `YIELD` (generalize) | VM suspension support; scheduler-controlled today. |
+| Type annotations | none (compile-time only) | No bytecode impact; optional checker runs pre-compile. |
+| `async`/`await` | v2 async opcodes | Built on generators + scheduler tasks. |
+| Source maps | v2 optional section | Additive; absent maps are valid. |
+
+---
+
+## 4. Version selection rules
+
+- The compiler emits **v1.0** for programs using only the current supported
+  subset (maximal compatibility).
+- The compiler emits **v2** when a program uses any v2-only feature (classes,
+  generators, async, source maps, new opcodes).
+- A **mixed** program (v1.0 constructs + one v2 construct) compiles to v2; the
+  v2 format must still represent all v1.0 constructs it uses.
+- Tools may **convert** a v1.0 module to v2 explicitly (re-emit header + added
+  sections); conversion never changes program semantics.
+
+---
+
+## 5. Testing the migration
+
+- **Golden PBC v1.0 tests** must keep passing unchanged (codec round-trip,
+  verifier, VM execution of v1.0 modules).
+- **Differential tests:** the same source compiled to v1.0 (where possible) and
+  v2 must produce equivalent VM results.
+- **Compatibility tests:** load a corpus of v1.0 modules on the v2 VM and
+  assert identical behavior.
+- **Negative tests:** v2-only opcodes in a v1.0 module are rejected; unknown
+  versions/sections are rejected.
+
+---
+
+## 6. What L0 does **not** do
+
+- Does not modify PBC v1.0.
+- Does not switch the default compiler output to v2.
+- Does not break any existing encoded module or checkpoint.

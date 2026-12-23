@@ -1,0 +1,129 @@
+# Language v2 — Runtime Architecture
+
+> **Status:** L0 audit + evolution guidance. Based on source inspection of
+> `runtime/`. The custom stack VM and deterministic model are **preserved**.
+
+---
+
+## 1. Audited architecture
+
+The runtime is a **custom, JDK-only, stack-based VM** with a deterministic,
+resource-bounded execution model. There is no CPython or JVM-object
+serialization in the execution path.
+
+### 1.1 Value model (`runtime/`)
+
+- `Value` interface: `kind()`, `identity()`, `resourceBytes()`.
+- `ValueKind`: `NONE, BOOL, INT, FLOAT, STRING, LIST, DICT, RANGE, ITERATOR,
+  REFERENCE`.
+- Concrete types: `NoneValue`, `BooleanValue`, `IntValue` (i64),
+  `FloatValue` (f64), `StringValue`, `ListValue`, `DictValue` (insertion-ordered),
+  `RangeValue`, `IteratorValue` (+ `ListIterator`/`DictIterator`/`StringIterator`/
+  `RangeIterator`), and `ReferenceValue` (closures, builtins, modules, device
+  functions, exceptions).
+- **Equality** (`Values.equal`) is value-based and **cycle-safe**; **identity**
+  (`Values.identical`) is reference-based. Int/float equality is exact
+  (`exactIntegerFloatEquals`).
+- **Truthiness** (`Values.truthy`) defines the false set: `None`, `false`, `0`,
+  `0.0`, `""`, empty list/dict.
+- **Resource accounting** (`ResourceAccounting`) charges logical bytes per
+  object (e.g. `INT_BYTES=16`, `LIST_HEADER_BYTES=24`, `REFERENCE_BYTES=8`).
+
+### 1.2 Stack VM (`runtime/vm/`)
+
+- `VirtualMachine` is a facade; the engine is `VmExecutionContext`.
+- **Frames** (`VmFrame`): operand stack (`OperandStack`), locals array +
+  initialization flags, cell array, exception-region stack, instruction pointer.
+- **Calls:** `CALL` pushes a new frame; `RETURN` pops. Depth capped by
+  `maxCallDepth` (default 64); per-function recursion capped by a declared
+  `recursionLimit`.
+- **Closures:** `MAKE_FUNCTION` builds a `VmClosure` capturing a
+  `VmCaptureEnvironment` (a chain of `VmCell` maps). `LOAD_FREE` walks the
+  capture chain by depth. Captured locals become heap cells.
+- **Globals/builtins:** module-level `VmGlobal[]` and builtin slots; synthetic
+  (undeclared) globals cannot be assigned (`storeGlobal` guard).
+- **Incremental execution:** `runSlice(maxInstructions)` supports cooperative
+  scheduling and checkpointing.
+
+### 1.3 Exception model
+
+- **Compile time:** `try` lowers to `SETUP_EXCEPT`/`SETUP_FINALLY` with an
+  exception table (`PbcModule.ExceptionRecord`: protected range, handler,
+  cleanup, exception name).
+- **Runtime:** `VmExceptionRegion` tracks active regions per frame;
+  `dispatchException` unwinds frames, runs `finally` regions, and matches
+  handlers via `GuestExceptionType.matches()` (subclass-aware).
+- **Hierarchy** (`GuestExceptionType`): `BaseException` → `Exception` →
+  {`RuntimeError`, `TypeError`, `ValueError`, `NameError`→`UnboundLocalError`,
+  `ZeroDivisionError`, `OverflowError`, `IndexError`, `KeyError`, `ImportError`,
+  `PermissionError`, `MemoryError`, `RecursionError`, `StopIteration`}.
+  `CancelledError` is a **non-ordinary** control exception (not catchable).
+- **Pending actions:** `finally` regions can defer a pending `return`, `jump`,
+  or `exception` and resume it at `END_FINALLY` — this correctly handles
+  `return`/`break`/`continue` inside `try/finally`.
+
+### 1.4 Garbage collection (`ManagedHeap`)
+
+- **Mark-and-sweep** over registered allocations; roots come from a
+  `RootProvider` (the VM context).
+- **Bounded work:** `maxObjects` (default 1,000,000) and `maxMarkWork`
+  (default 8,000,000); exceeding limits raises a collection failure rather than
+  hanging the host.
+- Frames, closures, environments, and exception regions register reference
+  sources so liveness is precise.
+
+### 1.5 Scheduler (`runtime/scheduler/Scheduler.java`)
+
+- **Cooperative, host-driven.** The host calls `advanceCycle()`; the scheduler
+  runs each ready task for a quantum (`instructionsPerQuantum`, default 100)
+  within per-cycle budgets (`maxInstructionsPerCycle`=10,000,
+  `maxSchedulerWorkPerCycle`=100,000).
+- **Task lifecycle:** `READY → RUNNING → READY/WAITING → terminal`
+  (`COMPLETED`/`FAILED`/`CANCELLED`). `waitFor`/`waitUntil` set deadlines;
+  `cancel` injects `CancelledError`.
+- **Checkpoint/restore:** tasks can be serialized (`SchedulerCheckpoint`) and
+  restored, preserving logical time and deadlines.
+- **Limits:** `maxTasks`=64, ready/waiting queues bounded, metadata memory
+  bounded (1 MB).
+
+### 1.6 Device capability layer (`runtime/device/`)
+
+- `DeviceVmBridge` exposes the `powerup.*` modules to the VM. Every operation
+  is declared in `DeviceApis` with a `Capability`, cost, blocking flag, and
+  checkpointability.
+- **Capabilities:** `SYSTEM, TIME, ENERGY, MACHINE, SENSOR, ROBOT, NETWORK,
+  STORAGE`. Access is gated per device profile.
+- Device calls can request a **wait** (cooperative yield) via
+  `isWaitPending()`.
+
+---
+
+## 2. Strengths to preserve
+
+1. **Deterministic, bounded execution** — every budget is explicit and
+   enforced; no unbounded loops or allocations.
+2. **Precise GC with work limits** — safe for constrained devices.
+3. **Correct exception/`finally` semantics** — including pending
+   return/jump/exception.
+4. **Lexical closures with cells** — matches the resolver's capture analysis.
+5. **Cooperative scheduler with checkpointing** — enables pause/resume and
+   persistence.
+6. **Capability-gated host access** — default-deny.
+
+## 3. Gaps and evolution guidance
+
+| Gap | Guidance |
+|---|---|
+| Collection opcodes unimplemented | Implement `BUILD_LIST`…`BUILD_SLICE` in `VmExecutionContext.execute()`; the value model already exists. |
+| No generator suspension | Add resumable-frame support; design `yield` together with the scheduler. |
+| No object model | Add an object value kind + attribute storage + method dispatch before classes. |
+| No source maps | Add a PBC v2 source-map section for debugger/diagnostics. |
+| Scheduler is host-only | Expose task spawn/wait at the language level after generators stabilize. |
+| Performance | `PbcVerifier` is cached (identity-keyed, bounded); consider caching compiled modules and interning constants. |
+
+## 4. Non-goals for the runtime
+
+- No preemptive threads in the guest.
+- No JVM-object exposure to guest values (all guest values are first-class
+  `Value` implementations).
+- No replacement of the stack VM; evolve it.

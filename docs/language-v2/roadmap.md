@@ -1,0 +1,196 @@
+# Language v2 — Implementation Roadmap
+
+> **Status:** L0 plan. Dependency-aware milestones. **No dates are estimated.**
+> L0 is complete when this plan is reviewed and approved; **L1 does not start
+> automatically.**
+
+---
+
+## 1. Design principles for the roadmap
+
+- **Front end and runtime land together.** A grammar feature is not "done"
+  until its parser, AST, compiler lowering, VM opcode/runtime support, and
+  tests all exist.
+- **One pipeline.** Blueprint and textual source share the AST → PBC → VM path.
+- **PBC v1.0 frozen.** New features target v2; v1.0 stays readable.
+- **Security first.** Every milestone re-checks the capability and resource
+  boundaries.
+- **Collections before classes.** The runtime value model for collections
+  already exists; closing that gap unblocks the most programs and is a
+  prerequisite for objects.
+
+---
+
+## 2. Milestone dependency graph
+
+```text
+L1 Control Flow & Collections (foundation)
+  ├─ L2 Advanced Functions, Closures, Recursion
+  ├─ L10 Virtual File I/O & Serialization (storage APIs)
+  └─ L12 Debugging & Diagnostics (source maps)
+        └─ L3 Iterators & Generators
+              └─ L9 Async/Await & Concurrency
+                    └─ L4 Object-Oriented Programming
+                          └─ L5 Modules & Imports
+                                └─ L11 Package Manager
+                                      └─ L7 Standard Library
+                                            └─ L6 Type Annotations & Analysis
+                                                  └─ L8 Advanced Features
+                                                        └─ L13 IDE Integration
+                                                              └─ L14 Standalone Runtime & CLI
+                                                                    └─ L15 Compatibility, Benchmarking, Final Validation
+```
+
+> Some edges are soft (e.g. L7 stdlib can grow incrementally). The graph shows
+> the **critical path**; independent tracks (debugging, file I/O) can proceed in
+> parallel once their foundations exist.
+
+---
+
+## 3. Milestones
+
+### L1 — Control Flow and Collections (foundation)
+- **Scope:** Implement the collection opcodes in the VM
+  (`BUILD_LIST`…`BUILD_SLICE`); add list/dict literal + subscript + slice
+  syntax; augmented assignment; unary `+`; `is`/`in`; bitwise operators.
+- **Dependencies:** none (builds on the audited base).
+- **Expected modules:** `runtime/vm/VmExecutionContext.java` (opcode
+  handlers), `runtime/vm/VmOperators.java`, `language/Parser.java`,
+  `language/ast/Ast.java`, `compiler/CompilerEngine.java`.
+- **Required specs:** collection semantics (mutability, equality, iteration
+  order, slicing) in [language-design.md](language-design.md) §8.
+- **Test strategy:** parser tests, compiler golden-bytecode tests, VM execution
+  tests, resource-limit tests for collections.
+- **Compatibility:** PBC v1.0 (opcodes already reserved); no format change.
+- **Security:** collection size/memory budgets enforced.
+- **Acceptance:** `x = [1,2,3]; y = x[0]; x[1] = 9` compiles and runs;
+  slicing works; limits enforced.
+
+### L2 — Advanced Functions, Arguments, Closures, Recursion
+- **Scope:** default parameter values, keyword arguments, `*args`/`**kwargs`,
+  positional-only markers; confirm closure capture under new param forms.
+- **Dependencies:** L1.
+- **Expected modules:** `language/ast/Ast.java` (`FunctionDefinition`),
+  `language/Parser.java`, `compiler/CompilerEngine.java`, PBC function record.
+- **Test strategy:** call-convention tests, closure-under-default tests.
+- **Compatibility:** PBC v2 calling-convention extension (v1.0 readable).
+- **Acceptance:** `def f(a, b=2, *rest, **kw)` compiles and calls correctly.
+
+### L3 — Iterators and Generators
+- **Scope:** user-defined iterators, `yield`, generator functions, resumable
+  frames.
+- **Dependencies:** L2 (functions), scheduler substrate (present).
+- **Expected modules:** `runtime/vm/` (suspension), `runtime/scheduler/`,
+  `language/ast/Ast.java` (`Yield`), PBC `YIELD` generalization.
+- **Test strategy:** generator execution, suspend/resume, scheduler
+  interaction, checkpoint of suspended generators.
+- **Compatibility:** PBC v2.
+- **Acceptance:** `def gen(): yield 1; yield 2` iterates `[1,2]` via `for`.
+
+### L4 — Object-Oriented Programming
+- **Scope:** `class`, `__init__`, methods, attributes, single inheritance
+  (C3), object value kind, attribute opcodes.
+- **Dependencies:** L1 (collections), L3 (iteration over objects), L5
+  (namespaces) — recommend L1+L3 first, L5 parallel.
+- **Expected modules:** `runtime/` (object value kind), `runtime/vm/`
+  (attribute/method opcodes), `language/ast/Ast.java` (`ClassDefinition`),
+  PBC v2 object opcodes.
+- **Test strategy:** instantiation, method dispatch, inheritance MRO,
+  attribute access.
+- **Compatibility:** PBC v2.
+- **Acceptance:** define a class, instantiate, call a method, use inheritance.
+
+### L5 — Modules and Imports
+- **Scope:** `import`/`from`, module loader/registry, allow-listing,
+  `ModuleRequirement` capabilities.
+- **Dependencies:** L1; informs L4/L11.
+- **Expected modules:** module loader, `IMPORT_MODULE` implementation,
+  `runtime/device/` capability checks, PBC module requirements.
+- **Test strategy:** import resolution, allow-list denial, capability
+  declaration.
+- **Compatibility:** PBC v2 module requirements.
+- **Acceptance:** `import powerup.energy` works under capability; unlisted
+  module raises `ImportError`.
+
+### L6 — Type Annotations and Type Analysis
+- **Scope:** annotation syntax (`->`, parameter types), optional static checker.
+- **Dependencies:** L4/L5 (so annotations have something to describe).
+- **Expected modules:** `language/Parser.java`, new type-checker module,
+  diagnostics.
+- **Test strategy:** annotation parse tests, checker positive/negative tests.
+- **Compatibility:** no bytecode impact (compile-time only).
+- **Acceptance:** annotations parse; checker flags type errors when enabled.
+
+### L7 — Standard Library
+- **Scope:** general stdlib modules (math, string methods, collections API,
+  etc.) on top of the module system.
+- **Dependencies:** L5 (modules), L1 (collections).
+- **Expected modules:** stdlib sources/packages, `OsBuiltinPackageProvider`.
+- **Test strategy:** stdlib conformance tests.
+- **Acceptance:** common stdlib modules importable and functional.
+
+### L8 — Advanced Language Features
+- **Scope:** lambdas, decorators, `with`, `assert`, `del`, pattern matching,
+  remaining operators.
+- **Dependencies:** L4 (classes for decorators/`with`), L6.
+- **Acceptance:** each feature has parser+compiler+VM+tests.
+
+### L9 — Async/Await and Concurrency Evolution
+- **Scope:** language-level `async`/`await` (or `spawn`/`join`) mapped onto the
+  scheduler task model.
+- **Dependencies:** L3 (generators/suspension).
+- **Test strategy:** concurrency tests, scheduler fairness, cancellation.
+- **Acceptance:** async tasks schedule cooperatively and cancel cleanly.
+
+### L10 — Virtual File I/O and Serialization
+- **Scope:** `open()`-style file API over the virtual filesystem, gated by the
+  `STORAGE` capability; safe serialization helpers.
+- **Dependencies:** L1; capability layer (present).
+- **Test strategy:** VFS tests, quota tests, serialization round-trips.
+- **Acceptance:** programs can read/write files within quota and capability.
+
+### L11 — Package Manager
+- **Scope:** install/resolve packages into the module registry (builds on the
+  OS package store).
+- **Dependencies:** L5 (modules), L7 (stdlib packages).
+- **Acceptance:** install and import a package by name/version.
+
+### L12 — Debugging, Diagnostics, and Developer Tools
+- **Scope:** PBC v2 source maps, stack traces with source locations,
+  execution inspection.
+- **Dependencies:** L1; can run parallel after L1.
+- **Expected modules:** PBC v2 source-map section, diagnostic formatting.
+- **Acceptance:** runtime errors report file/line; source maps present in v2.
+
+### L13 — IDE Integration
+- **Scope:** language server hooks (completion, diagnostics) over the shared
+  front end.
+- **Dependencies:** L6 (types), L12 (diagnostics).
+
+### L14 — Standalone Runtime and CLI
+- **Scope:** a host adapter + CLI to run Power Up! outside Minecraft over the
+  same language/runtime core.
+- **Dependencies:** L5 (modules), L10 (file I/O), L12.
+- **Acceptance:** `powerup run program.pu` executes a program on a host JVM.
+
+### L15 — Compatibility, Benchmarking, and Final Validation
+- **Scope:** full compatibility suite (v1.0/v2), benchmarks, security
+  re-audit, final validation.
+- **Dependencies:** all above.
+- **Acceptance:** all milestones green; v1.0 readable; security invariants hold.
+
+---
+
+## 4. Cross-cutting requirements (every milestone)
+
+- **Tests:** positive, negative, boundary, and resource-limit tests for every
+  new feature.
+- **Security:** re-verify capability gating and resource budgets.
+- **Compatibility:** PBC v1.0 round-trip and VM tests must keep passing.
+- **Documentation:** update the relevant spec section when semantics change.
+
+## 5. Out of scope for L0
+
+- Starting any milestone above.
+- Modifying PBC v1.0, the AST, the VM behavior, or gameplay.
+- Publishing a release or merging PR #2.

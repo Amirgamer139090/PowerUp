@@ -1,0 +1,96 @@
+# Language v2 — Grammar Roadmap
+
+> **Status:** L0. Compares the grammar the parser actually accepts today with the
+> target grammar, and orders grammar features by dependency. Evidence:
+> [feature-matrix.md](feature-matrix.md).
+
+---
+
+## 1. Grammar accepted today (implemented)
+
+The recursive-descent parser (`language/Parser.java`) accepts a **deliberate
+subset**:
+
+```
+program     := statement*
+statement   := assignment | expr_stmt | func_def | if_stmt | while_stmt
+             | for_stmt | return_stmt | break_stmt | continue_stmt
+             | pass_stmt | try_stmt | raise_stmt
+expr        := or_expr
+or_expr     := and_expr ("or" and_expr)*
+and_expr    := not_expr ("and" not_expr)*
+not_expr    := "not" not_expr | comparison
+comparison  := additive (comp_op additive)?          # no chaining, no is/in
+additive    := multiplicative (("+"|"-") multiplicative)*
+multiplicative := unary (("*"|"/"|"//"|"%") unary)*
+unary       := ("+"|"-") unary | power              # unary + rejected by compiler
+power       := postfix ("**" unary)?
+postfix     := primary ("." NAME | "(" args ")")*
+primary     := NUMBER | STRING | "True"|"False"|"None" | NAME | "(" expr ")"
+```
+
+**Explicitly rejected by the parser** (tokens exist, grammar does not):
+`class`, `import`/`from`/`as`, `lambda`, `yield`, `global`, `nonlocal`,
+`assert`, `del`, `with`, list/dict literals (`[`/`{`), subscript/slice,
+keyword arguments, `*args`/`**kwargs`, chained comparisons, `is`/`in`,
+augmented assignment, walrus (`:=`), `async`/`await`, decorators (`@`), and
+type annotations (`->`).
+
+---
+
+## 2. Target grammar (v2 direction)
+
+The v2 grammar is a **superset** of the current one. New constructs are added
+only where they have a matching AST node, compiler lowering, and VM opcode or
+runtime support. The lexer already produces tokens for most of these, so the
+work is parser + AST + compiler + VM, not lexing.
+
+| Construct | Token(s) exist | Parser | AST node | Compiler/VM |
+|---|---|---|---|---|
+| List/dict literals, subscript, slice | `[` `]` `{` `}` `:` | **no** | **no** | opcodes defined, VM **missing** |
+| `import` / `from` | `IMPORT` `FROM` `AS` | **no** | **no** | `IMPORT_MODULE` throws |
+| `class` / methods / inheritance | `CLASS` `(` `)` | **no** | **no** | no object model |
+| `lambda` | `LAMBDA` | **no** | **no** | closures exist |
+| `yield` / generators | `YIELD` | **no** | **no** | `YIELD` opcode (scheduler-only) |
+| `global` / `nonlocal` | `GLOBAL` `NONLOCAL` | **no** | **no** | scope model exists |
+| `assert` | `ASSERT` | **no** | **no** | — |
+| `del` | `DEL` | **no** | **no** | — |
+| `with` (context managers) | `WITH` | **no** | **no** | needs `__enter__`/`__exit__` |
+| Decorators `@` | `AT` | **no** | **no** | — |
+| Type annotations `->` / `:` | `ARROW` `COLON` | **no** | **no** | no type checker |
+| `async` / `await` | (soft kw) | **no** | **no** | scheduler exists |
+| Bitwise `& \| ^ ~ << >>` | present | **no** (in expr) | operator enums partial | `VmOperators` partial |
+| `is` / `is not` / `in` | `IS` `IN` | **no** | `IS`/`IS_NOT` opcodes exist | VM implements `IS`/`IS_NOT` |
+| Augmented assignment `+=` … | present | **no** | **no** | desugar to binary+store |
+| Walrus `:=` | `WALRUS` | **no** | **no** | — |
+| Unary `+` | `PLUS` | parsed | present | **compiler rejects** |
+
+---
+
+## 3. Recommended grammar landing order
+
+Grammar features should land **only together with** their compiler and VM
+support. The order below follows dependency, not syntax convenience.
+
+1. **Collections surface** — list/dict literals, subscript, slice.
+   *Depends on:* implementing the collection opcodes in the VM
+   (`BUILD_LIST`…`BUILD_SLICE`). Unblocks every collection-based program.
+2. **Augmented assignment & unary `+`** — small desugaring/compiler fixes;
+   removes parser/compiler mismatches.
+3. **Bitwise operators & `is`/`in`** — `IS`/`IS_NOT` opcodes already execute;
+   add bitwise opcodes + `VmOperators` support.
+4. **Functions: defaults, keyword args, `*args`/`**kwargs`** — extends
+   `FunctionDefinition` and `CALL` operand encoding.
+5. **`global` / `nonlocal`** — resolver + compiler store-category changes.
+6. **Modules: `import` / `from`** — module loader + `IMPORT_MODULE` + allow-list.
+7. **Classes & inheritance** — object value kind, `__init__`, method dispatch,
+   attribute opcodes. *Depends on:* collections + modules.
+8. **Lambdas & decorators** — built on functions + classes.
+9. **Generators (`yield`)** — resumable frames; design with the scheduler.
+10. **Type annotations** — parser + optional checker; independent of runtime.
+11. **`async`/`await`, `with`, `assert`, `del`, pattern matching** — later
+    milestones once their substrates exist.
+
+> **Rule:** never add grammar ahead of its compiler/VM support. The current
+> codebase already shows the cost of this: many tokens exist with no grammar,
+> and several opcodes exist with no VM implementation.
