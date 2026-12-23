@@ -13,13 +13,13 @@ public final class Ast {
         SourceLocation location();
     }
 
-    public sealed interface Statement extends Node permits Assignment, ExpressionStatement, FunctionDefinition,
-            IfStatement, WhileStatement, ForStatement, ReturnStatement, BreakStatement, ContinueStatement, PassStatement,
-            TryStatement, RaiseStatement {
+    public sealed interface Statement extends Node permits Assignment, SubscriptAssignment, ExpressionStatement,
+            FunctionDefinition, IfStatement, WhileStatement, ForStatement, ReturnStatement, BreakStatement,
+            ContinueStatement, PassStatement, TryStatement, RaiseStatement {
     }
 
     public sealed interface Expression extends Node permits Literal, Name, UnaryExpression, BinaryExpression,
-            ComparisonExpression, FunctionCall, AttributeAccess {
+            ComparisonExpression, FunctionCall, AttributeAccess, ListLiteral, DictLiteral, Subscript {
     }
 
     public enum LiteralKind {
@@ -67,6 +67,15 @@ public final class Ast {
 
     public record Assignment(Name target, Expression value, SourceLocation location) implements Statement {
         public Assignment {
+            target = required(target);
+            value = required(value);
+            location = required(location);
+        }
+    }
+
+    public record SubscriptAssignment(Subscript target, Expression value, SourceLocation location)
+            implements Statement {
+        public SubscriptAssignment {
             target = required(target);
             value = required(value);
             location = required(location);
@@ -238,6 +247,35 @@ public final class Ast {
         public AttributeAccess {
             object = required(object);
             attribute = required(attribute);
+            location = required(location);
+        }
+    }
+
+    public record ListLiteral(List<Expression> elements, SourceLocation location) implements Expression {
+        public ListLiteral {
+            elements = immutableList(elements);
+            location = required(location);
+        }
+    }
+
+    public record DictEntry(Expression key, Expression value) {
+        public DictEntry {
+            key = required(key);
+            value = required(value);
+        }
+    }
+
+    public record DictLiteral(List<DictEntry> entries, SourceLocation location) implements Expression {
+        public DictLiteral {
+            entries = immutableList(entries);
+            location = required(location);
+        }
+    }
+
+    public record Subscript(Expression object, Expression index, SourceLocation location) implements Expression {
+        public Subscript {
+            object = required(object);
+            index = required(index);
             location = required(location);
         }
     }

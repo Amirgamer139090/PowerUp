@@ -96,19 +96,24 @@ more complete language, runtime, and toolchain. Goals:
 
 ## 8. Collection semantics
 
-- **Current state:** list/dict/range values exist in the runtime but are
-  unreachable from source; collection opcodes are unimplemented.
-- **Direction:**
-  - Implement `BUILD_LIST`/`BUILD_DICT`/`GET_ITEM`/`SET_ITEM` in the VM and add
-    literal + subscript syntax.
-  - Define mutability, equality (cycle-safe, already in `Values.equal`), and
-    iteration order (insertion order for dict — current `DictValue` preserves
-    insertion order).
-  - Add tuple and set value kinds only when their opcodes and syntax are
-    designed together (recommend: tuple before set).
-  - Slicing: implement `GET_SLICE`/`BUILD_SLICE` with Python-like semantics.
-- **Key principle:** the runtime already has the value types; v2 closes the
-  frontend and opcode gaps rather than redesigning the value model.
+- **Current state (after L1):** lists and dictionaries are **implemented and
+  reachable from source** — literals, index/key reads (`GET_ITEM`), and
+  index/key writes (`SET_ITEM`) compile to PBC v1.0 and execute in the VM. See
+  [collections.md](collections.md) for the full implemented semantics.
+- **Implemented semantics:**
+  - Lists: left-to-right construction, integer indices with negative-index
+    support, out-of-range → `IndexError`, non-integer index → `TypeError`,
+    index replacement (no growth), reference aliasing.
+  - Dicts: insertion-ordered, keys limited to int/str/bool/None (else
+    `TypeError`), missing key → `KeyError`, insert (structural) vs. replace
+    (non-structural), duplicate literal keys keep first position / last value.
+  - Iteration over both via `GET_ITER`/`FOR_ITER`; fail-fast invalidation on
+    structural dict mutation; `StopIteration` on exhaustion.
+- **Deferred:** slicing (PBC v1.0 list-slice contract is "planned"), list
+  growth/removal (`APPEND_LIST`/`REMOVE_ITEM` not source-reachable), string
+  indexing, tuples, and sets.
+- **Key principle:** the runtime value model already had the types; L1 closed
+  the frontend and opcode gaps rather than redesigning the value model.
 
 ## 9. Exception semantics
 

@@ -186,6 +186,10 @@ public final class NameResolver {
                     resolveName(assignment.target(), scope, BindingRole.WRITE);
                     resolveExpression(assignment.value(), scope);
                 }
+                case SubscriptAssignment subscriptAssignment -> {
+                    resolveExpression(subscriptAssignment.target(), scope);
+                    resolveExpression(subscriptAssignment.value(), scope);
+                }
                 case ExpressionStatement expressionStatement -> resolveExpression(expressionStatement.expression(), scope);
                 case FunctionDefinition function -> {
                     ScopeBuilder functionScope = functionScopes.get(function);
@@ -272,6 +276,21 @@ public final class NameResolver {
                     }
                 }
                 case AttributeAccess access -> resolveExpression(access.object(), scope);
+                case ListLiteral list -> {
+                    for (Expression element : list.elements()) {
+                        resolveExpression(element, scope);
+                    }
+                }
+                case DictLiteral dict -> {
+                    for (DictEntry entry : dict.entries()) {
+                        resolveExpression(entry.key(), scope);
+                        resolveExpression(entry.value(), scope);
+                    }
+                }
+                case Subscript subscript -> {
+                    resolveExpression(subscript.object(), scope);
+                    resolveExpression(subscript.index(), scope);
+                }
                 default -> reportUnsupported(expression);
             }
         }

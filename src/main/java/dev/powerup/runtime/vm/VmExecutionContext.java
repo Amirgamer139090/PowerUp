@@ -1,10 +1,12 @@
 package dev.powerup.runtime.vm;
 
+import dev.powerup.runtime.DictValue;
 import dev.powerup.runtime.GuestExceptionType;
 import dev.powerup.runtime.GuestExceptionValue;
 import dev.powerup.runtime.IdentityAllocator;
 import dev.powerup.runtime.IndexError;
 import dev.powerup.runtime.KeyError;
+import dev.powerup.runtime.ListValue;
 import dev.powerup.runtime.ManagedHeap;
 import dev.powerup.runtime.MemoryError;
 import dev.powerup.runtime.ObjectIdentity;
@@ -480,6 +482,37 @@ final class VmExecutionContext {
                     stack.pop();
                     frame.ip(instruction.targetIndex());
                 }
+            }
+            case BUILD_LIST -> {
+                int count = Math.toIntExact(operand);
+                Value[] elements = new Value[count];
+                for (int index = count - 1; index >= 0; index--) {
+                    elements[index] = stack.pop();
+                }
+                stack.push(runtime.list(elements));
+            }
+            case BUILD_DICT -> {
+                int count = Math.toIntExact(operand);
+                DictValue dictionary = runtime.dictionary();
+                Value[] pairs = new Value[count * 2];
+                for (int index = count * 2 - 1; index >= 0; index--) {
+                    pairs[index] = stack.pop();
+                }
+                for (int index = 0; index < count; index++) {
+                    dictionary.put(pairs[index * 2], pairs[index * 2 + 1]);
+                }
+                stack.push(dictionary);
+            }
+            case GET_ITEM -> {
+                Value key = stack.pop();
+                Value container = stack.pop();
+                stack.push(getItem(container, key));
+            }
+            case SET_ITEM -> {
+                Value value = stack.pop();
+                Value key = stack.pop();
+                Value container = stack.pop();
+                setItem(container, key, value);
             }
             case MAKE_FUNCTION -> stack.push(makeClosure(Math.toIntExact(operand), frame));
             case CALL -> call(frame, Math.toIntExact(operand));
@@ -959,6 +992,28 @@ final class VmExecutionContext {
         } catch (CharacterCodingException exception) {
             throw failure(VmExecutionStatus.FAILED, "CONSTANT_INVALID", "String constant is not valid UTF-8");
         }
+    }
+
+    private Value getItem(Value container, Value key) {
+        if (container instanceof ListValue list) {
+            return list.get(key);
+        }
+        if (container instanceof DictValue dictionary) {
+            return dictionary.get(key);
+        }
+        throw new TypeError("Value is not subscriptable: " + container.kind());
+    }
+
+    private void setItem(Value container, Value key, Value value) {
+        if (container instanceof ListValue list) {
+            list.set(key, value);
+            return;
+        }
+        if (container instanceof DictValue dictionary) {
+            dictionary.put(key, value);
+            return;
+        }
+        throw new TypeError("Value does not support item assignment: " + container.kind());
     }
 
     private VmGlobal[] createGlobals() {

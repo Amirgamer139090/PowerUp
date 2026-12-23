@@ -411,10 +411,12 @@ class ParserTest {
     }
 
     @Test
-    void unsupportedListLiteralIsRejected() {
+    void listLiteralIsSupported() {
         ParseResult result = parse("x = [1, 2]\n");
 
-        assertTrue(hasDiagnostic(result, "UNSUPPORTED_SYNTAX"));
+        assertFalse(result.hasErrors(), result.diagnostics().toString());
+        Assignment assignment = assertInstanceOf(Assignment.class, result.program().statements().get(0));
+        assertInstanceOf(ListLiteral.class, assignment.value());
     }
 
     @Test

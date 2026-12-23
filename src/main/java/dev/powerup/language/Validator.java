@@ -84,6 +84,8 @@ public final class Validator {
                 }
                 case Assignment ignored -> {
                 }
+                case SubscriptAssignment ignored -> {
+                }
                 case ExpressionStatement ignored -> {
                 }
                 case PassStatement ignored -> {

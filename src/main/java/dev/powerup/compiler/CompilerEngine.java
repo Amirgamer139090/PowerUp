@@ -146,6 +146,10 @@ final class CompilerEngine {
                     collectName(assignment.target());
                     collectExpression(assignment.value());
                 }
+                case SubscriptAssignment subscriptAssignment -> {
+                    collectExpression(subscriptAssignment.target());
+                    collectExpression(subscriptAssignment.value());
+                }
                 case ExpressionStatement expressionStatement -> collectExpression(expressionStatement.expression());
                 case FunctionDefinition function -> {
                     collectName(function.name());
@@ -235,6 +239,21 @@ final class CompilerEngine {
             case AttributeAccess access -> {
                 collectExpression(access.object());
                 collectName(access.attribute());
+            }
+            case ListLiteral list -> {
+                for (Expression element : list.elements()) {
+                    collectExpression(element);
+                }
+            }
+            case DictLiteral dict -> {
+                for (DictEntry entry : dict.entries()) {
+                    collectExpression(entry.key());
+                    collectExpression(entry.value());
+                }
+            }
+            case Subscript subscript -> {
+                collectExpression(subscript.object());
+                collectExpression(subscript.index());
             }
             default -> throw error(CompilationDiagnosticCodes.UNSUPPORTED_AST, expression.location(),
                     "Unsupported expression for compilation: " + expression.getClass().getSimpleName() + ".");
@@ -591,6 +610,13 @@ final class CompilerEngine {
                 emitExpression(assignment.value(), plan);
                 emitStore(assignment.target(), plan);
             }
+            case SubscriptAssignment subscriptAssignment -> {
+                Subscript target = subscriptAssignment.target();
+                emitExpression(target.object(), plan);
+                emitExpression(target.index(), plan);
+                emitExpression(subscriptAssignment.value(), plan);
+                emitter.emit(PbcOpcode.SET_ITEM, subscriptAssignment.location());
+            }
             case ExpressionStatement expressionStatement -> {
                 emitExpression(expressionStatement.expression(), plan);
                 emitter.emit(PbcOpcode.POP, expressionStatement.location());
@@ -848,6 +874,34 @@ final class CompilerEngine {
             case AttributeAccess access -> {
                 emitExpression(access.object(), plan);
                 emitter.emit(PbcOpcode.LOAD_ATTR, tables.nameIndex(access.attribute().name()), access.location());
+            }
+            case ListLiteral list -> {
+                int count = list.elements().size();
+                if (count > limits.maxCollectionItems() || count > 0xFFFF) {
+                    throw error(CompilationDiagnosticCodes.COMPILATION_LIMIT, list.location(),
+                            "List literal exceeds the collection item limit.");
+                }
+                for (Expression element : list.elements()) {
+                    emitExpression(element, plan);
+                }
+                emitter.emit(PbcOpcode.BUILD_LIST, count, list.location());
+            }
+            case DictLiteral dict -> {
+                int count = dict.entries().size();
+                if (count > limits.maxCollectionItems() || count > 0xFFFF) {
+                    throw error(CompilationDiagnosticCodes.COMPILATION_LIMIT, dict.location(),
+                            "Dictionary literal exceeds the collection item limit.");
+                }
+                for (DictEntry entry : dict.entries()) {
+                    emitExpression(entry.key(), plan);
+                    emitExpression(entry.value(), plan);
+                }
+                emitter.emit(PbcOpcode.BUILD_DICT, count, dict.location());
+            }
+            case Subscript subscript -> {
+                emitExpression(subscript.object(), plan);
+                emitExpression(subscript.index(), plan);
+                emitter.emit(PbcOpcode.GET_ITEM, subscript.location());
             }
             default -> throw error(CompilationDiagnosticCodes.UNSUPPORTED_AST, expression.location(),
                     "Unsupported expression for compilation: " + expression.getClass().getSimpleName() + ".");

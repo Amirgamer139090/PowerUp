@@ -114,7 +114,7 @@ serialization in the execution path.
 
 | Gap | Guidance |
 |---|---|
-| Collection opcodes unimplemented | Implement `BUILD_LIST`…`BUILD_SLICE` in `VmExecutionContext.execute()`; the value model already exists. |
+| ~~Collection opcodes unimplemented~~ | **Resolved in L1:** `BUILD_LIST`, `BUILD_DICT`, `GET_ITEM`, `SET_ITEM` are implemented in `VmExecutionContext.execute()` and emitted by the compiler. `APPEND_LIST`/`REMOVE_ITEM`/`GET_SLICE`/`BUILD_SLICE` remain deferred. |
 | No generator suspension | Add resumable-frame support; design `yield` together with the scheduler. |
 | No object model | Add an object value kind + attribute storage + method dispatch before classes. |
 | No source maps | Add a PBC v2 source-map section for debugger/diagnostics. |

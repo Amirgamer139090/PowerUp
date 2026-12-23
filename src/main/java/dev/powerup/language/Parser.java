@@ -85,7 +85,8 @@ public final class Parser {
         Token token = peek();
         return switch (token.type()) {
             case IDENTIFIER -> parseIdentifierStatement();
-            case INTEGER, FLOAT, STRING, TRUE, FALSE, NONE, LPAREN, PLUS, MINUS, NOT -> parseExpressionStatement();
+            case INTEGER, FLOAT, STRING, TRUE, FALSE, NONE, LPAREN, LBRACKET, LBRACE, PLUS, MINUS, NOT ->
+                    parseExpressionStatement();
             case RETURN -> parseReturn();
             case BREAK -> parseBreak();
             case CONTINUE -> parseContinue();
@@ -97,7 +98,7 @@ public final class Parser {
             case TRY -> parseTry();
             case RAISE -> parseRaise();
             case CLASS, IMPORT, FROM, AS, EXCEPT, FINALLY, WITH, LAMBDA, YIELD, GLOBAL,
-                    NONLOCAL, ASSERT, DEL, IN, IS, LBRACKET, LBRACE, AT ->
+                    NONLOCAL, ASSERT, DEL, IN, IS, AT ->
                     throw unsupported(token, "Unsupported syntax '" + token.lexeme() + "'.");
             default -> throw unexpected(token);
         };
@@ -120,7 +121,16 @@ public final class Parser {
 
     private Statement parseExpressionStatement() {
         Expression expression = parseExpression();
-        if (check(TokenType.ASSIGN) || isAssignmentOperator(peek().type())) {
+        if (check(TokenType.ASSIGN)) {
+            if (expression instanceof Subscript subscript) {
+                advance();
+                Expression value = parseExpression();
+                expectStatementEnd();
+                return new SubscriptAssignment(subscript, value, expression.location());
+            }
+            throw unsupported(peek(), "Assignment targets must be identifiers or subscripts.");
+        }
+        if (isAssignmentOperator(peek().type())) {
             throw unsupported(peek(), "Assignment targets must be identifiers.");
         }
         expectStatementEnd();
@@ -421,6 +431,10 @@ public final class Parser {
             } else if (match(TokenType.LPAREN)) {
                 List<Expression> arguments = parseArguments();
                 expression = new FunctionCall(expression, arguments, expression.location());
+            } else if (match(TokenType.LBRACKET)) {
+                Expression index = parseExpression();
+                expect(TokenType.RBRACKET, "EXPECTED_CLOSING_BRACKET", "Expected ']' after the index.");
+                expression = new Subscript(expression, index, expression.location());
             } else {
                 return expression;
             }
@@ -466,7 +480,8 @@ public final class Parser {
                 yield parseName();
             }
             case LPAREN -> parseParenthesizedExpression();
-            case LBRACKET, LBRACE -> throw unsupported(token, "List and dictionary literals are not supported.");
+            case LBRACKET -> parseListLiteral();
+            case LBRACE -> parseDictLiteral();
             case CLASS, LAMBDA, YIELD -> throw unsupported(token, "Unsupported expression '" + token.lexeme() + "'.");
             default -> throw fail(token, "EXPECTED_EXPRESSION", "Expected an expression.");
         };
@@ -480,6 +495,39 @@ public final class Parser {
         Expression expression = parseExpression();
         expect(TokenType.RPAREN, "EXPECTED_CLOSING_PARENTHESIS", "Expected ')' after the expression.");
         return expression;
+    }
+
+    private Expression parseListLiteral() {
+        Token bracket = advance();
+        List<Expression> elements = new ArrayList<>();
+        if (!check(TokenType.RBRACKET)) {
+            while (true) {
+                elements.add(parseExpression());
+                if (!match(TokenType.COMMA) || check(TokenType.RBRACKET)) {
+                    break;
+                }
+            }
+        }
+        expect(TokenType.RBRACKET, "EXPECTED_CLOSING_BRACKET", "Expected ']' after the list literal.");
+        return new ListLiteral(elements, bracket.location());
+    }
+
+    private Expression parseDictLiteral() {
+        Token brace = advance();
+        List<DictEntry> entries = new ArrayList<>();
+        if (!check(TokenType.RBRACE)) {
+            while (true) {
+                Expression key = parseExpression();
+                expect(TokenType.COLON, "EXPECTED_COLON", "Expected ':' after the dictionary key.");
+                Expression value = parseExpression();
+                entries.add(new DictEntry(key, value));
+                if (!match(TokenType.COMMA) || check(TokenType.RBRACE)) {
+                    break;
+                }
+            }
+        }
+        expect(TokenType.RBRACE, "EXPECTED_CLOSING_BRACE", "Expected '}' after the dictionary literal.");
+        return new DictLiteral(entries, brace.location());
     }
 
     private Name parseName() {

@@ -47,7 +47,8 @@ work is parser + AST + compiler + VM, not lexing.
 
 | Construct | Token(s) exist | Parser | AST node | Compiler/VM |
 |---|---|---|---|---|
-| List/dict literals, subscript, slice | `[` `]` `{` `}` `:` | **no** | **no** | opcodes defined, VM **missing** |
+| List/dict literals, subscript read/write | `[` `]` `{` `}` `:` | **yes (L1)** | **yes (L1)** | `BUILD_LIST`/`BUILD_DICT`/`GET_ITEM`/`SET_ITEM` implemented (L1) |
+| Slicing | `[` `]` `:` | **no** | **no** | `GET_SLICE`/`BUILD_SLICE` defined, semantics "planned" — deferred |
 | `import` / `from` | `IMPORT` `FROM` `AS` | **no** | **no** | `IMPORT_MODULE` throws |
 | `class` / methods / inheritance | `CLASS` `(` `)` | **no** | **no** | no object model |
 | `lambda` | `LAMBDA` | **no** | **no** | closures exist |
@@ -72,9 +73,9 @@ work is parser + AST + compiler + VM, not lexing.
 Grammar features should land **only together with** their compiler and VM
 support. The order below follows dependency, not syntax convenience.
 
-1. **Collections surface** — list/dict literals, subscript, slice.
-   *Depends on:* implementing the collection opcodes in the VM
-   (`BUILD_LIST`…`BUILD_SLICE`). Unblocks every collection-based program.
+1. **Collections surface — DONE (L1).** List/dict literals, subscript
+   read/write are implemented end-to-end (see [collections.md](collections.md)).
+   Slicing is deferred (PBC v1.0 list-slice semantics are "planned").
 2. **Augmented assignment & unary `+`** — small desugaring/compiler fixes;
    removes parser/compiler mismatches.
 3. **Bitwise operators & `is`/`in`** — `IS`/`IS_NOT` opcodes already execute;

@@ -25,6 +25,7 @@ cite actual source files and tests, not design documents.
 | Document | Contents |
 |---|---|
 | [feature-matrix.md](feature-matrix.md) | Evidence-based classification of every language feature (IMPLEMENTED / PARTIAL / SPECIFICATION ONLY / MISSING). |
+| [collections.md](collections.md) | Implemented list/dict semantics (L1): construction, indexing, mutation, iteration, errors, limits, and known limitations. |
 | [language-design.md](language-design.md) | Language goals, non-goals, syntax philosophy, type semantics, scope, functions, object model direction, collections, exceptions, modules, concurrency, memory, security, compatibility. |
 | [grammar-roadmap.md](grammar-roadmap.md) | Current grammar subset vs. target grammar, and the order in which grammar features should land. |
 | [runtime-architecture.md](runtime-architecture.md) | Audited VM/runtime architecture: value model, frames, closures, exceptions, GC, scheduler, and evolution guidance. |

@@ -92,46 +92,49 @@ gap is called out explicitly.
   (`VmExecutionContext.invokeClosure`).
 - **Evidence:** `runtime/vm/VmExecutionContext.java`, `runtime/vm/VmExecutionProfile.java`.
 
-### 2.7 Collections (list, tuple, dict, set) — **PARTIAL (runtime only; unreachable from source)**
+### 2.7 Collections (list, dict) — **IMPLEMENTED (list + dict)**
 
-- **Runtime value model is present:** `ListValue`, `DictValue`, `RangeValue`,
-  and iterator types (`ListIterator`, `DictIterator`, `StringIterator`,
-  `RangeIterator`) are fully implemented with identity, equality (cycle-safe),
-  and resource accounting (`runtime/Values.java`, `runtime/ValueRuntime.java`).
-  Builtins `len`, `iter`, `next`, `range` operate on them
-  (`runtime/vm/VmBuiltins.java`).
-- **But the language cannot reach them:** the parser rejects list/dict literals
-  (`"List and dictionary literals are not supported."`) and has no subscript or
-  slice syntax. The PBC v1.0 collection opcodes — `BUILD_LIST`, `BUILD_DICT`,
-  `GET_ITEM`, `SET_ITEM`, `APPEND_LIST`, `REMOVE_ITEM`, `GET_SLICE`,
-  `BUILD_SLICE` — are **defined in `PbcOpcode` but never implemented** in the
-  VM `execute()` switch (they fall through to `UNSUPPORTED_OPCODE`) and never
-  emitted by the compiler. Tuples and sets have no runtime value kind at all
-  (`ValueKind` = NONE, BOOL, INT, FLOAT, STRING, LIST, DICT, RANGE, ITERATOR,
-  REFERENCE).
-- **Net effect:** collections exist as a runtime foundation and are exercised
-  by host-side tests, but **no user program can construct or index one**.
-- **Evidence:** `runtime/ListValue.java`, `runtime/DictValue.java`,
-  `runtime/ValueKind.java`, `runtime/pbc/PbcOpcode.java`,
-  `runtime/vm/VmExecutionContext.java` (`execute()`), `language/Parser.java`
-  (`parsePrimary`).
+- **Lists and dictionaries are now reachable from source** (L1). List/dict
+  literals, index/key reads (`GET_ITEM`), and index/key writes (`SET_ITEM`)
+  compile to PBC v1.0 and execute in the VM. See [collections.md](collections.md).
+- **Runtime value model:** `ListValue`, `DictValue`, `RangeValue`, and iterator
+  types are implemented with identity, cycle-safe equality, and resource
+  accounting.
+- **Negative indices** are supported for lists; **out-of-range** raises
+  `IndexError`; **missing dict keys** raise `KeyError`; **invalid key types**
+  raise `TypeError` (keys limited to int/str/bool/None).
+- **Mutation and aliasing** are by reference; dict insertion is structural
+  (invalidates iterators), replacement is not.
+- **Still missing:** tuples and sets have no runtime value kind; list
+  growth/removal (`APPEND_LIST`/`REMOVE_ITEM`) is not yet source-reachable.
+- **Evidence:** `language/ast/Ast.java` (`ListLiteral`, `DictLiteral`,
+  `Subscript`, `SubscriptAssignment`), `language/Parser.java`,
+  `compiler/CompilerEngine.java`, `runtime/vm/VmExecutionContext.java`
+  (`BUILD_LIST`, `BUILD_DICT`, `GET_ITEM`, `SET_ITEM`), `runtime/ListValue.java`,
+  `runtime/DictValue.java`, `src/test/.../CollectionVmTest.java`.
 
-### 2.8 Iteration (iterator / iterable protocols) — **PARTIAL**
+### 2.8 Iteration (iterator / iterable protocols) — **IMPLEMENTED (for list + dict)**
 
-- `for … in` works over natively iterable values (range, string, and — via
-  host — list/dict) using the `GET_ITER`/`FOR_ITER` opcodes and the
-  `IteratorValue` protocol (`runtime/IteratorValue.java`, `IterableValue.java`).
-- No user-defined `__iter__`/`__next__`, no iterable protocol for user objects
-  (there are no user objects yet).
-- **Evidence:** `runtime/IteratorValue.java`, `runtime/IterableValue.java`,
-  `runtime/vm/VmExecutionContext.java` (`GET_ITER`, `FOR_ITER`).
+- `for … in` works over lists (elements in index order) and dictionaries (keys
+  in insertion order) via the existing `GET_ITER`/`FOR_ITER` opcodes and the
+  `IteratorValue` protocol. Nested and repeated iteration work; `break`/
+  `continue` behave normally; exhaustion raises `StopIteration`.
+- **Fail-fast invalidation:** structural dict insertion during iteration raises
+  `RuntimeError`; non-structural list replacement does not invalidate.
+- No user-defined `__iter__`/`__next__` (no user objects yet).
+- **Evidence:** `runtime/IteratorValue.java`, `runtime/ListIterator.java`,
+  `runtime/DictIterator.java`, `runtime/vm/VmExecutionContext.java`
+  (`GET_ITER`, `FOR_ITER`), `CollectionVmTest.java` iteration tests.
 
-### 2.9 Slicing — **MISSING**
+### 2.9 Slicing — **MISSING (deferred)**
 
-- `GET_SLICE`/`BUILD_SLICE` opcodes are defined in PBC v1.0 but not implemented
-  in the VM and not producible by the parser. No slice syntax exists.
-- **Evidence:** `runtime/pbc/PbcOpcode.java`, `runtime/vm/VmExecutionContext.java`,
-  `language/Parser.java`.
+- `GET_SLICE`/`BUILD_SLICE` opcodes are defined in PBC v1.0, but the spec marks
+  the *list-slice contract* as **"planned"** — its semantics are not finalized.
+  Per the L1 rule against inventing ambiguous opcode semantics, slicing is
+  **deferred** to a later milestone. See [collections.md](collections.md) §8 and
+  [bytecode-evolution.md](bytecode-evolution.md).
+- **Evidence:** `runtime/pbc/PbcOpcode.java`, `docs/runtime/bytecode-specification.md`
+  (GET_SLICE: "planned list-slice contract").
 
 ### 2.10 Exceptions — **IMPLEMENTED (supported subset)**
 
@@ -291,29 +294,29 @@ gap is called out explicitly.
 ## 3. Summary counts
 
 Features are counted by their **strongest** classification; features that are
-partial on one axis and missing on another (e.g. collections have a runtime but
-no syntax; generators have an opcode but no language surface) are listed once
-under their dominant status, with the split noted.
+partial on one axis and missing on another are listed once under their dominant
+status, with the split noted. *Updated after L1 (collections).*
 
 | Classification | Count | Features |
 |---|---|---|
-| IMPLEMENTED | 6 | Conditions; Loops; Recursion; Exceptions (supported subset); Closures; Serialization (format level) |
-| PARTIAL | 10 | Variables/constants; Expressions; Functions; Collections (runtime only, no syntax); Iteration; Modules (device namespace only); Async/await (host scheduler only); File I/O (capability-mediated); Standard library; Debugging |
+| IMPLEMENTED | 9 | Conditions; Loops; Recursion; Exceptions (supported subset); Closures; Serialization (format level); **Collections (list + dict)**; **Iteration (list + dict)**; (Variables/scope — see §2.1) |
+| PARTIAL | 8 | Variables/constants; Expressions; Functions; Modules (device namespace only); Async/await (host scheduler only); File I/O (capability-mediated); Standard library; Debugging |
 | SPECIFICATION ONLY | 1 | User module system (format records exist; no loader) |
-| MISSING | 9 | Slicing; Classes; Inheritance; Generators (language surface); Decorators; Type annotations; Generics; Pattern matching; Async/await (language surface) |
+| MISSING | 9 | Slicing (deferred); Classes; Inheritance; Generators (language surface); Decorators; Type annotations; Generics; Pattern matching; Async/await (language surface) |
 
 > The per-feature notes in §2 are authoritative; where a feature spans two
 > classifications, both are stated in its row.
 
 ---
 
-## 4. Critical structural findings
+## 4. Structural findings
 
-1. **Collection opcodes are dead code in the VM.** `BUILD_LIST`, `BUILD_DICT`,
-   `GET_ITEM`, `SET_ITEM`, `APPEND_LIST`, `REMOVE_ITEM`, `GET_SLICE`,
-   `BUILD_SLICE` are defined in PBC v1.0 but never executed. The runtime value
-   model for collections is real and tested, but unreachable from source. This
-   is the single largest gap between the bytecode spec and the language.
+1. **Collection opcodes were dead code — now resolved (L1).** `BUILD_LIST`,
+   `BUILD_DICT`, `GET_ITEM`, and `SET_ITEM` are defined in PBC v1.0 and are now
+   **implemented in the VM and emitted by the compiler**, making lists and
+   dictionaries reachable from source. `APPEND_LIST`, `REMOVE_ITEM`,
+   `GET_SLICE`, and `BUILD_SLICE` remain defined-but-unimplemented (deferred;
+   see [collections.md](collections.md) §8).
 2. **The parser is a deliberately small subset.** Many tokens exist in the lexer
    (class, import, lambda, yield, global, nonlocal, assert, del, with, @, ->)
    but the parser rejects them. The token set is ahead of the grammar.
