@@ -193,6 +193,7 @@ tasks.withType(JavaCompile).configureEach {
 tasks.named('jar', Jar) {
     exclude 'dev/powerup/integration/neoforge/RobotServerIntegrationTest*.class'
     exclude 'dev/powerup/integration/neoforge/StressServerIntegrationTest*.class'
+    exclude 'dev/powerup/integration/neoforge/IntegrationMatrixServerTest*.class'
 }
 
 tasks.named('test', Test) {
