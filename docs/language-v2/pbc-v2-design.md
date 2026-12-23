@@ -1,11 +1,12 @@
 # Language v2 — PBC v2 Architecture & Migration Design
 
 > **Status: architecture approved (L2.5/L2.6); Phase A runtime foundation
-> implemented in L2.7.** This document remains the authoritative format and
-> semantics specification. L2.7 implements verified V2 decoding, verification,
-> and execution for function signatures, defaults, variadics, and `CALL_V2`;
-> the normal compiler still emits PBC v1.0. Cross-module loader execution and
-> V2 checkpoint restore remain limited as described in §13. PBC v1.0
+> implemented in L2.7 and independently audited/hardened in L2.8.** This document
+> remains the authoritative format and semantics specification. L2.7 implements
+> verified V2 decoding, verification, and execution for function signatures,
+> defaults, variadics, and `CALL_V2`; L2.8 records adversarial findings and
+> fixes. The normal compiler still emits PBC v1.0. Cross-module loader execution
+> and V2 checkpoint restore remain limited as described in §16. PBC v1.0
 > (`formatVersion = 0x0100`) is frozen and remains permanently supported.
 >
 > The authoritative v1 contract is
@@ -51,11 +52,12 @@ The reviewed recommendation is deliberately conservative:
    the checkpoint format version, exact canonical module identity, and execution
    profile — not by silently treating a PBC version as a checkpoint version.
 
-The current runtime **cannot yet implement the owner-directed default
-semantics safely**: `VmClosure` has no default-value storage, invocation
-currently requires exact positional arity, and checkpoint closure records do
-not contain defaults. This is an implementation prerequisite, not a reason to
-silently choose per-call or constant-only defaults. See §6.4 and §11.
+The L2.6 review found that the then-current runtime could not implement the
+owner-directed default semantics safely: `VmClosure` lacked default-value
+storage, invocation required exact positional arity, and checkpoint closure
+records did not contain defaults. L2.7 added the runtime prerequisites and
+refused unsupported checkpoints; L2.8 hardened failure cleanup. The resolved
+semantics and remaining persistence boundary are specified in §6.4 and §11.
 
 ---
 
@@ -443,31 +445,24 @@ created or bound. There is no partially initialized function object.
   maps parameters to entries by default ordinal, never by treating a guest
   `None` or any other value as a missing-default marker.
 
-### 6.4 GC and persistence prerequisites in the current runtime
+### 6.4 GC and persistence
 
-The current implementation cannot provide these semantics unchanged:
+L2.7 added dense closure default storage and included every default in GC
+reference traversal and logical allocation accounting. `VmExecutionContext`
+uses the centralized binder and the extended frame-binding path for all
+declared parameter slots. L2.8 verified cyclic defaults and hardened cleanup so
+that a failed nested capture cannot leave a partially allocated parent
+environment registered. While default values remain on the operand stack they
+are roots; the closure is registered before the temporary stack values are
+replaced, and failed construction releases partial ownership.
 
-- `VmClosure` has no defaults field and `collectReferences` retains only its
-  capture environment.
-- `VmExecutionContext.invokeClosure` currently requires
-  `arguments.size() == parameterCount` and binds positional arguments directly;
-  `VmFrame.bindParameter` accepts only slots below that positional count.
-- `VmCheckpointGraph` and `VmCheckpointRestorer` serialize a closure as only a
-  function ID and capture environment.
-
-A safe future implementation must add explicit closure default storage,
-include every default value in GC reference traversal and allocation accounting,
-and preserve object identity/cycles. While values remain on the operand stack,
-they are roots; the implementation must keep them rooted until the new closure
-is registered, then remove the temporary stack values. Hidden capture cells or
-a global side table are not acceptable substitutes: they would violate existing
-capture verification or make GC/persistence identity unsafe.
-
-PBC itself stores signature metadata and default **expressions in code**, not
-evaluated default values. Active closure defaults are runtime state and must be
-handled by the checkpoint rules in §11. Until checkpoint support exists, a
-session containing default-bearing closures must be refused for checkpointing
-(`CHECKPOINT_NOT_ELIGIBLE`) rather than silently dropping defaults.
+`VmCheckpointGraph` and `VmCheckpointRestorer` still implement only checkpoint
+version 1's V1 closure representation. PBC stores signature metadata and default
+**expressions in code**, not evaluated default values. Active closure defaults
+are runtime state and must be handled by the checkpoint rules in §11. Until a
+compatible checkpoint representation exists, a V2 session is refused with
+`CHECKPOINT_NOT_ELIGIBLE` rather than silently dropping defaults or module
+identity.
 
 ---
 
@@ -552,19 +547,22 @@ not reorder side-effecting expressions to fit a different stack layout.
 
 At runtime the VM:
 
-1. Removes the expansion dictionary, if present, and requires a guest dict;
-   removes the explicit keyword values; removes the expansion list, if present,
-   and requires a guest list; removes fixed positional values; then removes the
-   callable.
-2. Flattens the expansion list after the fixed positional arguments and merges
-   the expansion dictionary after explicit keyword entries. Wrong expansion
-   types, duplicate keyword assignments, and excessive expanded argument counts
-   produce controlled guest/resource failures; no values are truncated.
-3. Produces a normalized ordered call containing positional values and keyword
-   names/values. Explicit keyword order and dictionary insertion order are
-   preserved for deterministic diagnostics and binding.
+1. Removes the callable and all descriptor argument/expansion slots as one
+   bounded group, preserving their bottom-to-top order. It then reads fixed
+   positional values, the optional list expansion, explicit keyword values, and
+   the optional dictionary expansion in descriptor order.
+2. Requires the expansion values to be a guest list and guest dict. It checks
+   both expansion sizes and the complete normalized argument count before
+   copying collection elements or validating expanded keyword keys. Thus an
+   already-detectable resource-limit failure cannot be hidden by a later key
+   type error, and no values are truncated.
+3. Produces a normalized ordered call containing fixed positional values followed
+   by flattened positional values, and explicit keywords followed by dictionary
+   entries. Explicit keyword order and dictionary insertion order are preserved
+   for deterministic diagnostics and binding.
 4. Invokes the centralized binder or the appropriate versioned host/legacy
-   adapter described in §8.
+   adapter described in §8. Wrong expansion types, duplicate keyword assignments,
+   and invalid keys produce controlled guest failures.
 
 ### 7.4 Verification and errors
 
@@ -626,10 +624,13 @@ with their own validated calling conventions and capability checks.
 ### 8.2 Cross-version invocation
 
 A callable must retain its **defining module's format version** (or an
-equivalent verified signature kind). The current single-`VmModuleView` closure
-model does not contain that identity; adding it is a required future runtime
-change. The caller's version must never be used to interpret a callee's
-signature.
+equivalent verified signature kind). L2.7 stores the defining `VmModuleView` on
+each closure and frame. The caller's version is never used to interpret a
+callee's signature. Same-container legacy/V2 adapter paths are supported, but
+invocation of a closure whose defining view differs from the executing context
+is rejected with `MODULE_IMPORT_UNAVAILABLE` until a safe loader exists. See
+[pbc-v2-audit.md](pbc-v2-audit.md) §4 for the exact boundary and future loader
+state requirements.
 
 | Caller → callee | Required adapter behavior |
 |---|---|
@@ -648,18 +649,20 @@ raw host object or unrestricted callable crosses the boundary.
 
 ## 9. Runtime, compiler, GC, and persistence architecture
 
-The following are **future implementation requirements**, not changes made in
-L2.6:
+L2.6 identified the following implementation requirements. L2.7 implemented
+the decoder, verifier, VM, closure, and binder foundations; L2.8 audited and
+hardened them. Compiler migration, foreign-module loading, and checkpoint V2
+remain future work:
 
 | Component | Required future work |
 |---|---|
-| `PbcDecoder` / `PbcEncoder` | Add explicit format/language dispatch, typed v2 sections, fixed `CALL_V2` decoding, canonical encoding, and complete bounds/CRC validation. Current code hard-codes v1 section and opcode rules. |
-| `PbcVerifier` | Validate v2 headers/sections/signatures/descriptors, derive `MAKE_FUNCTION` and `CALL_V2` stack effects from validated metadata, and retain all v1 checks. |
-| `CompilerEngine` / `InstructionEmitter` | Emit default expressions at definition sites, emit signature and call descriptor sections, and share the verifier's stack-effect rules when computing `max_stack`. |
-| `VmModuleView` / `VirtualMachine` | Retain typed v2 metadata and defining-module version; execute reused `MAKE_FUNCTION` and new `CALL_V2`; route calls through the centralized binder/adapters. |
-| `VmClosure` / frame binding | Store default values and defining-module identity; retain defaults in GC and bind all parameter categories safely. |
-| Host/device adapters | Keep explicit positional/keyword conventions and capability checks; never bypass guest validation. |
-| Checkpoint model | Add a separately versioned representation for closure defaults and any new runtime state, or refuse unsupported sessions. |
+| `PbcDecoder` / `PbcEncoder` | **L2.7 implemented; L2.8 audited:** explicit format/language dispatch, typed v2 sections, fixed `CALL_V2` decoding, canonical encoding, and complete bounds/CRC validation. |
+| `PbcVerifier` | **L2.7 implemented; L2.8 audited:** v2 headers/sections/signatures/descriptors, signature-derived stack effects, and retained v1 checks. |
+| `CompilerEngine` / `InstructionEmitter` | **Phase B:** emit default expressions at definition sites, emit signature and call descriptor sections, and share the verifier's stack-effect rules when computing `max_stack`. Normal output remains v1 in L2.8. |
+| `VmModuleView` / `VirtualMachine` | **L2.7 implemented:** typed v2 metadata and defining-module identity; reused `MAKE_FUNCTION` and `CALL_V2`; centralized binder/adapters. Foreign-module loading remains future work. |
+| `VmClosure` / frame binding | **L2.7 implemented; L2.8 hardened:** default values and defining-module identity, GC retention, all parameter categories, and failure-safe capture cleanup. |
+| Host/device adapters | **Current boundary:** explicit positional/keyword conventions and capability checks; never bypass guest validation. |
+| Checkpoint model | **V1 preserved; V2 future work:** add a separately versioned representation for closure defaults and new runtime state, or continue refusing unsupported sessions. |
 
 No host filesystem, process, reflection, arbitrary Java object, or unrestricted
 network capability is introduced. Bytecode and checkpoints never grant device
@@ -899,7 +902,7 @@ Compiler-wide V2 emission, L3 work, releases, and merges remain unauthorized.**
 
 ---
 
-## 13. L2.7 implementation status
+## 16. L2.7/L2.8 implementation status and audit boundary
 
 The following behavior is implemented and covered by JDK-only tests:
 
@@ -931,3 +934,7 @@ Explicit limitations:
   interpretation. No default or module identity is silently omitted.
 - Source grammar/compiler support for advanced argument syntax and V2 emission
   is not part of Phase A.
+- L2.8 confirmed and fixed partial capture-cleanup, normalized-call-limit
+  precedence, and legacy-adapter diagnostic-precedence defects. See
+  [pbc-v2-audit.md](pbc-v2-audit.md) for evidence and the complete adversarial
+  test matrix.

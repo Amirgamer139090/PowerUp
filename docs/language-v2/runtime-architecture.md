@@ -1,9 +1,9 @@
 # Language v2 — Runtime Architecture
 
-> **Status:** L0 audit + L2.7 Phase A runtime foundation. The custom stack VM
-> and deterministic model are **preserved**. Verified V2 signature/call support
-> is documented in §4; compiler migration and foreign-module/checkpoint support
-> remain explicit limitations.
+> **Status:** L0 audit + L2.7 Phase A runtime foundation + L2.8 independent
+> audit/hardening. The custom stack VM and deterministic model are **preserved**.
+> Verified V2 signature/call support is documented in §4; compiler migration and
+> foreign-module/checkpoint support remain explicit limitations.
 
 ---
 
@@ -144,6 +144,11 @@ serialization in the execution path.
   are refused with `CHECKPOINT_NOT_ELIGIBLE`; foreign-module calls are rejected
   with `MODULE_IMPORT_UNAVAILABLE` until a safe loader and per-module state
   design exists. The normal compiler remains V1-only.
+- L2.8 verified cyclic defaults and GC at suspension points, and fixed partial
+  capture-chain cleanup on failed closure construction. `CALL_V2` checks the
+  complete normalized argument count before expansion copies or keyword-key
+  validation. See [pbc-v2-audit.md](pbc-v2-audit.md) for the execution boundary
+  and future module-loader state contract.
 
 ## 5. Non-goals for the runtime
 

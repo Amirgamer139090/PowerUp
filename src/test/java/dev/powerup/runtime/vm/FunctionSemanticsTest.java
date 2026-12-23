@@ -174,6 +174,60 @@ class FunctionSemanticsTest {
         context.heap().validate();
     }
 
+    @Test
+    void failedNestedCaptureConstructionReleasesPartialEnvironments() {
+        PbcModule module = compile("def outer():\n    x = 1\n    def middle():\n        def inner():\n            return x\n        return inner\n    return middle\nf = outer()\ndef t():\n    return f()\n");
+        VmExecutionProfile profile = new VmExecutionProfile(PbcVerificationProfile.defaults(), 100_000, 64, 256,
+                840, 1_000, 64);
+        VmExecutionSession session = VirtualMachine.createSession(module, profile, "t", List.of()).sessionOrThrow();
+        for (int index = 0; index < 16; index++) {
+            session.runSlice(1);
+        }
+        session.context().heap().collect();
+        long beforeUsed = session.context().accounting().usedBytes();
+        int beforeTracked = session.context().heap().trackedAllocationCount();
+        VmExecutionSlice failure = session.runSlice(1);
+        assertTrue(failure.isTerminal());
+        assertTrue(failure.result().orElseThrow().diagnostics().stream()
+                .anyMatch(diagnostic -> diagnostic.code().equals("MEMORY_LIMIT_EXCEEDED")));
+        assertEquals(beforeUsed, session.context().accounting().usedBytes());
+        assertEquals(beforeTracked, session.context().heap().trackedAllocationCount());
+        session.context().heap().validate();
+        assertEquals(0, session.context().heap().collect().reclaimedAllocations());
+        session.release();
+    }
+
+    @Test
+    void failedDeepCaptureConstructionReleasesEntireEnvironmentChain() {
+        PbcModule module = compile("def outer():\n    x = 1\n    def middle():\n        y = 2\n        def inner():\n            z = 3\n            def deepest():\n                return x + y + z\n            return deepest\n        return inner\n    return middle\nf = outer()\ndef t():\n    return f()()\n");
+        VmExecutionProfile profile = new VmExecutionProfile(PbcVerificationProfile.defaults(), 100_000, 64, 256,
+                1_000, 1_000, 64);
+        VmExecutionSession session = VirtualMachine.createSession(module, profile, "t", List.of()).sessionOrThrow();
+        for (int index = 0; index < 16; index++) {
+            session.runSlice(1);
+        }
+        session.context().heap().collect();
+        long beforeUsed = session.context().accounting().usedBytes();
+        int beforeTracked = session.context().heap().trackedAllocationCount();
+        VmExecutionSlice failure = null;
+        for (int index = 0; index < 100 && !session.isTerminated(); index++) {
+            beforeUsed = session.context().accounting().usedBytes();
+            beforeTracked = session.context().heap().trackedAllocationCount();
+            failure = session.runSlice(1);
+            if (failure.isTerminal()) {
+                break;
+            }
+        }
+        assertTrue(failure != null && failure.isTerminal());
+        assertTrue(failure.result().orElseThrow().diagnostics().stream()
+                .anyMatch(diagnostic -> diagnostic.code().equals("MEMORY_LIMIT_EXCEEDED")));
+        assertEquals(beforeUsed, session.context().accounting().usedBytes());
+        assertEquals(beforeTracked, session.context().heap().trackedAllocationCount());
+        session.context().heap().validate();
+        assertEquals(0, session.context().heap().collect().reclaimedAllocations());
+        session.release();
+    }
+
     // ---------- helpers ----------
 
     private static VmExecutionResult execute(String source, String function) {

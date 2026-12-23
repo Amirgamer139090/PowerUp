@@ -435,6 +435,152 @@ class PbcV2RuntimeTest {
     }
 
     @Test
+    void wrongKeywordExpansionTypeIsGuestTypeError() {
+        List<PbcModule.Text> names = PbcV2Fixtures.names("f", "options", "result");
+        PbcModule module = fixture(names, List.of(),
+                new PbcModule.FunctionSignature(PbcModule.SIGNATURE_EXTENDED, 1, 0, 0,
+                        List.of(PbcModule.PARAM_VARIADIC_KEYWORD)),
+                0, List.of(local(names, "options", false)), List.of(),
+                new PbcModule.CallDescriptor(PbcModule.CALL_EXPAND_KEYWORD, 0, 0, 0, List.of()),
+                List.of(PbcV2Fixtures.ins(PbcOpcode.LOAD_NONE)));
+        assertFailure(VirtualMachine.execute(module));
+    }
+
+    @Test
+    void nonStringKeywordExpansionKeyIsGuestTypeError() {
+        List<PbcModule.Text> names = PbcV2Fixtures.names("f", "options", "result");
+        List<PbcModule.Constant> constants = PbcV2Fixtures.integers(1, 2);
+        PbcModule module = fixture(names, constants,
+                new PbcModule.FunctionSignature(PbcModule.SIGNATURE_EXTENDED, 1, 0, 0,
+                        List.of(PbcModule.PARAM_VARIADIC_KEYWORD)),
+                0, List.of(local(names, "options", false)), List.of(),
+                new PbcModule.CallDescriptor(PbcModule.CALL_EXPAND_KEYWORD, 0, 0, 0, List.of()),
+                List.of(PbcV2Fixtures.ins(PbcOpcode.LOAD_CONST, 0),
+                        PbcV2Fixtures.ins(PbcOpcode.LOAD_CONST, 1),
+                        PbcV2Fixtures.ins(PbcOpcode.BUILD_DICT, 1)));
+        VmExecutionResult result = VirtualMachine.execute(module);
+        assertFailure(result);
+        assertTrue(result.diagnostics().stream()
+                .anyMatch(diagnostic -> diagnostic.message().equals("Keyword expansion keys must be strings")));
+    }
+
+    @Test
+    void normalizedArgumentLimitPrecedesKeywordExpansionKeyValidation() {
+        List<PbcModule.Text> names = PbcV2Fixtures.names("color", "f", "options", "result", "x");
+        List<PbcModule.Constant> constants = new ArrayList<>(PbcV2Fixtures.integers(1, 2));
+        constants.add(PbcModule.Constant.string(PbcModule.Text.of("x")));
+        PbcModule module = fixture(names, constants,
+                new PbcModule.FunctionSignature(PbcModule.SIGNATURE_EXTENDED, 1, 0, 0,
+                        List.of(PbcModule.PARAM_VARIADIC_KEYWORD)),
+                0, List.of(local(names, "options", false)), List.of(),
+                new PbcModule.CallDescriptor(PbcModule.CALL_EXPAND_KEYWORD, 0, 1, 0,
+                        List.of((long) PbcV2Fixtures.nameIndex(names, "color"))),
+                List.of(PbcV2Fixtures.ins(PbcOpcode.LOAD_CONST, 1),
+                        PbcV2Fixtures.ins(PbcOpcode.LOAD_CONST, 0),
+                        PbcV2Fixtures.ins(PbcOpcode.LOAD_CONST, 1),
+                        PbcV2Fixtures.ins(PbcOpcode.LOAD_CONST, 2),
+                        PbcV2Fixtures.ins(PbcOpcode.LOAD_CONST, 1),
+                        PbcV2Fixtures.ins(PbcOpcode.BUILD_DICT, 2)));
+        VmExecutionProfile profile = new VmExecutionProfile(
+                dev.powerup.runtime.pbc.PbcVerificationProfile.defaults(), 100_000, 64, 256, 4_194_304, 1_000, 2);
+        VmExecutionResult result = VirtualMachine.execute(module, profile);
+        assertTrue(!result.isSuccess(), result.diagnostics().toString());
+        assertTrue(result.diagnostics().stream()
+                .anyMatch(diagnostic -> diagnostic.code().equals("ARGUMENT_LIMIT_EXCEEDED")),
+                result.diagnostics().toString());
+    }
+
+    @Test
+    void legacyAdapterReportsArityBeforeKeywordConvention() {
+        List<PbcModule.Text> names = PbcV2Fixtures.names("a", "f", "result");
+        List<PbcModule.Constant> constants = PbcV2Fixtures.integers(1);
+        PbcModule module = fixture(names, constants, PbcModule.FunctionSignature.legacy(1), 1,
+                List.of(local(names, "a", true)), List.of(),
+                new PbcModule.CallDescriptor(0, 0, 1, 0,
+                        List.of((long) PbcV2Fixtures.nameIndex(names, "a"))),
+                List.of(PbcV2Fixtures.ins(PbcOpcode.LOAD_CONST, 0)));
+        VmExecutionResult result = VirtualMachine.execute(module);
+        assertTrue(!result.isSuccess(), result.diagnostics().toString());
+        assertTrue(result.diagnostics().stream().anyMatch(diagnostic ->
+                diagnostic.message().equals("Function argument count does not match parameters")),
+                result.diagnostics().toString());
+    }
+
+    @Test
+    void cyclicDefaultSurvivesGcWithoutTheOriginalGlobalReference() {
+        PbcModule module = cyclicDefaultModule();
+        VmExecutionSession session = VirtualMachine.createSession(module, VmExecutionProfile.defaults(), "f", List.of())
+                .sessionOrThrow();
+        for (int index = 0; index < 8 && !session.isTerminated(); index++) {
+            session.runSlice(1);
+            if (!session.isTerminated()) {
+                session.collectGarbage();
+            }
+        }
+        for (int index = 0; index < 100 && !session.isTerminated(); index++) {
+            session.runSlice(20);
+        }
+        VmExecutionResult result = session.result().orElseThrow();
+        assertTrue(result.isSuccess(), result.diagnostics().toString());
+        ListValue list = assertInstanceOf(ListValue.class, result.valueOrThrow());
+        assertEquals(1, list.size());
+        assertTrue(dev.powerup.runtime.Values.identical(list, list.get(0)));
+        session.release();
+    }
+
+    @Test
+    void defaultsSurviveGcAtEverySuspensionPoint() {
+        List<PbcModule.Text> names = PbcV2Fixtures.names("a", "f");
+        PbcModule module = definitionOnly(names, List.of(),
+                new PbcModule.FunctionSignature(PbcModule.SIGNATURE_EXTENDED, 1, 1, 0,
+                        List.of(PbcModule.PARAM_HAS_DEFAULT)),
+                List.of(local(names, "a", true)),
+                List.of(PbcV2Fixtures.ins(PbcOpcode.BUILD_LIST, 0)));
+        for (int step = 0; step < 13; step++) {
+            VmExecutionSession session = VirtualMachine.createSession(module, VmExecutionProfile.defaults(), "f", List.of())
+                    .sessionOrThrow();
+            for (int index = 0; index < step && !session.isTerminated(); index++) {
+                session.runSlice(1);
+            }
+            if (!session.isTerminated()) {
+                session.collectGarbage();
+            }
+            for (int index = 0; index < 100 && !session.isTerminated(); index++) {
+                session.runSlice(20);
+            }
+            VmExecutionResult result = session.result().orElseThrow();
+            assertTrue(result.isSuccess(), "step " + step + ": " + result.diagnostics());
+            assertEquals(0, assertInstanceOf(ListValue.class, result.valueOrThrow()).size());
+            session.release();
+        }
+    }
+
+    @Test
+    void failedV2CallCanBeCaughtWithoutCorruptingStack() {
+        VmExecutionResult result = VirtualMachine.execute(exceptionCallModule());
+        assertTrue(result.isSuccess(), result.diagnostics().toString());
+        assertEquals(7, assertInstanceOf(IntValue.class, result.globals().get("result")).value());
+    }
+
+    @Test
+    void recursiveV2CallsRemainBounded() {
+        PbcModule module = recursiveModule();
+        VmExecutionProfile profile = new VmExecutionProfile(
+                dev.powerup.runtime.pbc.PbcVerificationProfile.defaults(), 1_000, 4, 256, 4_194_304, 1_000, 64);
+        VmExecutionSession session = VirtualMachine.createSession(module, profile, "f", List.of()).sessionOrThrow();
+        for (int index = 0; index < 100 && !session.isTerminated(); index++) {
+            session.runSlice(20);
+        }
+        VmExecutionResult result = session.result().orElseThrow();
+        assertTrue(!result.isSuccess(), result.diagnostics().toString());
+        assertTrue(result.diagnostics().stream()
+                .anyMatch(diagnostic -> diagnostic.code().equals("CALL_DEPTH_EXCEEDED")),
+                result.diagnostics().toString());
+        session.context().heap().validate();
+        session.release();
+    }
+
+    @Test
     void v2CheckpointIsExplicitlyRejected() {
         FunctionSpec moduleFunction = PbcV2Fixtures.module(
                 PbcV2Fixtures.code(PbcV2Fixtures.ins(PbcOpcode.HALT)), List.of());
@@ -450,10 +596,253 @@ class PbcV2RuntimeTest {
                 checkpoint.diagnostics().toString());
     }
 
+    @Test
+    void v2CheckpointRejectionPreservesSessionAndRejectsRestoreBeforeDecoding() {
+        List<PbcModule.Text> names = PbcV2Fixtures.names("a", "f");
+        PbcModule module = definitionOnly(names, PbcV2Fixtures.integers(42),
+                new PbcModule.FunctionSignature(PbcModule.SIGNATURE_EXTENDED, 1, 1, 0,
+                        List.of(PbcModule.PARAM_HAS_DEFAULT)),
+                List.of(local(names, "a", true)),
+                List.of(PbcV2Fixtures.ins(PbcOpcode.LOAD_CONST, 0)));
+        VmExecutionSession session = VirtualMachine.createSession(module, VmExecutionProfile.defaults(), "f", List.of())
+                .sessionOrThrow();
+        session.runSlice(2);
+        VmCheckpointResult checkpoint = session.checkpoint(VmCheckpointProfile.defaults());
+        assertTrue(!checkpoint.isSuccess());
+        assertTrue(checkpoint.diagnostics().stream()
+                .anyMatch(diagnostic -> diagnostic.code().equals("CHECKPOINT_NOT_ELIGIBLE")));
+        for (int index = 0; index < 100 && !session.isTerminated(); index++) {
+            session.runSlice(20);
+        }
+        VmExecutionResult result = session.result().orElseThrow();
+        assertTrue(result.isSuccess(), result.diagnostics().toString());
+        assertEquals(42, assertInstanceOf(IntValue.class, result.valueOrThrow()).value());
+        VmSessionCreationResult restored = VirtualMachine.restoreSession(module, VmExecutionProfile.defaults(),
+                new byte[] {1, 2, 3}, VmCheckpointProfile.defaults());
+        assertTrue(!restored.isSuccess());
+        assertTrue(restored.diagnostics().stream()
+                .anyMatch(diagnostic -> diagnostic.code().equals("CHECKPOINT_NOT_ELIGIBLE")));
+        session.release();
+    }
+
+    @Test
+    void foreignModuleClosureIsRejectedInsteadOfUsingCallerIdentity() {
+        List<PbcModule.Text> names = PbcV2Fixtures.names("a", "f");
+        PbcModule provider = definitionOnly(names, PbcV2Fixtures.integers(42),
+                new PbcModule.FunctionSignature(PbcModule.SIGNATURE_EXTENDED, 1, 1, 0,
+                        List.of(PbcModule.PARAM_HAS_DEFAULT)),
+                List.of(local(names, "a", true)),
+                List.of(PbcV2Fixtures.ins(PbcOpcode.LOAD_CONST, 0)));
+        VmExecutionResult provided = VirtualMachine.execute(provider);
+        assertTrue(provided.isSuccess(), provided.diagnostics().toString());
+        VmClosure closure = assertInstanceOf(VmClosure.class, provided.globals().get("f"));
+        VmExecutionResult result = executeHostCallable(closure, null);
+        assertTrue(!result.isSuccess(), result.diagnostics().toString());
+        assertTrue(result.diagnostics().stream()
+                .anyMatch(diagnostic -> diagnostic.code().equals("MODULE_IMPORT_UNAVAILABLE")),
+                result.diagnostics().toString());
+    }
+
+    @Test
+    void builtinRejectsKeywordCallThroughV2Adapter() {
+        VmBuiltin builtin = new VmBuiltin("len",
+                new dev.powerup.runtime.ObjectIdentity(dev.powerup.runtime.ValueKind.REFERENCE, 9_001, null));
+        VmExecutionResult result = executeHostCallable(builtin, null);
+        assertFailure(result);
+        assertTrue(result.diagnostics().stream()
+                .anyMatch(diagnostic -> diagnostic.message().equals("Built-in functions do not accept keyword arguments")));
+    }
+
+    @Test
+    void deviceFunctionRejectsKeywordCallWithoutInvokingBridge() {
+        RecordingDeviceBridge bridge = new RecordingDeviceBridge();
+        VmDeviceFunctionValue function = new VmDeviceFunctionValue("powerup.test", "call",
+                new dev.powerup.runtime.ObjectIdentity(dev.powerup.runtime.ValueKind.REFERENCE, 9_002, null));
+        VmExecutionResult result = executeHostCallable(function, bridge);
+        assertFailure(result);
+        assertEquals(0, bridge.invocations);
+        assertTrue(result.diagnostics().stream()
+                .anyMatch(diagnostic -> diagnostic.message().equals("Device functions do not accept keyword arguments")));
+    }
+
+    private static VmExecutionResult executeHostCallable(Value callable, VmDeviceBridge bridge) {
+        PbcModule module = hostCallableModule();
+        VmExecutionSession session = VirtualMachine.createSession(module, VmExecutionProfile.defaults(), "f",
+                List.of(callable), bridge).sessionOrThrow();
+        for (int index = 0; index < 100 && !session.isTerminated(); index++) {
+            session.runSlice(20);
+        }
+        VmExecutionResult result = session.result().orElseThrow();
+        session.release();
+        return result;
+    }
+
+    private static PbcModule hostCallableModule() {
+        List<PbcModule.Text> names = PbcV2Fixtures.names("f", "op", "x");
+        List<PbcModule.GlobalSlot> globals = List.of(
+                new PbcModule.GlobalSlot(PbcV2Fixtures.nameIndex(names, "f"), 1));
+        FunctionSpec moduleFunction = PbcV2Fixtures.module(PbcV2Fixtures.code(
+                PbcV2Fixtures.ins(PbcOpcode.MAKE_FUNCTION, 1),
+                PbcV2Fixtures.ins(PbcOpcode.STORE_GLOBAL, 0),
+                PbcV2Fixtures.ins(PbcOpcode.HALT)), globals);
+        FunctionSpec function = PbcV2Fixtures.nested(PbcV2Fixtures.code(
+                PbcV2Fixtures.ins(PbcOpcode.LOAD_LOCAL, 0),
+                PbcV2Fixtures.ins(PbcOpcode.LOAD_CONST, 0),
+                PbcV2Fixtures.ins(PbcOpcode.CALL_V2, 0),
+                PbcV2Fixtures.ins(PbcOpcode.RETURN)), 0, 1, PbcV2Fixtures.nameIndex(names, "f"),
+                List.of(local(names, "op", true)));
+        return PbcV2Fixtures.verified(PbcV2Fixtures.build(PbcV2Fixtures.integers(1), names,
+                List.of(moduleFunction, function),
+                List.of(PbcModule.FunctionSignature.legacy(0),
+                        new PbcModule.FunctionSignature(PbcModule.SIGNATURE_EXTENDED, 1, 1, 0, List.of(0))),
+                List.of(new PbcModule.CallDescriptor(0, 0, 1, 0,
+                        List.of((long) PbcV2Fixtures.nameIndex(names, "x")))), PbcModule.FORMAT_V2));
+    }
+
+    private static final class RecordingDeviceBridge implements VmDeviceBridge {
+        private int invocations;
+
+        @Override
+        public boolean isKnownModule(String modulePath) {
+            return true;
+        }
+
+        @Override
+        public boolean isKnownFunction(String module, String function) {
+            return true;
+        }
+
+        @Override
+        public VmDeviceResult invoke(String module, String function, List<Value> arguments) {
+            invocations++;
+            return VmDeviceResult.success(NoneValue.INSTANCE);
+        }
+    }
+
     private static void assertFailure(VmExecutionResult result) {
         assertTrue(!result.isSuccess(), result.diagnostics().toString());
         assertTrue(result.diagnostics().stream().anyMatch(diagnostic -> diagnostic.code().equals("TYPE_ERROR")),
                 result.diagnostics().toString());
+    }
+
+    private static PbcModule exceptionCallModule() {
+        List<PbcModule.Text> names = PbcV2Fixtures.names("TypeError", "a", "f", "result");
+        List<PbcModule.Constant> constants = PbcV2Fixtures.integers(7);
+        List<PbcModule.GlobalSlot> globals = new ArrayList<>(List.of(
+                new PbcModule.GlobalSlot(PbcV2Fixtures.nameIndex(names, "f"), 1),
+                new PbcModule.GlobalSlot(PbcV2Fixtures.nameIndex(names, "result"), 1)));
+        globals.sort(Comparator.comparingLong(PbcModule.GlobalSlot::nameIndex));
+        int functionGlobal = globalIndex(globals, "f", names);
+        int resultGlobal = globalIndex(globals, "result", names);
+        List<Instruction> instructions = List.of(
+                PbcV2Fixtures.ins(PbcOpcode.SETUP_EXCEPT, 0),
+                PbcV2Fixtures.ins(PbcOpcode.MAKE_FUNCTION, 1),
+                PbcV2Fixtures.ins(PbcOpcode.STORE_GLOBAL, functionGlobal),
+                PbcV2Fixtures.ins(PbcOpcode.LOAD_GLOBAL, functionGlobal),
+                PbcV2Fixtures.ins(PbcOpcode.CALL_V2, 0),
+                PbcV2Fixtures.ins(PbcOpcode.STORE_GLOBAL, resultGlobal),
+                PbcV2Fixtures.ins(PbcOpcode.LOAD_NONE),
+                PbcV2Fixtures.ins(PbcOpcode.JUMP, 15),
+                PbcV2Fixtures.ins(PbcOpcode.POP),
+                PbcV2Fixtures.ins(PbcOpcode.LOAD_CONST, 0),
+                PbcV2Fixtures.ins(PbcOpcode.STORE_GLOBAL, resultGlobal),
+                PbcV2Fixtures.ins(PbcOpcode.LOAD_NONE),
+                PbcV2Fixtures.ins(PbcOpcode.JUMP, 0),
+                PbcV2Fixtures.ins(PbcOpcode.POP),
+                PbcV2Fixtures.ins(PbcOpcode.HALT));
+        FunctionSpec moduleFunction = PbcV2Fixtures.module(
+                PbcV2Fixtures.code(instructions.toArray(Instruction[]::new)), globals);
+        FunctionSpec function = PbcV2Fixtures.nested(
+                PbcV2Fixtures.code(PbcV2Fixtures.ins(PbcOpcode.LOAD_LOCAL, 0),
+                        PbcV2Fixtures.ins(PbcOpcode.RETURN)),
+                0, 1, PbcV2Fixtures.nameIndex(names, "f"), List.of(local(names, "a", true)));
+        PbcModule base = PbcV2Fixtures.build(constants, names, List.of(moduleFunction, function),
+                List.of(PbcModule.FunctionSignature.legacy(0),
+                        new PbcModule.FunctionSignature(PbcModule.SIGNATURE_EXTENDED, 1, 1, 0, List.of(0))),
+                List.of(new PbcModule.CallDescriptor(0, 0, 0, 0, List.of())), PbcModule.FORMAT_V2);
+        return withExceptionRecord(base, names);
+    }
+
+    private static PbcModule withExceptionRecord(PbcModule base, List<PbcModule.Text> names) {
+        List<PbcModule.Function> functions = new ArrayList<>(base.functions());
+        functions.set(0, withExceptionStart(functions.get(0), 0, 1));
+        List<PbcModule.ExceptionRecord> records = List.of(new PbcModule.ExceptionRecord(0, 0, 0, 19, 28,
+                0xFFFFFFFFL, PbcV2Fixtures.nameIndex(names, "TypeError"), 0));
+        List<PbcModule.Section> sections = new ArrayList<>();
+        long offset = base.header().headerSize();
+        for (PbcModule.Section section : base.sections()) {
+            long length = section.id() == 5 ? 28 : section.length();
+            long count = section.id() == 5 ? 1 : section.elementCount();
+            sections.add(new PbcModule.Section(section.id(), section.flags(), offset, length, count, 0));
+            offset += length;
+        }
+        return new PbcModule(base.header(), offset + 8, sections, base.constants(), base.names(), functions,
+                base.moduleRequirements(), records, base.instructionStream(), base.instructionCount(),
+                base.optionalSectionPayloads(), base.signatures(), base.callDescriptors());
+    }
+
+    private static PbcModule.Function withExceptionStart(PbcModule.Function function, long start, int count) {
+        return new PbcModule.Function(function.flags(), function.parentFunctionId(), function.parameterCount(),
+                function.reserved(), function.nameIndex(), function.codeOffset(), function.codeLength(),
+                function.localCount(), function.cellCount(), function.freeCount(), function.globalCount(),
+                function.builtinCount(), function.maxStack(), function.recursionLimit(), function.resourceFlags(),
+                start, count, function.reserved2(), function.localSlots(), function.cellSlots(),
+                function.freeVariables(), function.globalSlots(), function.builtinSlots());
+    }
+
+    private static PbcModule recursiveModule() {
+        List<PbcModule.Text> names = PbcV2Fixtures.names("f");
+        List<PbcModule.GlobalSlot> globals = List.of(
+                new PbcModule.GlobalSlot(PbcV2Fixtures.nameIndex(names, "f"), 1));
+        FunctionSpec moduleFunction = PbcV2Fixtures.module(PbcV2Fixtures.code(
+                PbcV2Fixtures.ins(PbcOpcode.MAKE_FUNCTION, 1),
+                PbcV2Fixtures.ins(PbcOpcode.STORE_GLOBAL, 0),
+                PbcV2Fixtures.ins(PbcOpcode.HALT)), globals);
+        FunctionSpec function = PbcV2Fixtures.nested(PbcV2Fixtures.code(
+                PbcV2Fixtures.ins(PbcOpcode.LOAD_GLOBAL, 0),
+                PbcV2Fixtures.ins(PbcOpcode.CALL_V2, 0),
+                PbcV2Fixtures.ins(PbcOpcode.RETURN)), 0, 0, PbcV2Fixtures.nameIndex(names, "f"), List.of());
+        return PbcV2Fixtures.verified(PbcV2Fixtures.build(List.of(), names, List.of(moduleFunction, function),
+                List.of(PbcModule.FunctionSignature.legacy(0),
+                        new PbcModule.FunctionSignature(PbcModule.SIGNATURE_EXTENDED, 0, 0, 0, List.of())),
+                List.of(new PbcModule.CallDescriptor(0, 0, 0, 0, List.of())), PbcModule.FORMAT_V2));
+    }
+
+    private static PbcModule cyclicDefaultModule() {
+        List<PbcModule.Text> names = PbcV2Fixtures.names("a", "cyclic", "f");
+        List<PbcModule.Constant> constants = PbcV2Fixtures.integers(0);
+        List<PbcModule.GlobalSlot> globals = new ArrayList<>(List.of(
+                new PbcModule.GlobalSlot(PbcV2Fixtures.nameIndex(names, "cyclic"), 1),
+                new PbcModule.GlobalSlot(PbcV2Fixtures.nameIndex(names, "f"), 1)));
+        globals.sort(Comparator.comparingLong(PbcModule.GlobalSlot::nameIndex));
+        int cyclic = globalIndex(globals, "cyclic", names);
+        int function = globalIndex(globals, "f", names);
+        List<Instruction> instructions = List.of(
+                PbcV2Fixtures.ins(PbcOpcode.LOAD_NONE),
+                PbcV2Fixtures.ins(PbcOpcode.BUILD_LIST, 1),
+                PbcV2Fixtures.ins(PbcOpcode.STORE_GLOBAL, cyclic),
+                PbcV2Fixtures.ins(PbcOpcode.LOAD_GLOBAL, cyclic),
+                PbcV2Fixtures.ins(PbcOpcode.LOAD_CONST, 0),
+                PbcV2Fixtures.ins(PbcOpcode.LOAD_GLOBAL, cyclic),
+                PbcV2Fixtures.ins(PbcOpcode.SET_ITEM),
+                PbcV2Fixtures.ins(PbcOpcode.LOAD_GLOBAL, cyclic),
+                PbcV2Fixtures.ins(PbcOpcode.MAKE_FUNCTION, 1),
+                PbcV2Fixtures.ins(PbcOpcode.STORE_GLOBAL, function),
+                PbcV2Fixtures.ins(PbcOpcode.LOAD_NONE),
+                PbcV2Fixtures.ins(PbcOpcode.STORE_GLOBAL, cyclic),
+                PbcV2Fixtures.ins(PbcOpcode.HALT));
+        FunctionSpec moduleFunction = PbcV2Fixtures.module(
+                PbcV2Fixtures.code(instructions.toArray(Instruction[]::new)), globals);
+        FunctionSpec functionSpec = PbcV2Fixtures.nested(
+                PbcV2Fixtures.code(PbcV2Fixtures.ins(PbcOpcode.LOAD_LOCAL, 0),
+                        PbcV2Fixtures.ins(PbcOpcode.RETURN)),
+                0, 1, PbcV2Fixtures.nameIndex(names, "f"), List.of(local(names, "a", true)));
+        return PbcV2Fixtures.verified(PbcV2Fixtures.build(constants, names,
+                List.of(moduleFunction, functionSpec),
+                List.of(PbcModule.FunctionSignature.legacy(0),
+                        new PbcModule.FunctionSignature(PbcModule.SIGNATURE_EXTENDED, 1, 1, 0,
+                                List.of(PbcModule.PARAM_HAS_DEFAULT))),
+                List.of(), PbcModule.FORMAT_V2));
     }
 
     private static PbcModule definitionOnly(List<PbcModule.Text> names, List<PbcModule.Constant> constants,

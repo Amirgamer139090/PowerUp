@@ -1,11 +1,12 @@
 # Power Up! Language v2 — Specification Hub
 
-> **Status:** L0 audit, L1–L2 implementation, L2.5/L2.6 design review, and
-> L2.7 Phase A PBC v2 runtime foundation. The normal compiler still emits PBC
-> v1.0. Verified V2 modules support signatures, defaults, variadics, and
-> `CALL_V2`; source-level advanced binding, cross-module loader execution, and
-> V2 checkpoint restore remain limited as documented in
-> [pbc-v2-design.md](pbc-v2-design.md) §13.
+> **Status:** L0 audit, L1–L2 implementation, L2.5/L2.6 design review, L2.7
+> Phase A PBC v2 runtime foundation, and L2.8 independent audit/hardening. The
+> normal compiler still emits PBC v1.0. Verified V2 modules support signatures,
+> defaults, variadics, and `CALL_V2`; source-level advanced binding, cross-module
+> loader execution, and V2 checkpoint restore remain limited as documented in
+> [pbc-v2-design.md](pbc-v2-design.md) §16 and
+> [pbc-v2-audit.md](pbc-v2-audit.md).
 
 ---
 
@@ -34,6 +35,7 @@ cite actual source files and tests, not design documents.
 | [runtime-architecture.md](runtime-architecture.md) | Audited VM/runtime architecture: value model, frames, closures, exceptions, GC, scheduler, and evolution guidance. |
 | [bytecode-evolution.md](bytecode-evolution.md) | PBC v1.0 audit and the PBC v2 direction (versioning, opcode evolution, source maps, verification, migration). |
 | [pbc-v2-design.md](pbc-v2-design.md) | Approved PBC v2 architecture and L2.7 Phase A implementation status — exact container/section rules, signature and CALL_V2 schemas, default/GC semantics, compatibility, verifier invariants, and explicit limitations. |
+| [pbc-v2-audit.md](pbc-v2-audit.md) | L2.8 independent adversarial audit — confirmed defects and fixes, verifier/VM/GC/checkpoint evidence, cross-module boundary, and future loader state contract. |
 | [security-model.md](security-model.md) | Audited sandbox, capability, and resource model; boundaries that must be preserved. |
 | [migration-strategy.md](migration-strategy.md) | How language v2 features migrate onto PBC v1.0 / v2 without breaking existing programs. |
 | [roadmap.md](roadmap.md) | Dependency-aware milestone plan (L1–L15, including L2.5/L2.6 design and L2.7 Phase A runtime foundation) with scope, dependencies, gates, and acceptance criteria. |

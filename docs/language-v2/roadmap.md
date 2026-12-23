@@ -1,9 +1,10 @@
 # Language v2 — Implementation Roadmap
 
-> **Status:** L0 plan with implementation history through L2.7 Phase A.
-> **No dates are estimated.** L2.7 implements the verified V2 runtime foundation;
-> compiler-wide V2 emission, cross-module loading, and V2 checkpoint restore
-> remain gated follow-up work. L3 has not started.
+> **Status:** L0 plan with implementation history through L2.7 Phase A and the
+> L2.8 independent audit/hardening milestone. **No dates are estimated.** L2.7
+> implements the verified V2 runtime foundation; L2.8 confirms and fixes
+> adversarial findings. Compiler-wide V2 emission, cross-module loading, and V2
+> checkpoint restore remain gated follow-up work. L3 has not started.
 
 ---
 
@@ -30,7 +31,8 @@ L1 Control Flow & Collections (foundation)
   │     └─ L2.5 PBC v2 Architecture & Migration Design (docs only)
   │           └─ L2.6 PBC v2 Design Review & Final Decisions (docs only)
   │                 └─ L2.7 PBC v2 Runtime Foundation (Phase A)
-  │                       └─ (compiler migration and remaining runtime gates)
+  │                       └─ L2.8 Independent PBC V2 Audit & Hardening
+  │                             └─ (compiler migration and remaining runtime gates)
   ├─ L10 Virtual File I/O & Serialization (storage APIs)
   └─ L12 Debugging & Diagnostics (source maps)
         └─ L3 Iterators & Generators
@@ -50,8 +52,9 @@ L1 Control Flow & Collections (foundation)
 > the **critical path**; independent tracks (debugging, file I/O) can proceed in
 > parallel once their foundations exist. **L2.5/L2.6 are documentation-only
 > design and review milestones**; L2.7 implements their approved Phase A runtime
-> foundation. Later PBC-v2 features (L3, L4, L9, compiler migration, module
-> loading, and checkpoint extension) remain gated on their own milestones.
+> foundation, and L2.8 independently audits and hardens it. Later PBC-v2 features
+> (L3, L4, L9, compiler migration, module loading, and checkpoint extension)
+> remain gated on their own milestones.
 
 ---
 
@@ -90,7 +93,7 @@ L1 Control Flow & Collections (foundation)
 - **L2.7 runtime delivered:** verified V2 modules support default parameter
   values, keyword arguments, `*args`, and `**kwargs`. The normal compiler still
   emits v1.0 and does not lower the advanced source syntax; see
-  [functions.md](functions.md) §6 and [pbc-v2-design.md](pbc-v2-design.md) §13.
+  [functions.md](functions.md) §6 and [pbc-v2-design.md](pbc-v2-design.md) §16.
 - **Dependencies:** L1.
 - **Test strategy (delivered):** 37 new tests (lambda parser + function
   semantics: first-class, higher-order, lambda, closures, composition, GC).
@@ -98,8 +101,8 @@ L1 Control Flow & Collections (foundation)
 - **Compatibility:** PBC v1.0 unchanged; no format or opcode changes.
 - **Acceptance (partial):** `lambda x: x * 2` compiles and runs, captures
   lexically, and nests; first-class/higher-order/closure semantics verified.
-  Advanced argument binding (defaults/kwargs/variadic) awaits the PBC v2
-  decision.
+  Advanced argument binding is implemented in verified V2 runtime fixtures;
+  source lowering and compiler V2 emission remain deferred.
 
 ### L2.5 — PBC v2 Architecture & Migration Design — **COMPLETE (design only)**
 - **Scope:** documentation-only specification of a backward-compatible PBC v2
@@ -154,6 +157,24 @@ L1 Control Flow & Collections (foundation)
 - **Acceptance:** verified V2 modules execute defaults, keywords, variadics,
   expansions, and combined signatures through decode → verify → VM; malformed
   metadata and resource-limit cases are rejected safely. L3 has not started.
+
+### L2.8 — Independent PBC V2 Audit & Adversarial Validation — **COMPLETE WITH LIMITATIONS**
+- **Scope (delivered):** independent source review and adversarial testing of
+  V2 decoding, verification, calls, closures, GC, checkpoints, and module
+  identity. Fixed partial capture-chain cleanup, normalized-call-limit
+  precedence, and legacy-adapter diagnostic precedence without changing
+  successful language semantics.
+- **Dependencies:** L2.7 Phase A and the approved L2.6 architecture.
+- **Deliverable:** [pbc-v2-audit.md](pbc-v2-audit.md), focused adversarial
+  tests, and aligned runtime/security documentation. No module loader, V2
+  checkpoint restoration, compiler-wide V2 emission, or L3 feature was added.
+- **Compatibility:** V1 golden round-trips and the existing V1 checkpoint/test
+  paths remain intact; PBC v1.0 opcodes and layouts are unchanged.
+- **Limitations:** foreign-module invocation and V2 checkpoint restoration
+  remain explicitly unavailable as documented in the audit.
+- **Acceptance:** malformed inputs fail before execution, valid bounded call and
+  signature sweeps pass, GC/checkpoint regressions pass, and the complete
+  verification/CI results are reported with the delivery. L3 has not started.
 
 ### L3 — Iterators and Generators
 - **Scope:** user-defined iterators, `yield`, generator functions, resumable

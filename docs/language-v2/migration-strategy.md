@@ -1,9 +1,10 @@
 # Language v2 — Migration Strategy
 
-> **Status:** compatibility plan with L2.7 Phase A status. **PBC v1.0 remains
-> readable.** V2 runtime foundations are implemented for verified fixtures;
-> compiler-wide V2 emission and persisted V2 checkpoint migration remain future
-> work, and no user data is silently rewritten.
+> **Status:** compatibility plan with L2.7 Phase A and L2.8 audit status.
+> **PBC v1.0 remains readable.** V2 runtime foundations are implemented for
+> verified fixtures and independently hardened; compiler-wide V2 emission and
+> persisted V2 checkpoint migration remain future work, and no user data is
+> silently rewritten.
 
 ---
 

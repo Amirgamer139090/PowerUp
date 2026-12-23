@@ -1,9 +1,9 @@
 # Language v2 — Security Model
 
-> **Status:** L0 audit + L2.7 Phase A hardening. The deterministic,
-> capability-based, default-deny sandbox is **preserved**. V2 metadata and call
-> binding receive the same pre-execution validation and resource boundaries;
-> unsupported checkpoint/module states fail closed.
+> **Status:** L0 audit + L2.7 Phase A hardening + L2.8 adversarial validation.
+> The deterministic, capability-based, default-deny sandbox is **preserved**.
+> V2 metadata and call binding receive pre-execution validation and resource
+> boundaries; unsupported checkpoint/module states fail closed.
 
 ---
 
@@ -40,7 +40,8 @@ adapter**.
   resource bounds.
 - The centralized guest binder rejects duplicate, unknown, missing, and excess
   arguments without exposing host callables. Built-in/device adapters retain
-  their explicit positional-only conventions and capability checks.
+  their explicit positional-only conventions and capability checks. L2.8 checks
+  normalized argument limits before expansion copies or keyword-key validation.
 
 ### 2.2 Capability-based device access
 
@@ -80,7 +81,9 @@ Scheduler adds per-cycle instruction/work budgets and task/queue limits
   this phase; V2 sessions are refused with `CHECKPOINT_NOT_ELIGIBLE`, and foreign
   module calls are rejected rather than executed with the wrong module state.
 - Dictionary keys are restricted to int/str/bool/None on restore
-  (`ValueRuntime.restoreDictionaryContents`).
+  (`ValueRuntime.restoreDictionaryContents`). The L2.8 adversarial evidence and
+  remaining module/checkpoint boundaries are recorded in
+  [pbc-v2-audit.md](pbc-v2-audit.md).
 
 ### 2.5 Host access restrictions
 

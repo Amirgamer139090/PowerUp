@@ -1,10 +1,12 @@
 # Language v2 — Bytecode Evolution (PBC v1.0 → v2)
 
 > **Status:** L0 audit + approved L2.5/L2.6 design + L2.7 Phase A runtime
-> foundation. **PBC v1.0 is frozen and remains readable.** The full architecture
-> and implementation boundary are in [pbc-v2-design.md](pbc-v2-design.md). V2
-> decoding/verification/execution is implemented for signatures and `CALL_V2`;
-> the normal compiler still emits v1.0, and no v1.0 opcode or layout is changed.
+> foundation + L2.8 independent audit/hardening. **PBC v1.0 is frozen and remains
+> readable.** The full architecture and implementation boundary are in
+> [pbc-v2-design.md](pbc-v2-design.md) and [pbc-v2-audit.md](pbc-v2-audit.md).
+> V2 decoding/verification/execution is implemented for signatures and
+> `CALL_V2`; the normal compiler still emits v1.0, and no v1.0 opcode or layout
+> is changed.
 
 ---
 
@@ -171,6 +173,9 @@ execution rejects unavailable ones as `UNSUPPORTED_OPCODE`/`UNSUPPORTED_FEATURE`
 - Compiler-wide V2 emission is not enabled. V2 checkpoint restore is rejected;
   V2 sessions cannot be checkpointed under checkpoint version 1. Foreign-module
   calls remain explicitly unavailable until a safe module loader exists.
+- L2.8 added adversarial container, signature, descriptor, call, GC, and
+  checkpoint coverage and fixed the confirmed cleanup and diagnostic-precedence
+  defects documented in [pbc-v2-audit.md](pbc-v2-audit.md).
 
 ## 4. Explicit non-goals for L0
 

@@ -86,7 +86,8 @@ gap is called out explicitly.
   `CALL_V2`, closure default arrays, and the centralized binder. The normal
   compiler still emits PBC v1.0 and does not lower the advanced source syntax;
   therefore the source-level feature remains **PARTIAL**, not IMPLEMENTED.
-  See [functions.md](functions.md) §6 and [pbc-v2-design.md](pbc-v2-design.md) §13.
+  See [functions.md](functions.md) §6, [pbc-v2-design.md](pbc-v2-design.md) §16,
+  and [pbc-v2-audit.md](pbc-v2-audit.md).
 - **Evidence:** `language/Parser.java` (`parseFunctionDefinition`,
   `parseLambda`), `language/ast/Ast.java` (`FunctionDefinition`,
   `LambdaExpression`), `compiler/CompilerEngine.java`,
@@ -305,7 +306,7 @@ gap is called out explicitly.
 
 Features are counted by their **strongest** classification; features that are
 partial on one axis and missing on another are listed once under their dominant
-status, with the split noted. *Updated through L2.7; the Functions row remains PARTIAL because V2 is not yet compiler-emitted.*
+status, with the split noted. *Updated through L2.8; the Functions row remains PARTIAL because V2 is not yet compiler-emitted.*
 
 | Classification | Count | Features |
 |---|---|---|

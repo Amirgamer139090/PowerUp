@@ -1192,20 +1192,37 @@ final class VmExecutionContext {
                 retained.put(slot, cell);
             }
         }
-        VmCaptureEnvironment parent = filterEnvironment(environment.parent(), cellsByFunction, depth + 1,
-                maximumDepth);
-        if (retained.isEmpty() && parent == null) {
-            return null;
-        }
-        accounting.checkAllocation(VmCaptureEnvironment.BYTES);
-        VmCaptureEnvironment result = new VmCaptureEnvironment(environment.functionId(), retained, parent);
-        accounting.objectAllocated(VmCaptureEnvironment.BYTES);
+        VmCaptureEnvironment parent = null;
+        VmCaptureEnvironment result = null;
+        boolean resultAllocated = false;
         try {
+            parent = filterEnvironment(environment.parent(), cellsByFunction, depth + 1, maximumDepth);
+            if (retained.isEmpty() && parent == null) {
+                return null;
+            }
+            accounting.checkAllocation(VmCaptureEnvironment.BYTES);
+            result = new VmCaptureEnvironment(environment.functionId(), retained, parent);
+            accounting.objectAllocated(VmCaptureEnvironment.BYTES);
+            resultAllocated = true;
             heap.registerAllocated(result, VmCaptureEnvironment.BYTES, false, result::collectReferences);
             return result;
         } catch (RuntimeException | Error error) {
-            accounting.objectReleased(VmCaptureEnvironment.BYTES);
+            if (resultAllocated) {
+                heap.unregister(result);
+                accounting.objectReleased(VmCaptureEnvironment.BYTES);
+            }
+            releaseCaptureEnvironmentChain(parent);
             throw error;
+        }
+    }
+
+    private void releaseCaptureEnvironmentChain(VmCaptureEnvironment environment) {
+        VmCaptureEnvironment current = environment;
+        while (current != null) {
+            VmCaptureEnvironment parent = current.parent();
+            heap.unregister(current);
+            accounting.objectReleased(VmCaptureEnvironment.BYTES);
+            current = parent;
         }
     }
 
@@ -1275,27 +1292,51 @@ final class VmExecutionContext {
             slots[index] = caller.stack().pop();
         }
         int cursor = 1;
-        List<Value> positional = new ArrayList<>();
-        List<VmCallArguments.Keyword> keywords = new ArrayList<>();
+        List<Value> positional = new ArrayList<>(descriptor.positionalCount());
         for (int index = 0; index < descriptor.positionalCount(); index++) {
             positional.add(slots[cursor++]);
         }
+        ListValue positionalExpansion = null;
         if (descriptor.expandPositional()) {
-            if (!(slots[cursor++] instanceof ListValue positionalExpansion)) {
+            if (!(slots[cursor] instanceof ListValue value)) {
                 throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR", "Positional expansion requires a list");
             }
-            checkExpansionSize(positionalExpansion.size(), maximum);
-            positional.addAll(positionalExpansion.elements());
+            positionalExpansion = value;
+            cursor++;
         }
+        List<VmCallArguments.Keyword> keywords = new ArrayList<>(descriptor.keywordCount());
         for (int index = 0; index < descriptor.keywordCount(); index++) {
             String name = callingModule.name(descriptor.keywordNameIndexes().get(index));
             keywords.add(new VmCallArguments.Keyword(name, slots[cursor++]));
         }
+        DictValue keywordExpansion = null;
         if (descriptor.expandKeyword()) {
-            if (!(slots[cursor++] instanceof DictValue keywordExpansion)) {
+            if (!(slots[cursor] instanceof DictValue value)) {
                 throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR", "Keyword expansion requires a dictionary");
             }
+            keywordExpansion = value;
+            cursor++;
+        }
+        if (cursor != slots.length) {
+            throw failure(VmExecutionStatus.INTERNAL_ERROR, "INTERNAL_ERROR", "Call descriptor layout is inconsistent");
+        }
+        if (positionalExpansion != null) {
+            checkExpansionSize(positionalExpansion.size(), maximum);
+        }
+        if (keywordExpansion != null) {
             checkExpansionSize(keywordExpansion.size(), maximum);
+        }
+        long normalizedCount = (long) positional.size() + keywords.size()
+                + (positionalExpansion == null ? 0 : positionalExpansion.size())
+                + (keywordExpansion == null ? 0 : keywordExpansion.size());
+        if (normalizedCount > maximum) {
+            throw failure(VmExecutionStatus.FAILED, "ARGUMENT_LIMIT_EXCEEDED",
+                    "Call argument count exceeds the execution limit");
+        }
+        if (positionalExpansion != null) {
+            positional.addAll(positionalExpansion.elements());
+        }
+        if (keywordExpansion != null) {
             for (dev.powerup.runtime.DictionaryEntry entry : keywordExpansion.entries()) {
                 if (!(entry.key() instanceof dev.powerup.runtime.StringValue string)) {
                     throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR",
@@ -1303,13 +1344,6 @@ final class VmExecutionContext {
                 }
                 keywords.add(new VmCallArguments.Keyword(string.value(), entry.value()));
             }
-        }
-        if (cursor != slots.length) {
-            throw failure(VmExecutionStatus.INTERNAL_ERROR, "INTERNAL_ERROR", "Call descriptor layout is inconsistent");
-        }
-        if ((long) positional.size() + keywords.size() > maximum) {
-            throw failure(VmExecutionStatus.FAILED, "ARGUMENT_LIMIT_EXCEEDED",
-                    "Call argument count exceeds the execution limit");
         }
         invokeCallable(caller, slots[0], VmCallArguments.of(positional, keywords));
     }

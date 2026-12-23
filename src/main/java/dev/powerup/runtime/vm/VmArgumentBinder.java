@@ -30,11 +30,11 @@ final class VmArgumentBinder {
     }
 
     private List<Value> bindLegacy(VmFunction function, VmCallArguments arguments) {
-        if (!arguments.keywords().isEmpty()) {
-            throw typeError("Legacy function does not accept keyword arguments");
-        }
         if (arguments.positional().size() != function.metadata().parameterCount()) {
             throw typeError("Function argument count does not match parameters");
+        }
+        if (!arguments.keywords().isEmpty()) {
+            throw typeError("Legacy function does not accept keyword arguments");
         }
         return List.copyOf(arguments.positional());
     }

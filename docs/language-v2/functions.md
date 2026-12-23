@@ -3,8 +3,9 @@
 > **Status:** Lambda expressions, first-class functions, higher-order functions,
 > closures, and composition are implemented and tested (L2). L2.7 adds verified
 > PBC v2 runtime support for defaults, keyword arguments, `*args`, and
-> `**kwargs`; the normal source compiler still emits PBC v1.0, so those syntax
-> features remain deferred at the frontend (see §6).
+> `**kwargs`; L2.8 independently audits and hardens that runtime. The normal
+> source compiler still emits PBC v1.0, so those syntax features remain deferred
+> at the frontend (see §6).
 
 ---
 
@@ -257,12 +258,18 @@ records. The runtime supports:
   convention is added later.
 
 The binder enforces parameter, argument, collection, memory, call-depth, and
-recursion limits before guest variadic collections are allocated. Expansion
-copies are bounded before temporary host-side lists or dictionaries are created.
+recursion limits before guest variadic collections are allocated. L2.8 also
+checks the complete normalized argument count before expansion copies or
+keyword-key validation, so resource-limit diagnostics are deterministic. The
+legacy adapter reports positional arity before keyword-convention errors.
+Failed nested capture construction releases every partially allocated parent
+environment.
 
 **Limitations:** the compiler does not emit V2 or lower the advanced source
 syntax yet. A closure records its defining module, but foreign-module invocation
 is rejected with `MODULE_IMPORT_UNAVAILABLE` until a safe module loader and
-per-module state/initialization design exists. V2 checkpointing is refused with
+per-module state/initialization design exists. Same-container legacy/V2 adapter
+paths do not imply cross-module support. V2 checkpointing is refused with
 `CHECKPOINT_NOT_ELIGIBLE`; V1 checkpoint behavior is unchanged. See
-[pbc-v2-design.md](pbc-v2-design.md) §13 for the implementation boundary.
+[pbc-v2-design.md](pbc-v2-design.md) §16 and [pbc-v2-audit.md](pbc-v2-audit.md)
+for the implementation boundary and future loader contract.

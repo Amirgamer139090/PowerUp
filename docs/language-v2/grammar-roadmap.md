@@ -1,8 +1,9 @@
 # Language v2 — Grammar Roadmap
 
-> **Status:** grammar audit with L2.7 runtime-status notes. The parser and normal
-> compiler have not been migrated for advanced V2 argument syntax; L2.7 changes
-> only verified V2 runtime support. Evidence: [feature-matrix.md](feature-matrix.md).
+> **Status:** grammar audit with L2.7/L2.8 runtime-status notes. The parser and
+> normal compiler have not been migrated for advanced V2 argument syntax; L2.7
+> added verified V2 runtime support and L2.8 hardened it without frontend
+> changes. Evidence: [feature-matrix.md](feature-matrix.md).
 
 ---
 
