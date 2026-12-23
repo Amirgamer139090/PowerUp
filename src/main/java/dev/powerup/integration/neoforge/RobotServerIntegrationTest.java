@@ -148,7 +148,8 @@ public final class RobotServerIntegrationTest {
         }
         boolean passed = true;
         passed &= check(lines, ComputerBlocks.computerBlock().getTicker(level, level.getBlockState(base),
-                ComputerBlocks.computerBlockEntityType()) != null, "computer block registers a server ticker");
+                ComputerBlocks.computerBlockEntityType()) == null,
+                "computer block leaves ticking to the central computer runtime (no double tick)");
         List<String> ownedIds = new ArrayList<>();
         String unownedId = null;
         for (Direction direction : Direction.values()) {

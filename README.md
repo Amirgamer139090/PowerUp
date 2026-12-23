@@ -51,5 +51,7 @@ CI=true ./gradlew test
 - [Robot programming](docs/runtime/robot-programming.md) — M31 assignment workflow, guest API signatures, movement/behavior limits, persistence, security, Blueprint nodes, and the deferred NeoForge translation integration
 - [Blueprint editor](docs/blueprint-editor.md) — visual editing, ownership, network trust, `BPG1` persistence, draft/compile behavior, and verification limits
 - [Gameplay guide](docs/gameplay-guide.md) — survival recipes and progression, device interaction, automation examples, and known limitations
+- [Performance benchmarks](docs/performance-benchmarks.md) — microbenchmark and real-server stress methodology, baselines, scalability fixes, and optimization notes
+- [Balancing reference](docs/balancing-reference.md) — robot hardware comparison, machine throughput, energy economy, and recipe progression review
 
 The runtime documents distinguish implemented foundations from design specifications. Guest device calls use the existing capability-checked `powerup` APIs. The Blueprint editor and computer terminal are implemented at the contract and compilation level; no in-game UI verification has been performed.

@@ -59,7 +59,8 @@ public final class ComputerServerRuntime {
         ServerComputers computers = SERVERS.computeIfAbsent(server, ignored -> new ServerComputers());
         for (ComputerBlockEntity existing : computers.computers) {
             if (existing == computer) {
-                return registerNetwork(computers, computer);
+                registerNetwork(computers, computer);
+                return true;
             }
             if (existing.deviceId().equals(computer.deviceId())) {
                 return false;
@@ -67,10 +68,7 @@ public final class ComputerServerRuntime {
         }
         computers.computers.add(computer);
         computers.computers.sort(Comparator.comparing(entity -> entity.deviceId().value()));
-        if (!registerNetwork(computers, computer)) {
-            computers.computers.remove(computer);
-            return false;
-        }
+        registerNetwork(computers, computer);
         return true;
     }
 
@@ -104,25 +102,24 @@ public final class ComputerServerRuntime {
         return new ComputerNetworkService(computers.networks, scope(computer.getLevel()), computer.deviceId());
     }
 
-    private static boolean registerNetwork(ServerComputers computers, ComputerBlockEntity computer) {
+    private static void registerNetwork(ServerComputers computers, ComputerBlockEntity computer) {
         if (!computer.hardware().supportedCapabilities().contains(Capability.NETWORK)) {
-            return true;
+            return;
         }
-        NetworkScope scope = null;
+        NetworkScope scope = scope(computer.getLevel());
         try {
-            scope = scope(computer.getLevel());
             computers.networks.registerNode(scope, computer.deviceId(), position(computer.getBlockPos()),
                     computer.hardware().toDeviceResourceProfile(), true);
             computers.networks.setNodeAvailable(scope, computer.deviceId(), computer.networkAvailable());
+        } catch (RuntimeException error) {
+            // A full bounded scope or a position conflict only disables wired
+            // networking for this computer; the device itself keeps ticking.
+        }
+        try {
             WirelessServerRuntime.registerEndpoint(computer.getLevel(), computer.deviceId(), 1,
                     computer.wirelessChannel(), computer.getBlockPos());
-            return true;
         } catch (RuntimeException error) {
-            if (scope != null) {
-                computers.networks.removeNode(scope, computer.deviceId());
-            }
-            WirelessServerRuntime.removeEndpoint(computer.getLevel(), computer.deviceId());
-            return false;
+            // A full bounded wireless registry only disables wireless links.
         }
     }
 
