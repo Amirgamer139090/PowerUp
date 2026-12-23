@@ -135,15 +135,6 @@ final class VmGeneratorRuntime {
             throw generatorLimit("Generator nesting limit is exhausted");
         }
 
-        GuestExceptionValue closeException = null;
-        if (mode == Mode.CLOSE) {
-            if (generator.suspendedOrigin() == null) {
-                throw context.failure(VmExecutionStatus.INTERNAL_ERROR, "INTERNAL_ERROR",
-                        "Suspended generator has no yield origin");
-            }
-            closeException = context.runtime().controlException(GuestExceptionType.GENERATOR_EXIT, "Generator closed");
-        }
-
         boolean resuming = generator.state() == VmGenerator.State.SUSPENDED;
         VmClosure closure = generator.closure();
         if (closure == null) {
@@ -153,6 +144,15 @@ final class VmGeneratorRuntime {
         VmFunction function = closure.moduleView().function(closure.functionId());
         context.checkGeneratorCallDepth();
         context.checkGeneratorRecursion(closure);
+        GuestExceptionValue closeException = null;
+        if (mode == Mode.CLOSE) {
+            if (generator.suspendedOrigin() == null) {
+                throw context.failure(VmExecutionStatus.INTERNAL_ERROR, "INTERNAL_ERROR",
+                        "Suspended generator has no yield origin");
+            }
+            closeException = context.runtime().controlException(GuestExceptionType.GENERATOR_EXIT, "Generator closed");
+        }
+
         if (resuming) {
             suspendedGenerators--;
             for (VmFrame frame : generator.frames()) {
@@ -196,7 +196,6 @@ final class VmGeneratorRuntime {
             throw context.failure(VmExecutionStatus.INTERNAL_ERROR, "INTERNAL_ERROR",
                     "Generator yield has no active driver");
         }
-        Value value = frame.stack().pop();
         if (driver.mode == Mode.CLOSE) {
             throw context.hardFailure(VmExecutionStatus.FAILED, "RUNTIME_ERROR", "Generator yielded during close");
         }
@@ -204,7 +203,16 @@ final class VmGeneratorRuntime {
             throw generatorLimit("Suspended generator limit is exhausted");
         }
         validateAttachedFrames(driver);
-        driver.generator.suspendedOrigin(context.origin(frame));
+        VmFrame caller = callerFrame(driver);
+        if (caller == null) {
+            throw context.failure(VmExecutionStatus.INTERNAL_ERROR, "INTERNAL_ERROR",
+                    "Generator caller frame is missing");
+        }
+        caller.stack().checkPushCapacity();
+        Value value = frame.stack().pop();
+        VmExceptionOrigin origin = context.origin(frame);
+        context.reconcileNormal(frame, context.currentInstruction(), context.currentNextIndex());
+        driver.generator.suspendedOrigin(origin);
         for (VmFrame attached : driver.generator.frames()) {
             context.deactivateFrame(attached);
         }
@@ -212,11 +220,18 @@ final class VmGeneratorRuntime {
         driver.generator.state(VmGenerator.State.SUSPENDED);
         suspendedGenerators++;
         drivers.pop();
-        VmFrame caller = context.callStack().peek();
         caller.stack().push(value);
         context.reconcileNormal(caller, driver.callerInstruction, driver.callerNextIndex);
         context.markGeneratorTransition();
         return true;
+    }
+
+    void validateReturn(VmFrame frame, Value result) {
+        GeneratorDriver driver = currentDriver(frame);
+        if (driver != null && !(result instanceof NoneValue)) {
+            throw context.hardFailure(VmExecutionStatus.FAILED, "RUNTIME_ERROR",
+                    "Generator return values must be None");
+        }
     }
 
     boolean completeReturn(VmFrame frame, Value result) {
@@ -224,10 +239,7 @@ final class VmGeneratorRuntime {
         if (driver == null) {
             return false;
         }
-        if (!(result instanceof NoneValue)) {
-            throw context.failure(VmExecutionStatus.FAILED, "RUNTIME_ERROR",
-                    "Generator return values must be None");
-        }
+        validateReturn(frame, result);
         validateAttachedFrames(driver);
         context.callStack().pop();
         context.deactivateFrame(frame);
@@ -368,6 +380,18 @@ final class VmGeneratorRuntime {
             return null;
         }
         return driver;
+    }
+
+    private VmFrame callerFrame(GeneratorDriver driver) {
+        int target = context.callStack().size() - driver.callerDepth;
+        int index = 0;
+        for (VmFrame frame : context.callStack()) {
+            if (index == target) {
+                return frame;
+            }
+            index++;
+        }
+        return null;
     }
 
     private void validateAttachedFrames(GeneratorDriver driver) {

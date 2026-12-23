@@ -129,15 +129,19 @@ and executes from the first body instruction.
 At `yield expression`:
 
 1. Evaluate the expression in the current frame.
-2. Pop the value from the generator frame's operand stack.
-3. Save the frame at the next instruction, with the post-pop stack height.
-4. Detach the generator's private invocation frames from the active driver.
-5. Transition to `SUSPENDED` and return the value to the caller of `next()` or
+2. Preflight the caller's operand-stack capacity before changing generator
+   state or frame ownership.
+3. Pop the value from the generator frame's operand stack.
+4. Save the frame at the next instruction, with the post-pop stack height.
+5. Detach the generator's private invocation frames from the active driver.
+6. Transition to `SUSPENDED` and return the value to the caller of `next()` or
    `FOR_ITER`.
 
 The value is transferred to the caller; it is not left hidden on the suspended
 stack and is not retained as a permanent “last yield” root. The caller's operand
-stack or host result owns it after the operation returns.
+stack or host result owns it after the operation returns. If the caller cannot
+accept the value, the transfer fails before suspension; the active driver is
+cleaned up and no suspended generator or suspended-count entry is left behind.
 
 A later `next(generator)` transitions `SUSPENDED -> RUNNING`, reattaches the same
 frames, clears the active-resume flag, and continues at the saved next
@@ -157,10 +161,11 @@ A generator completes when its body returns after required `finally` cleanup:
 - Source-level `return expression` in a generator is rejected by the frontend
   while the owner’s non-`None` completion-value restriction is active.
 - For verified V2 modules, including source-compiled generator modules, the
-  runtime also rejects a non-`None` return with a guest `RUNTIME_ERROR`
+  runtime also rejects a non-`None` return with a hard guest `RUNTIME_ERROR`
   (`Generator return values must be None`) and transitions the generator to
-  `FAILED`. The verifier does not yet statically prove this restriction for
-  every possible control-flow path.
+  `FAILED`. This guard cannot be caught or hidden by an ordinary handler or a
+  `finally` cleanup. The verifier does not yet statically prove this restriction
+  for every possible control-flow path.
 - Completion releases the invocation frames and transitions to `COMPLETED`.
 - The next `next()` raises normal `StopIteration`; `for` treats that as normal
   loop termination and ignores the completion value.
@@ -258,6 +263,11 @@ in their normal nested order:
 
 - successful cleanup releases all frames and transitions to `CLOSED`;
 - a cleanup exception transitions to `FAILED` and propagates that exception;
+- if close arrives at a protected-region boundary, the required `finally` region
+  is retained and runs before the close completes;
+- if close arrives while a `finally` region is already running, its pending
+  action is replaced by `GeneratorExit`; cleanup continues and its exception or
+  yield cannot be silently discarded;
 - a `YIELD_VALUE` during close is a hard VM failure with a guest-visible
   `RuntimeError` diagnostic, transitions to `FAILED`, and cannot be suppressed by
   an ordinary `except` handler;
@@ -333,9 +343,10 @@ generator calls are allowed.
 | Device state | A yield is allowed only at the same safe-point standard as checkpointing: no ambiguous in-flight device side effect may be hidden. |
 
 Before detaching frames, the runtime checks driver/frame ownership, attached
-frame count, and frame membership against the active call stack. The verified
-module supplies the instruction and exception metadata used by the existing VM.
-A mismatch fails closed rather than publishing a partially initialized suspended
+frame count, frame membership against the active call stack, and the caller's
+remaining operand-stack capacity. The verified module supplies the instruction
+and exception metadata used by the existing VM. A mismatch or failed transfer
+preflight fails closed rather than publishing a partially initialized suspended
 generator. Persistent resume-map validation and cross-module state validation
 remain future checkpoint/module-loader work.
 
@@ -374,8 +385,10 @@ mechanisms that share safe-point and budget infrastructure.
   cleanup but cannot be suppressed by ordinary handlers. Cleanup failures and
   yields during close follow the deterministic `FAILED` rules in §3.3.
 - **Failure cleanup:** every active frame, operand slot, exception region, cell,
-  and capture-environment charge is released exactly once. No frame remains
-  attached to two owners and no host exception object becomes a guest value.
+  and capture-environment charge is released exactly once. A failed yield
+  transfer rolls back driver/suspension accounting before it can become visible
+  as a suspended generator. No frame remains attached to two owners and no host
+  exception object becomes a guest value.
 
 A generator must never be left half-unwound. If cleanup itself cannot complete
 safely, the runtime fails the invocation and releases the remaining VM-owned
@@ -577,8 +590,9 @@ generator levels are implemented as `MAX_SUSPENDED_GENERATORS` and
 `MAX_GENERATOR_DEPTH` in `VmGeneratorRuntime`. The total suspended frame bytes
 remain constrained by `maxMemoryBytes`; active frame depth continues to use
 `maxCallDepth`. Allocation and resume paths enforce the limits before creating
-objects or attaching frames, and violations surface as deterministic guest
-`RUNTIME_ERROR` diagnostics.
+objects or attaching frames, including checking call depth and recursion before
+allocating the internal `GeneratorExit` used by `close()`. Violations surface as
+deterministic guest `RUNTIME_ERROR` diagnostics.
 
 Async/await may later build on generator suspension, but it must retain a separate
 task model and must not confuse a yielded iterator value with a scheduled task
@@ -611,9 +625,9 @@ operation, never a RAM-saving side effect of suspension.
 
 ## 11. Testing strategy
 
-The focused suites include 27 `GeneratorRuntimeTest` tests and 19
+The focused suites include 32 `GeneratorRuntimeTest` tests and 20
 `GeneratorSourceIntegrationTest` tests, plus frontend and verifier coverage. The
-complete JDK-only suite passes 924 tests. The table below records the full target
+complete JDK-only suite passes 930 tests. The table below records the full target
 matrix; persistent checkpoint restoration and cross-module execution remain
 future acceptance work.
 
@@ -676,8 +690,19 @@ The approved constraints applied by the runtime foundation are:
 6. Generators remain restricted to their current execution context until a
    module loader exists.
 
-Remaining implementation gates are optional checkpoint extension, cross-module
-execution, stronger static verifier proofs, and the remaining Stage 3 acceptance
-criteria. A future feature-bit allocation, non-`None` completion payload,
+Remaining future gates are optional checkpoint extension, cross-module
+execution, and stronger static verifier proofs. Checkpoint restoration and
+cross-module execution are outside Stage 3 acceptance; static proof remains a
+non-blocking hardening opportunity because the runtime rejects unsafe states and
+fails closed. A future feature-bit allocation, non-`None` completion payload,
 cross-module execution, or checkpoint restoration requires a separate owner
 decision; none is inferred from the source-to-VM implementation.
+
+The final Stage 3 audit added runtime hardening and regression coverage for five
+boundary conditions: non-`None` returns cannot be hidden by `finally`, yields at
+protected-region boundaries preserve normal cleanup, close at those boundaries
+runs cleanup, caller stack-capacity failures cannot leave suspended generators,
+and rejected close operations check limits before allocating `GeneratorExit`.
+These changes preserve the approved language semantics and PBC formats; they do
+not implement checkpoint restoration, a module loader, async generators, `yield
+from`, send/throw channels, or generator expressions.

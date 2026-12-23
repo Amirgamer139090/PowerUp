@@ -7,7 +7,9 @@
 > V2 fixtures and source tests execute lazy generators, suspension, iteration,
 > close, GC, scheduler integration, and limits. Compiler-wide V2 emission for
 > other features, cross-module loading, and V2 checkpoint restore remain gated
-> follow-up work. Stage 3 is not complete.
+> follow-up work. The Stage 3 final acceptance audit is **CONDITIONALLY ACCEPTED**
+> after targeted hardening; the remaining limitations are explicitly non-blocking
+> for this stage and are documented in [generators.md](generators.md).
 
 ---
 
@@ -213,8 +215,10 @@ objects, and cross-module generator execution remain later, separately specified
 features. The L3.5 source-to-VM path is implemented for generator-containing
 modules; L3.6 checkpoint extension has not started. The L3.2–L3.4 runtime
 foundation is implemented for verified V2 fixtures and source-compiled generator
-modules, while checkpoint, cross-module, and stronger static-proof acceptance
-work remains. Each implementation stage must include positive, negative,
+modules. Checkpoint restoration, cross-module execution, and stronger static
+proofs remain future hardening work; the first two are outside Stage 3 acceptance,
+and the runtime fails closed where a complete static proof is unavailable. Each
+implementation stage must include positive, negative,
 boundary, resource-limit, security, and determinism tests; no stage is complete
 on syntax alone.
 

@@ -137,7 +137,15 @@ Any new host capability (e.g. a new device API, file access, network) must:
 - Generator resumes share the owning context's instruction, memory, call-depth,
   recursion, and capability limits. The runtime enforces 64 suspended generators
   and 64 nested generator drivers before allocation/attachment; there is no
-  unlimited-generator mode.
+  unlimited-generator mode. Call-depth and recursion checks also precede
+  allocation of the internal `GeneratorExit` used by `close()`.
+- Yield transfer preflights the caller's operand-stack capacity before popping
+  the value or detaching generator frames. A failed transfer cleans up the active
+  driver and leaves no suspended generator or stale suspended-count entry.
+- Non-`None` generator returns are hard `RUNTIME_ERROR` failures, not catchable
+  guest control flow; they cannot be hidden by an ordinary handler or `finally`.
+  Close at protected-region/finally boundaries preserves required cleanup and
+  pending-action semantics.
 - `ManagedHeap` cleanup callbacks perform resource-only teardown for unreachable
   generator and frame allocations. GC never executes guest `finally` suites or
   arbitrary guest code; explicit `close()` is the guest-cleanup operation.

@@ -822,6 +822,17 @@ final class VmExecutionContext {
                 VmExceptionRegion region = regions.get(index);
                 if (region.state() == VmExceptionRegion.State.FINALLY_RUNNING) {
                     GuestExceptionValue previous = region.pendingException();
+                    if (exception.type() == GuestExceptionType.GENERATOR_EXIT) {
+                        if (previous != null && previous != exception && exception.context().isEmpty()) {
+                            exception = runtime.contextualize(exception, previous);
+                        }
+                        region.pending(VmExceptionRegion.Pending.EXCEPTION);
+                        region.pendingException(exception);
+                        region.pendingOrigin(origin);
+                        region.pendingReturn(null);
+                        region.pendingTarget(-1);
+                        return;
+                    }
                     removeExceptionRegion(frame, region);
                     if (previous != null && previous != exception && exception.context().isEmpty()) {
                         exception = runtime.contextualize(exception, previous);
@@ -1601,6 +1612,7 @@ final class VmExecutionContext {
             dispatchException(cancellationException, origin(frame));
             return;
         }
+        generators.validateReturn(frame, result);
         while (true) {
             ArrayList<VmExceptionRegion> regions = new ArrayList<>(frame.exceptionRegions());
             boolean changed = false;

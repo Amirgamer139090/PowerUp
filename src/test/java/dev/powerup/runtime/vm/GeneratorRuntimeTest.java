@@ -402,6 +402,49 @@ class GeneratorRuntimeTest {
     }
 
     @Test
+    void callerStackLimitDoesNotLeaveSuspendedGenerator() {
+        List<PbcModule.Text> names = PbcV2Fixtures.names("f", "g");
+        List<PbcModule.GlobalSlot> globals = new ArrayList<>(List.of(global(names, "f"), global(names, "g")));
+        sortGlobals(globals);
+        int f = globalIndex(globals, "f", names);
+        int g = globalIndex(globals, "g", names);
+        List<Instruction> code = new ArrayList<>(List.of(
+                PbcV2Fixtures.ins(PbcOpcode.MAKE_FUNCTION, 1),
+                PbcV2Fixtures.ins(PbcOpcode.STORE_GLOBAL, f),
+                PbcV2Fixtures.ins(PbcOpcode.LOAD_GLOBAL, f),
+                PbcV2Fixtures.ins(PbcOpcode.CALL, 0),
+                PbcV2Fixtures.ins(PbcOpcode.STORE_GLOBAL, g),
+                PbcV2Fixtures.ins(PbcOpcode.LOAD_GLOBAL, g),
+                PbcV2Fixtures.ins(PbcOpcode.GET_ITER),
+                PbcV2Fixtures.ins(PbcOpcode.FOR_ITER, 0),
+                PbcV2Fixtures.ins(PbcOpcode.POP),
+                PbcV2Fixtures.ins(PbcOpcode.JUMP, 0),
+                PbcV2Fixtures.ins(PbcOpcode.HALT)));
+        link(code, 7, 10);
+        link(code, 9, 7);
+        FunctionSpec generator = generator(names, "f", PbcV2Fixtures.code(
+                PbcV2Fixtures.ins(PbcOpcode.LOAD_CONST, 0),
+                PbcV2Fixtures.ins(PbcOpcode.YIELD_VALUE),
+                PbcV2Fixtures.ins(PbcOpcode.LOAD_NONE),
+                PbcV2Fixtures.ins(PbcOpcode.RETURN)));
+        PbcModule module = module(names, PbcV2Fixtures.integers(1), code, globals, List.of(), generator);
+        VmExecutionProfile profile = new VmExecutionProfile(PbcVerificationProfile.defaults(), 100_000, 64, 1,
+                4_194_304, 1_000_000, 64);
+        VmExecutionSession session = VirtualMachine.createSession(module, profile).sessionOrThrow();
+        VmExecutionContext context = session.context();
+
+        VmExecutionSlice slice = session.runSlice(1_000);
+
+        assertEquals(VmSliceStatus.FAILED, slice.status());
+        assertEquals(0, context.generatorDepth());
+        assertEquals(0, context.suspendedGeneratorCount());
+        assertEquals(VmGenerator.State.FAILED,
+                ((VmGenerator) session.globalsSnapshot().get("g")).state());
+        session.release();
+        context.heap().validate();
+    }
+
+    @Test
     void schedulerYieldPausesRunningGeneratorWithoutSuspendingIt() {
         List<PbcModule.Text> names = PbcV2Fixtures.names("f", "g", "first", "second", "next");
         List<PbcModule.GlobalSlot> globals = new ArrayList<>(List.of(global(names, "f"), global(names, "g"),
@@ -805,6 +848,192 @@ class GeneratorRuntimeTest {
         assertEquals(VmExecutionStatus.FAILED, result.status());
         assertEquals("RUNTIME_ERROR", result.diagnostics().get(0).code());
         assertTrue(result.diagnostics().get(0).message().contains("return values must be None"));
+        assertEquals(VmGenerator.State.FAILED, ((VmGenerator) result.globals().get("g")).state());
+    }
+
+    @Test
+    void nonNoneGeneratorReturnCannotBeCaughtInsideGenerator() {
+        List<PbcModule.Text> names = PbcV2Fixtures.names("f", "g", "first", "next", "RuntimeError");
+        List<PbcModule.GlobalSlot> globals = new ArrayList<>(List.of(global(names, "f"), global(names, "g"),
+                global(names, "first")));
+        sortGlobals(globals);
+        int f = globalIndex(globals, "f", names);
+        int g = globalIndex(globals, "g", names);
+        List<Instruction> code = new ArrayList<>(List.of(
+                PbcV2Fixtures.ins(PbcOpcode.MAKE_FUNCTION, 1),
+                PbcV2Fixtures.ins(PbcOpcode.STORE_GLOBAL, f),
+                PbcV2Fixtures.ins(PbcOpcode.LOAD_GLOBAL, f),
+                PbcV2Fixtures.ins(PbcOpcode.CALL, 0),
+                PbcV2Fixtures.ins(PbcOpcode.STORE_GLOBAL, g)));
+        code.addAll(nextCall(names, globals, "first"));
+        code.add(PbcV2Fixtures.ins(PbcOpcode.HALT));
+        List<Instruction> generatorCode = List.of(
+                PbcV2Fixtures.ins(PbcOpcode.SETUP_EXCEPT, 0),
+                PbcV2Fixtures.ins(PbcOpcode.LOAD_CONST, PbcV2Fixtures.constantIndex(
+                        PbcV2Fixtures.integers(1, 2), 1)),
+                PbcV2Fixtures.ins(PbcOpcode.RETURN),
+                PbcV2Fixtures.ins(PbcOpcode.POP),
+                PbcV2Fixtures.ins(PbcOpcode.LOAD_CONST, PbcV2Fixtures.constantIndex(
+                        PbcV2Fixtures.integers(1, 2), 2)),
+                PbcV2Fixtures.ins(PbcOpcode.YIELD_VALUE),
+                PbcV2Fixtures.ins(PbcOpcode.LOAD_NONE),
+                PbcV2Fixtures.ins(PbcOpcode.RETURN));
+        long base = code.stream().mapToInt(instruction -> 1 + instruction.opcode().operandBytes()).sum();
+        PbcModule.ExceptionRecord exception = new PbcModule.ExceptionRecord(1, 0,
+                base + offset(generatorCode, 0), offset(generatorCode, 3) - offset(generatorCode, 0),
+                base + offset(generatorCode, 3), PbcV2Fixtures.NO_NAME,
+                PbcV2Fixtures.nameIndex(names, "RuntimeError"), 0);
+        FunctionSpec generator = generator(names, "f", PbcV2Fixtures.code(generatorCode.toArray(Instruction[]::new)));
+        PbcModule module = moduleWithExceptionsAndMaxStacks(names, PbcV2Fixtures.integers(1, 2), code, globals,
+                List.of(builtin(names, "next")), List.of(exception), List.of(2L, 1L), generator);
+
+        VmExecutionResult result = VirtualMachine.execute(module);
+
+        assertEquals(VmExecutionStatus.FAILED, result.status(), result.diagnostics().toString());
+        assertEquals("RUNTIME_ERROR", result.diagnostics().get(0).code());
+        assertEquals(VmGenerator.State.FAILED, ((VmGenerator) result.globals().get("g")).state());
+    }
+
+    @Test
+    void nonNoneGeneratorReturnCannotBeHiddenByFinally() {
+        List<PbcModule.Text> names = PbcV2Fixtures.names("f", "g", "first", "next");
+        List<PbcModule.GlobalSlot> globals = new ArrayList<>(List.of(global(names, "f"), global(names, "g"),
+                global(names, "first")));
+        sortGlobals(globals);
+        int f = globalIndex(globals, "f", names);
+        int g = globalIndex(globals, "g", names);
+        List<Instruction> code = new ArrayList<>(List.of(
+                PbcV2Fixtures.ins(PbcOpcode.MAKE_FUNCTION, 1),
+                PbcV2Fixtures.ins(PbcOpcode.STORE_GLOBAL, f),
+                PbcV2Fixtures.ins(PbcOpcode.LOAD_GLOBAL, f),
+                PbcV2Fixtures.ins(PbcOpcode.CALL, 0),
+                PbcV2Fixtures.ins(PbcOpcode.STORE_GLOBAL, g)));
+        code.addAll(nextCall(names, globals, "first"));
+        code.add(PbcV2Fixtures.ins(PbcOpcode.HALT));
+        List<Instruction> generatorCode = new ArrayList<>(List.of(
+                PbcV2Fixtures.ins(PbcOpcode.SETUP_FINALLY, 0),
+                PbcV2Fixtures.ins(PbcOpcode.LOAD_CONST, PbcV2Fixtures.constantIndex(
+                        PbcV2Fixtures.integers(1, 2), 1)),
+                PbcV2Fixtures.ins(PbcOpcode.RETURN),
+                PbcV2Fixtures.ins(PbcOpcode.LOAD_CONST, PbcV2Fixtures.constantIndex(
+                        PbcV2Fixtures.integers(1, 2), 1)),
+                PbcV2Fixtures.ins(PbcOpcode.JUMP_IF_FALSE, 0),
+                PbcV2Fixtures.ins(PbcOpcode.LOAD_NONE),
+                PbcV2Fixtures.ins(PbcOpcode.RETURN),
+                PbcV2Fixtures.ins(PbcOpcode.END_FINALLY),
+                PbcV2Fixtures.ins(PbcOpcode.LOAD_CONST, PbcV2Fixtures.constantIndex(
+                        PbcV2Fixtures.integers(1, 2), 2)),
+                PbcV2Fixtures.ins(PbcOpcode.YIELD_VALUE),
+                PbcV2Fixtures.ins(PbcOpcode.LOAD_NONE),
+                PbcV2Fixtures.ins(PbcOpcode.RETURN)));
+        link(generatorCode, 4, 7);
+        long base = code.stream().mapToInt(instruction -> 1 + instruction.opcode().operandBytes()).sum();
+        PbcModule.ExceptionRecord exception = new PbcModule.ExceptionRecord(1, 1,
+                base + offset(generatorCode, 0), offset(generatorCode, 3) - offset(generatorCode, 0),
+                base + offset(generatorCode, 3), base + offset(generatorCode, 8), PbcV2Fixtures.NO_NAME, 0);
+        FunctionSpec generator = generator(names, "f", PbcV2Fixtures.code(generatorCode.toArray(Instruction[]::new)));
+        PbcModule module = moduleWithExceptionsAndMaxStacks(names, PbcV2Fixtures.integers(1, 2), code, globals,
+                List.of(builtin(names, "next")), List.of(exception), List.of(2L, 1L), generator);
+
+        VmExecutionResult result = VirtualMachine.execute(module);
+
+        assertEquals(VmExecutionStatus.FAILED, result.status(), result.diagnostics().toString());
+        assertEquals("RUNTIME_ERROR", result.diagnostics().get(0).code());
+        assertEquals(VmGenerator.State.FAILED, ((VmGenerator) result.globals().get("g")).state());
+    }
+
+    @Test
+    void yieldAtProtectedRegionEndResumesFinally() {
+        List<PbcModule.Text> names = PbcV2Fixtures.names("f", "g", "first", "second", "next");
+        List<PbcModule.GlobalSlot> globals = new ArrayList<>(List.of(global(names, "f"), global(names, "g"),
+                global(names, "first"), global(names, "second")));
+        sortGlobals(globals);
+        int f = globalIndex(globals, "f", names);
+        int g = globalIndex(globals, "g", names);
+        List<Instruction> code = new ArrayList<>(List.of(
+                PbcV2Fixtures.ins(PbcOpcode.MAKE_FUNCTION, 1),
+                PbcV2Fixtures.ins(PbcOpcode.STORE_GLOBAL, f),
+                PbcV2Fixtures.ins(PbcOpcode.LOAD_GLOBAL, f),
+                PbcV2Fixtures.ins(PbcOpcode.CALL, 0),
+                PbcV2Fixtures.ins(PbcOpcode.STORE_GLOBAL, g)));
+        code.addAll(nextCall(names, globals, "first"));
+        code.addAll(nextCall(names, globals, "second"));
+        code.add(PbcV2Fixtures.ins(PbcOpcode.HALT));
+        List<Instruction> generatorCode = List.of(
+                PbcV2Fixtures.ins(PbcOpcode.SETUP_FINALLY, 0),
+                PbcV2Fixtures.ins(PbcOpcode.LOAD_NONE),
+                PbcV2Fixtures.ins(PbcOpcode.YIELD_VALUE),
+                PbcV2Fixtures.ins(PbcOpcode.END_FINALLY),
+                PbcV2Fixtures.ins(PbcOpcode.LOAD_NONE),
+                PbcV2Fixtures.ins(PbcOpcode.RETURN));
+        long base = code.stream().mapToInt(instruction -> 1 + instruction.opcode().operandBytes()).sum();
+        PbcModule.ExceptionRecord exception = new PbcModule.ExceptionRecord(1, 1,
+                base + offset(generatorCode, 0), offset(generatorCode, 3) - offset(generatorCode, 0),
+                base + offset(generatorCode, 3), base + offset(generatorCode, 4), PbcV2Fixtures.NO_NAME, 0);
+        FunctionSpec generator = generator(names, "f", PbcV2Fixtures.code(generatorCode.toArray(Instruction[]::new)));
+        PbcModule module = moduleWithExceptionsAndMaxStacks(names, List.of(), code, globals,
+                List.of(builtin(names, "next")), List.of(exception), List.of(2L, 1L), generator);
+
+        VmExecutionResult result = VirtualMachine.execute(module);
+
+        assertEquals(VmExecutionStatus.FAILED, result.status(), result.diagnostics().toString());
+        assertEquals("STOP_ITERATION", result.diagnostics().get(0).code());
+        assertInstanceOf(NoneValue.class, result.globals().get("first"));
+        assertEquals(VmGenerator.State.COMPLETED, ((VmGenerator) result.globals().get("g")).state());
+    }
+
+    @Test
+    void closeAtProtectedRegionEndRunsFinally() {
+        List<PbcModule.Text> names = PbcV2Fixtures.names("f", "g", "first", "closed", "next", "close");
+        List<PbcModule.GlobalSlot> globals = new ArrayList<>(List.of(global(names, "f"), global(names, "g"),
+                global(names, "first"), global(names, "closed")));
+        sortGlobals(globals);
+        int f = globalIndex(globals, "f", names);
+        int g = globalIndex(globals, "g", names);
+        List<PbcModule.BuiltinSlot> builtins = new ArrayList<>(List.of(builtin(names, "next"), builtin(names, "close")));
+        builtins.sort((left, right) -> Long.compare(left.nameIndex(), right.nameIndex()));
+        int nextBuiltin = builtinIndex(builtins, "next", names);
+        int closeBuiltin = builtinIndex(builtins, "close", names);
+        List<Instruction> code = new ArrayList<>(List.of(
+                PbcV2Fixtures.ins(PbcOpcode.MAKE_FUNCTION, 1),
+                PbcV2Fixtures.ins(PbcOpcode.STORE_GLOBAL, f),
+                PbcV2Fixtures.ins(PbcOpcode.LOAD_GLOBAL, f),
+                PbcV2Fixtures.ins(PbcOpcode.CALL, 0),
+                PbcV2Fixtures.ins(PbcOpcode.STORE_GLOBAL, g),
+                PbcV2Fixtures.ins(PbcOpcode.LOAD_BUILTIN, nextBuiltin),
+                PbcV2Fixtures.ins(PbcOpcode.LOAD_GLOBAL, g),
+                PbcV2Fixtures.ins(PbcOpcode.CALL, 1),
+                PbcV2Fixtures.ins(PbcOpcode.STORE_GLOBAL, globalIndex(globals, "first", names)),
+                PbcV2Fixtures.ins(PbcOpcode.LOAD_BUILTIN, closeBuiltin),
+                PbcV2Fixtures.ins(PbcOpcode.LOAD_GLOBAL, g),
+                PbcV2Fixtures.ins(PbcOpcode.CALL, 1),
+                PbcV2Fixtures.ins(PbcOpcode.STORE_GLOBAL, globalIndex(globals, "closed", names)),
+                PbcV2Fixtures.ins(PbcOpcode.HALT)));
+        List<Instruction> generatorCode = List.of(
+                PbcV2Fixtures.ins(PbcOpcode.SETUP_FINALLY, 0),
+                PbcV2Fixtures.ins(PbcOpcode.LOAD_NONE),
+                PbcV2Fixtures.ins(PbcOpcode.YIELD_VALUE),
+                PbcV2Fixtures.ins(PbcOpcode.LOAD_CONST, PbcV2Fixtures.constantIndex(
+                        PbcV2Fixtures.integers(0, 1), 1)),
+                PbcV2Fixtures.ins(PbcOpcode.LOAD_CONST, PbcV2Fixtures.constantIndex(
+                        PbcV2Fixtures.integers(0, 1), 0)),
+                PbcV2Fixtures.ins(PbcOpcode.DIV),
+                PbcV2Fixtures.ins(PbcOpcode.POP),
+                PbcV2Fixtures.ins(PbcOpcode.END_FINALLY),
+                PbcV2Fixtures.ins(PbcOpcode.LOAD_NONE),
+                PbcV2Fixtures.ins(PbcOpcode.RETURN));
+        long base = code.stream().mapToInt(instruction -> 1 + instruction.opcode().operandBytes()).sum();
+        PbcModule.ExceptionRecord exception = new PbcModule.ExceptionRecord(1, 1,
+                base + offset(generatorCode, 0), offset(generatorCode, 3) - offset(generatorCode, 0),
+                base + offset(generatorCode, 3), base + offset(generatorCode, 8), PbcV2Fixtures.NO_NAME, 0);
+        FunctionSpec generator = generator(names, "f", PbcV2Fixtures.code(generatorCode.toArray(Instruction[]::new)));
+        PbcModule module = moduleWithExceptionsAndMaxStacks(names, PbcV2Fixtures.integers(0, 1), code, globals,
+                builtins, List.of(exception), List.of(2L, 2L), generator);
+
+        VmExecutionResult result = VirtualMachine.execute(module);
+
+        assertEquals(VmExecutionStatus.FAILED, result.status(), result.diagnostics().toString());
+        assertEquals("ZERO_DIVISION_ERROR", result.diagnostics().get(0).code());
         assertEquals(VmGenerator.State.FAILED, ((VmGenerator) result.globals().get("g")).state());
     }
 

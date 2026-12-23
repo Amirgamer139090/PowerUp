@@ -22,6 +22,7 @@ import dev.powerup.runtime.pbc.PbcDiagnosticCodes;
 import dev.powerup.runtime.pbc.PbcEncodingResult;
 import dev.powerup.runtime.pbc.PbcModule;
 import dev.powerup.runtime.pbc.PbcOpcode;
+import dev.powerup.runtime.pbc.PbcVerificationProfile;
 import dev.powerup.runtime.pbc.PbcVerificationResult;
 import dev.powerup.runtime.pbc.PbcVerifier;
 import java.util.List;
@@ -257,6 +258,44 @@ class GeneratorSourceIntegrationTest {
         VmExecutionResult result = VirtualMachine.execute(compiled.module());
         assertTrue(result.isSuccess(), result.diagnostics().toString());
         assertEquals(42, intGlobal(result, "result"));
+    }
+
+    @Test
+    void failedGeneratorCloseChecksLimitsBeforeAllocation() {
+        PbcModule module = compile("def values():\n"
+                + "    yield 1\n"
+                + "def caller():\n"
+                + "    close(g)\n"
+                + "g = values()\n"
+                + "first = next(g)\n"
+                + "caller()\n");
+        VmExecutionProfile profile = new VmExecutionProfile(PbcVerificationProfile.defaults(), 100_000, 1, 256,
+                4_194_304, 1_000_000, 64);
+        VmExecutionSession session = VirtualMachine.createSession(module, profile).sessionOrThrow();
+        VmExecutionContext context = session.context();
+        long objectsBeforeClose = -1;
+        VmExecutionSlice slice = null;
+
+        for (int instruction = 0; instruction < 1_000; instruction++) {
+            VmFrame frame = context.callStack().peek();
+            if (frame != null && frame.function().name().equals("caller")
+                    && frame.ip() < frame.function().instructionCount()
+                    && frame.function().instruction(frame.ip()).opcode() == PbcOpcode.CALL) {
+                objectsBeforeClose = context.heap().managedObjectCount();
+            }
+            slice = session.runSlice(1);
+            if (slice.status() == VmSliceStatus.FAILED || slice.status() == VmSliceStatus.COMPLETED) {
+                break;
+            }
+        }
+
+        assertNotNull(slice);
+        assertEquals(VmSliceStatus.FAILED, slice.status());
+        assertEquals("CALL_DEPTH_EXCEEDED", slice.result().orElseThrow().diagnostics().get(0).code());
+        assertTrue(objectsBeforeClose >= 0);
+        assertEquals(objectsBeforeClose, context.heap().managedObjectCount());
+        session.release();
+        context.heap().validate();
     }
 
     @Test

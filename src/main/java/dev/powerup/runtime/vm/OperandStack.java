@@ -20,12 +20,16 @@ final class OperandStack {
     }
 
     void push(Value value) {
+        checkPushCapacity();
+        context.accounting().objectAllocated(SLOT_BYTES);
+        values.add(value);
+    }
+
+    void checkPushCapacity() {
         if (values.size() >= maximumSize) {
             throw context.failure(VmExecutionStatus.OPERAND_STACK_LIMIT_EXCEEDED,
                     "OPERAND_STACK_LIMIT_EXCEEDED", "Operand stack exceeds the execution limit");
         }
-        context.accounting().objectAllocated(SLOT_BYTES);
-        values.add(value);
     }
 
     Value pop() {
