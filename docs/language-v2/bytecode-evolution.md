@@ -86,17 +86,18 @@ them as `UNSUPPORTED_OPCODE`/`UNSUPPORTED_FEATURE`.
 
 ### 2.2 Versioning scheme
 
-| Axis | v1.0 | v2 |
+| Axis | v1.0 | v2 proposal |
 |---|---|---|
-| PBC format | `0x0100` | `0x0200` |
-| Language | `0x0100` | `0x0200` (or per-feature) |
-| Compiler | `0x0100` | `0x0200` |
-| Checkpoint | independent | independent (own version) |
+| PBC format | `0x0100` | `0x0200`; selects binary layout |
+| Language | `0x0100` | Independent semantic axis; a v2 container may carry `0x0100` or `0x0200` under the compatibility matrix |
+| Compiler | `0x0100` | Producer identifier only; not a layout or trust selector |
+| Checkpoint | independent | Independent checkpoint version plus exact module/profile identity |
 
 - A v2 reader must **not** read v1.0-only layouts as v2; format version selects
   the layout. A **tool** may convert v1.0 → v2 explicitly.
-- Minor-version compatibility: define which minor versions a reader accepts;
-  never silently accept unknown majors.
+- Minor-version compatibility is default-deny: a reader accepts only explicitly
+  supported versions/ranges and never silently accepts unknown majors or
+  unsupported features. See [pbc-v2-design.md](pbc-v2-design.md) §10.
 
 ### 2.3 Opcode evolution
 
@@ -113,11 +114,14 @@ them as `UNSUPPORTED_OPCODE`/`UNSUPPORTED_FEATURE`.
     generators.
   - Modules: implement `IMPORT_MODULE` with allow-list.
   - New: `BUILD_TUPLE`, `BUILD_SET`, `MATCH_*` (pattern matching), async opcodes.
-  - **Function signatures & calls (proposed, pending approval):** per-parameter
-    default values and variadic/keyword flags (proposed v2 section 7 signature
-    descriptors) plus a keyword-aware call form (proposed `CALL_V2` + section 8
-    call descriptors). See [pbc-v2-design.md](pbc-v2-design.md) §5–§7 for the
-    exact layout and [functions.md](functions.md) §3 for the v1.0 incompatibility.
+  - **Function signatures & calls (proposed, pending approval):** dense signature
+    descriptors in new section `0x0100`; the existing `MAKE_FUNCTION` is reused
+    with a signature-derived stack effect (no `MAKE_FUNCTION_V2`). Keyword and
+    expansion calls use `CALL_V2` (`0x63`) with call descriptors in new section
+    `0x0101`. Sections 7–8 remain source-map/debug metadata. See
+    [pbc-v2-design.md](pbc-v2-design.md) §2 and §5–§8 for the exact layouts and
+    opcode necessity analysis, and [functions.md](functions.md) §3 for the v1.0
+    incompatibility.
 
 ### 2.4 Module metadata
 
@@ -127,13 +131,19 @@ them as `UNSUPPORTED_OPCODE`/`UNSUPPORTED_FEATURE`.
 
 ### 2.5 Source maps
 
-- v1.0 has **no** source-map section. v2 adds an **optional source-map
-  section** mapping bytecode offsets → (file, line, column) for debugger and
-  improved diagnostics. It is optional and additive; absence is valid.
+- v1.0 reserves optional opaque section 7 for source maps and section 8 for
+  debug metadata, with zero element counts and the corresponding feature bits.
+  The v2 proposal preserves those IDs and meanings; it does not use them for
+  signatures or call descriptors. Any future source-map payload format must be
+  separately specified and validated.
 
 ### 2.6 Verification requirements (v2)
 
 - Same structural + control-flow verification as v1.0, plus:
+  - signature descriptor counts, parameter mapping, flags, ordering, and
+    signature-derived `MAKE_FUNCTION` stack effects;
+  - call descriptor bounds, name references, expansion flags, and exact
+    `CALL_V2` stack effects;
   - object/attribute opcode stack-effect rules;
   - generator suspension-point validity;
   - source-map offset bounds (if present);

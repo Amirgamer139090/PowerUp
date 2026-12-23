@@ -160,26 +160,35 @@ never bypass runtime validation.
 
 ### 3.1 Proposed PBC v2 migration (for approval — not implemented)
 
-The full PBC v2 architecture and migration specification — header/versioning,
-signature layout, default-evaluation semantics, CALL encoding, verifier,
-compatibility guarantees, and migration strategy — is documented in
-**[pbc-v2-design.md](pbc-v2-design.md)** (**DESIGN ONLY**, L2.5). In brief, the
-proposed direction is:
+The full reviewed PBC v2 architecture and migration specification —
+header/versioning, signature layout, default-evaluation semantics, CALL
+encoding, verifier, compatibility guarantees, checkpoint rules, and migration
+strategy — is documented in **[pbc-v2-design.md](pbc-v2-design.md)**
+(**DESIGN ONLY**, L2.5/L2.6). In brief, the final recommendation is:
 
-- **Function signature metadata:** a v2 signature-descriptor section with, per
-  parameter, a flags word (`POSITIONAL_ONLY`, `HAS_DEFAULT`,
-  `VARIADIC_POSITIONAL`, `VARIADIC_KEYWORD`, `KEYWORD_ALLOWED`).
-- **Default values:** evaluated once at definition time and stored on the
-  function object (define-time semantics — see the design doc §6).
-- **Call convention:** a dedicated keyword-aware call opcode (`CALL_V2`) with a
-  call-descriptor section, so the VM can match keyword arguments to parameters
-  and detect unknown/duplicate/missing parameters at runtime.
-- **Verifier:** validate the new signature metadata, descriptor references, and
-  call stack effects; reject malformed signatures.
+- **Function signature metadata:** dense records in new section `0x0100`, with
+  separate declared/positional counts and per-parameter flags
+  (`POSITIONAL_ONLY`, `HAS_DEFAULT`, `VARIADIC_POSITIONAL`,
+  `VARIADIC_KEYWORD`, `KEYWORD_ONLY`). The existing function record's
+  positional `parameterCount` and local-slot flags retain their v1 meanings.
+- **Function creation:** reuse `MAKE_FUNCTION`; its existing function ID finds
+  the target signature, and the signature's default count determines the v2
+  stack effect. **No `MAKE_FUNCTION_V2` is proposed.**
+- **Default values:** evaluated once at definition time, left-to-right, and
+  stored on the closure; mutable defaults are shared and explicit `None` is
+  distinct from a missing argument. The current `VmClosure` and checkpoint
+  formats lack this state, so safe implementation requires GC/checkpoint
+  extensions or checkpoint refusal (design doc §6.4 and §11).
+- **Call convention:** `CALL_V2` (`0x63`) with descriptors in new section
+  `0x0101`, so the VM can match keyword arguments and detect
+  unknown/duplicate/missing parameters through one centralized guest binder.
+- **Verifier and versions:** validate all new metadata and stack effects before
+  execution. `formatVersion` selects binary decoding; `languageVersion`
+  independently selects language semantics.
 - **Compatibility:** v1.0 modules load and execute unchanged on a v2-capable
   VM; the compiler emits v1.0 for programs using only the current subset and
   v2 only when a v2-only feature is used. Conversion v1.0 → v2 is an explicit
-  tool step.
+  tool step; persisted data is never silently rewritten.
 
 **Owner approval is requested before implementing this migration.**
 

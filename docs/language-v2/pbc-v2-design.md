@@ -1,669 +1,895 @@
 # Language v2 — PBC v2 Architecture & Migration Design
 
-> **Status: DESIGN ONLY (L2.5).** This document specifies a proposed PBC v2
-> format. **Nothing here is implemented.** PBC v1.0 (`0x0100`) is frozen and
-> remains permanently supported. No opcode, header field, section layout, or
-> runtime behavior is changed by this milestone. Owner approval is required
-> before any implementation begins.
-
-All claims about the current implementation cite actual source files. All
-proposals are labeled **PROPOSED** and require owner approval.
-
----
-
-## 1. Design goals
-
-1. **Backward compatibility.** PBC v1.0 (`formatVersion = 0x0100`) remains
-   readable and executable forever. Existing saves, installed programs, OS
-   packages, and checkpoints keep working without modification.
-2. **Explicit version identification.** Every module carries a format version
-   that is read **before** any version-specific decoding. A v2 decoder must
-   never interpret v1 bytes using v2 layouts, and vice versa.
-3. **Fail-safe rejection.** Unsupported or malformed versions fail with a
-   clear verification error; they never partially execute.
-4. **No silent redefinition.** No v1 opcode is renumbered or redefined, and no
-   reserved v1 field (`reserved16`, `reserved32a`, `reserved32b`, function
-   record `reserved`/`reserved2`) acquires a new meaning.
-5. **Advanced function signatures.** Represent default parameters,
-   keyword-only parameters, `*args`, `**kwargs`, and combined signatures —
-   the exact features PBC v1.0 cannot express (see §2).
-6. **Single argument-binding mechanism.** One centralized guest argument
-   binder serves all guest-defined functions. Host-provided device APIs keep
-   explicit, safe adapters and never weaken guest validation.
-7. **Determinism and resource bounds.** All new structures are compact,
-   bounded, and validated against existing limits (`maxParameters`,
-   `maxCallArguments`, `maxConstants`, `maxNames`, file/section size caps).
-8. **Preserve the container infrastructure.** Reuse the existing magic,
-   32-byte header, 20-byte section directory entries, per-section CRC32, and
-   integrity footer. Do not invent a competing container format without
-   demonstrated need.
-9. **Verifier-first security.** Every new operand, signature, and call form is
-   validated before execution. Malformed bytecode fails verification; it never
-   bypasses runtime validation or sandbox restrictions.
+> **Status: DESIGN ONLY (L2.5 design + L2.6 technical review).** This document
+> is the reviewed recommendation for a backward-compatible PBC v2. **No PBC v2
+> feature is implemented.** PBC v1.0 (`formatVersion = 0x0100`) is frozen and
+> remains permanently supported. No executable source, opcode, compiler, VM,
+> saved program, or checkpoint behavior is changed by L2.5/L2.6.
+>
+> The authoritative v1 contract is
+> [docs/runtime/bytecode-specification.md](../runtime/bytecode-specification.md).
+> This document supersedes the L2.5 proposals where source review found a
+> conflict. Every v2 item below is a proposal requiring explicit owner approval
+> before implementation.
 
 ---
 
-## 2. Current v1 limitations
+## 1. Final recommended format
 
-Verified against source (not documentation):
+The reviewed recommendation is deliberately conservative:
 
-### 2.1 Function records cannot store defaults or variadic markers
+1. **Reuse the existing container.** Keep the `PBC0` magic, 32-byte header,
+   20-byte section directory entries, contiguous payloads, per-section CRC32,
+   and `PBCF` footer. Select the binary layout with `formatVersion`; do not
+   create a competing container.
+2. **Preserve v1 byte-for-byte.** A v1 reader retains its current exact v1.0
+   behavior. A v2-capable reader explicitly supports both `0x0100` and
+   `0x0200`, and dispatches before interpreting any version-specific payload.
+3. **Do not reuse sections 7 or 8.** They are already the optional source-map
+   and debug-metadata sections in the v1 contract. New v2 metadata uses known
+   high section IDs instead:
+   - `0x0100`: function signature descriptors;
+   - `0x0101`: call descriptors for `CALL_V2`.
+4. **Do not add `MAKE_FUNCTION_V2`.** The existing `MAKE_FUNCTION` operand is
+   already a function ID, and both the verifier and VM can resolve that ID. In
+   v2, its stack effect is determined by the target function's signature
+   descriptor. This avoids a new opcode while preserving the v1 behavior when
+   the default count is zero.
+5. **Add one new opcode, `CALL_V2` (`0x63`).** The existing `CALL` operand is
+   only an argument count and cannot carry keyword names, expansion flags, or
+   a descriptor reference. A dedicated fixed-length instruction is the
+   smallest explicit representation that does not overload `CALL`.
+6. **Use independent format and language versions.** `formatVersion` selects
+   binary decoding; `languageVersion` selects guest-language semantics. The
+   compiler producer version remains informational and is not a layout or
+   trust boundary.
+7. **Use one centralized guest argument binder.** Host built-ins and device
+   functions retain explicit adapters; they never weaken guest validation.
+8. **Keep checkpoints independent.** Checkpoint compatibility is determined by
+   the checkpoint format version, exact canonical module identity, and execution
+   profile — not by silently treating a PBC version as a checkpoint version.
 
-`PbcModule.Function` (`runtime/pbc/PbcModule.java`) and its decoder
-(`PbcDecoder.java` `functions()`, lines 251–316) define a **60-byte fixed
-portion** followed by variable-length slot arrays:
+The current runtime **cannot yet implement the owner-directed default
+semantics safely**: `VmClosure` has no default-value storage, invocation
+currently requires exact positional arity, and checkpoint closure records do
+not contain defaults. This is an implementation prerequisite, not a reason to
+silently choose per-call or constant-only defaults. See §6.4 and §11.
+
+---
+
+## 2. Source audit and opcode necessity
+
+### 2.1 Verified v1 facts
+
+| Finding | Source evidence |
+|---|---|
+| The header contains separate `formatVersion` and `languageVersion` u16 fields at offsets 4 and 6. | `runtime/pbc/PbcDecoder.java` header read, lines 54–65; `runtime/pbc/PbcVerifier.java` lines 124–128. |
+| The current decoder and verifier reject every version other than `0x0100`. | `PbcDecoder.java` lines 64–65; `PbcVerifier.java` lines 124–128. |
+| `MAKE_FUNCTION` is `0x60` with a U16 **function ID** operand. | `runtime/pbc/PbcOpcode.java`; `docs/runtime/bytecode-specification.md` §11.8. |
+| The verifier already resolves the function ID and checks lexical ownership. | `PbcVerifier.java` `validateInstructionReferences`, `MAKE_FUNCTION` case, lines 1223–1229. |
+| The VM already resolves the same ID through `moduleView.function(functionId)`. | `VmExecutionContext.makeClosure`; `VmModuleView.function(int id)`. |
+| The current verifier and compiler both hard-code `MAKE_FUNCTION` as a `+1` stack operation and `CALL` as `argumentCount + 1` inputs. | `PbcVerifier.instructionResultHeight`; `compiler/InstructionEmitter.stackResult`. |
+| `CALL` is `0x61` with a U16 argument count; the VM receives only that count. | `PbcOpcode.java`; `VmExecutionContext.call(frame, argumentCount)`. |
+| Sections 7 and 8 are source-map/debug optional sections, not free metadata space. | `docs/runtime/bytecode-specification.md` §5.2–§5.3; `PbcVerifier.validateFeatures` lines 1450–1456; `PbcCodecTest.optionalSectionsSurviveRoundTrip`. |
+| The current encoder/decoder treat every section ID `>= 7` as an opaque optional section with zero element count. | `PbcEncoder.payloads` lines 105–125; `PbcDecoder.validateSectionCount` lines 190–201. |
+| Closures currently contain only function ID, name, identity, and capture environment. | `runtime/vm/VmClosure.java`; `VmCheckpointGraph` `CLOSURE` node; `VmCheckpointRestorer.allocateClosuresAndBuiltins`. |
+| Checkpoints hash the canonical encoded PBC module and execution profile. | `VmCheckpointCodec.encode` and `decode`; `moduleHash`/`profileHash` checks. |
+
+### 2.2 Why `MAKE_FUNCTION_V2` is not necessary
+
+The existing opcode already carries the exact key needed for signature lookup:
+
+- `PbcInstruction` records both the containing `functionId` and the instruction
+  `operand`. For `MAKE_FUNCTION`, the operand is the target function ID.
+- `PbcVerifier.validateInstructionReferences` already checks that the target is
+  a valid non-module function lexically owned by the current function. Once v2
+  signature records are decoded and validated, the verifier can use the same
+  target ID to obtain the target's default count `D`.
+- `PbcVerifier.instructionResultHeight` is an instance method with access to the
+  decoded function table and instruction operand. It can therefore compute a
+  v2 stack effect of `height - D + 1`; it does not need a new opcode merely to
+  perform lookup.
+- `VmExecutionContext.makeClosure` already receives that function ID and calls
+  `moduleView.function(functionId)`. A v2 implementation can obtain the same
+  signature record there and attach the evaluated defaults to the new closure.
+- For a v1 module, or a v2 signature record with no defaults, `D = 0`; the
+  resulting rule is exactly the current `[] -> [closure]` behavior.
+
+There is one real implementation requirement: the compiler's
+`InstructionEmitter.stackResult` currently has no signature table and its
+`Instruction` record does not carry the containing function ID. The compiler
+must supply the same signature-aware stack-effect resolver used by the
+verifier, and `CompilerEngine` must emit default expressions before
+`MAKE_FUNCTION`. That is a coordinated compiler/verifier/VM change, not a
+format reason to add `MAKE_FUNCTION_V2`.
+
+If owner review rejects context-dependent stack effects for an existing opcode,
+the fallback is a separately approved `MAKE_FUNCTION_V2`; it is **not** the
+recommended final format.
+
+### 2.3 Why `CALL_V2` is necessary
+
+`CALL` cannot represent the required call forms with its current operand:
+
+- Its U16 operand is only a count; there is no place for keyword-name indices.
+- There is no representation for `*args` list expansion or `**kwargs` dict
+  expansion.
+- `VmExecutionContext.call` receives only `argumentCount`, so the current VM
+  has no call-site descriptor identity.
+
+Overloading the existing operand as a descriptor index, or adding an implicit
+call-site-offset side channel, would change the meaning of an existing opcode
+or make verification depend on implicit context. A new fixed-length opcode with
+an explicit U32 descriptor index preserves `CALL` for ordinary positional calls
+and makes every new stack effect and reference verifiable. Opcode `0x63` is the
+first free ID after `RETURN` (`0x62`).
+
+### 2.4 Why sections 7 and 8 are not reused
+
+The v1 specification assigns section 7 to source maps and section 8 to debug
+metadata. The verifier derives `FEATURE_SOURCE_MAP` (`0x10`) and
+`FEATURE_DEBUG_INFO` (`0x20`) from their presence, and codec tests require
+their opaque payloads to round-trip. Reusing either ID for signatures or call
+descriptors would conflict with those existing semantics and feature flags.
+The new high IDs are claimed only for `formatVersion = 0x0200`; v1 files with
+unknown optional high sections retain their existing opaque meaning.
+
+---
+
+## 3. Container, header, and version dispatch
+
+### 3.1 Common container (unchanged)
 
 ```text
-u16 flags, u16 parentFunctionId, u16 parameterCount, u16 reserved,
-u32 nameIndex, u32 codeOffset, u32 codeLength,
-u32 localCount, u32 cellCount, u32 freeCount, u32 globalCount, u32 builtinCount,
-u32 maxStack, u32 recursionLimit, u32 resourceFlags,
-u32 exceptionStart, u16 exceptionCount, u16 reserved2,
-then: localSlots[localCount], cellSlots[cellCount], freeVariables[freeCount],
-      globalSlots[globalCount], builtinSlots[builtinCount]   (globals/builtins only if flags==1)
+32-byte fixed header
+20-byte section directory entries, sorted by ascending section ID
+section payloads, contiguous in directory order
+8-byte footer: u32 FOOTER_MAGIC ("PBCF") + u32 whole-file CRC32
 ```
 
-- There is **no field to store a default value** per parameter.
-- `reserved` (u16) and `reserved2` (u16) are validated to be **zero**; they
-  may not acquire new meanings.
-- `LocalSlot` (`u32 nameIndex, u16 flags`) uses flag bit0 = parameter,
-  bit1 = cell; **bits 2–15 are undefined**. Using them would reinterpret an
-  existing field — rejected.
-- There is **no variadic marker** for `*args` / `**kwargs`.
+All multibyte integers remain big-endian. Offset, length, count, and allocation
+arithmetic must use checked wide arithmetic. The footer CRC covers every byte
+from offset 0 through the footer magic, inclusive; each directory CRC covers
+only its section payload. CRC-32 remains corruption detection, not
+authentication.
 
-### 2.2 CALL conveys no parameter names
+### 3.2 Exact header rules
 
-`CALL` = opcode `0x61`, operand **U16 = argument count only**
-(`PbcOpcode.java`). The operand carries **no keyword names**, so the VM cannot
-match `f(host="x")` to a parameter by name. The VM requires
-`argumentCount == parameterCount` for guest functions.
+| Offset | Field | v1.0 rule | v2 proposal |
+|---:|---|---|---|
+| 0 | `magic` u32 | `0x50424330` | unchanged |
+| 4 | `formatVersion` u16 | `0x0100` | `0x0200`; selects binary layout |
+| 6 | `languageVersion` u16 | `0x0100` | independent semantic version; see §10 |
+| 8 | `compilerVersion` u16 | nonzero packed producer version | unchanged meaning; producer only |
+| 10 | `reserved16` u16 | zero | **zero; never reused** |
+| 12 | `featureFlags` u32 | known low bits only | known low bits only; **high bits remain zero** |
+| 16 | `headerSize` u32 | `32 + 20 * sectionCount` | same formula |
+| 20 | `sectionCount` u16 | at least 6, within profile limit | at least 8, within profile limit |
+| 22 | `directoryEntrySize` u16 | 20 | 20 |
+| 24 | `reserved32a` u32 | zero | **zero; never reused** |
+| 28 | `reserved32b` u32 | zero | **zero; never reused** |
 
-### 2.3 Version handling is single-version today
+The existing feature bits keep their v1 meanings:
+`0x01` exceptions, `0x02` modules, `0x04` closures, `0x08` yield, `0x10`
+source map, and `0x20` debug info. Their values are recomputed from module
+metadata exactly as in v1. **No new high feature bit is assigned in the initial
+v2 design.** Advanced signatures and calls are identified by the format
+version, known section IDs, and opcodes; this avoids giving reserved v1 bits a
+new meaning. Function `resourceFlags` likewise retain their existing low-bit
+meaning.
 
-- `PbcDecoder.java` reads `formatVersion` early and rejects
-  `formatVersion != 0x0100 || languageVersion != 0x0100` with
-  `VERSION_UNSUPPORTED` (header parse, ~line 57).
-- `PbcVerifier.java` (lines 124–128) independently rejects
-  `formatVersion != 0x0100` and `languageVersion != 0x0100`.
-- `CompilerEngine.java` (line 1085) always emits
-  `formatVersion=0x0100, languageVersion=0x0100, compilerVersion=0x0100`,
-  `reserved16=0`, `reserved32a=0`, `reserved32b=0`, and exactly 6 sections.
+### 3.3 Required dispatch algorithm
 
-This is the correct fail-safe behavior for v1 and is the **dispatch point** a
-v2 decoder would extend.
+A v2-capable loader must use this order:
 
-### 2.4 Header reserved fields and section-ID rules constrain reuse
+1. Bound the input and read `magic`; reject a bad magic.
+2. Read `formatVersion` and select the binary decoder family:
+   `0x0100` → v1 layout, `0x0200` → v2 layout, anything else →
+   `PBC_VERSION_UNSUPPORTED`.
+3. Read `languageVersion` and the remaining fixed header fields, and select
+   the semantic verifier/profile using the selected binary family's rules. In
+   particular, never parse the section directory with v2 rules for a v1 file or
+   vice versa. An unsupported language version or unsupported
+   format/language combination fails before section payload interpretation or
+   execution.
+4. Validate the directory, bounds, CRCs, and footer; decode all required
+   sections and instructions; run complete structural, metadata, reference,
+   feature, and control-flow verification.
+5. Only after successful verification may a VM module view or execution session
+   be created.
 
-- Header is 32 bytes: `u32 magic, u16 formatVersion, u16 languageVersion,
-  u16 compilerVersion, u16 reserved16, u32 featureFlags, u32 headerSize,
-  u16 sectionCount, u16 directoryEntrySize(=20), u32 reserved32a, u32
-  reserved32b`. `reserved16`, `reserved32a`, `reserved32b` must be zero.
-- Section directory entry is 20 bytes: `u16 id, u16 flags, u32 offset,
-  u32 length, u32 elementCount, u32 crc32`.
-- v1 section-ID rules (decoder): IDs **1–6** mandatory (flags=1); IDs **7–8**
-  optional (flags=2, count=0); IDs **9–255 invalid**; IDs **≥ 0x0100** optional
-  extension (flags=2, count=0). New v2 sections therefore need **v2-defined
-  ID rules**, which is safe only because version dispatch happens first (§4).
-
-### 2.5 Persistence landscape (version assumptions to preserve)
-
-| Store | Mechanism | Version assumption |
-|---|---|---|
-| PBC program files | Header `formatVersion` | Read by `PbcDecoder`, validated by `PbcVerifier` |
-| Checkpoints | `VmCheckpointCodec` magic `VMCKPT1\0` + own `VERSION` | **Independent** of PBC version; references a `PbcModule` object |
-| OS packages | Manifest `ApiVersion` + embedded entrypoint PBC | `OsPackageValidator` decodes entrypoint via `PbcCodec`; manifest API version is separate |
-| Minecraft saves / program repository | Raw PBC bytes or source | PBC bytes carry their own header version |
-
-**Compatibility risk:** a v2 PBC file stored in a save or package is rejected
-by a v1-only decoder (`VERSION_UNSUPPORTED`) — this is **fail-safe** and
-acceptable. A checkpoint written under v2 execution may contain runtime state
-a v1 runtime cannot restore; the checkpoint codec's own version field
-rejects it safely. No automatic rewrite of user data is permitted.
-
-### 2.6 Opcode space
-
-v1 opcodes in use: `0x01–0x05`, `0x10–0x17`, `0x20–0x33`, `0x40–0x47`,
-`0x50–0x52`, `0x60` (`MAKE_FUNCTION`), `0x61` (`CALL`), `0x62` (`RETURN`),
-`0x70–0x73`, `0x80–0x81`, `0x90–0x91`. **Free space** includes `0x63–0x6F`,
-`0x74–0x7F`, `0x82–0x8F`, `0x92+`. v2 allocates new opcodes only from free
-space; existing IDs and operand widths never change.
+The current decoder reads the fixed header before its version check; the future
+implementation must preserve the essential invariant that **no version-specific
+section or instruction bytes are interpreted before dispatch**.
 
 ---
 
-## 3. Proposed v2 format
+## 4. Exact section and decoding rules
 
-**PROPOSED.** The v2 format is the **same container** as v1.0 with an explicit
-new format version and v2-defined layouts for the sections that need
-extension. Version dispatch (below) guarantees v1 bytes are never read with
-v2 layouts.
+### 4.1 V1 rules remain unchanged
 
-| Element | v1.0 | v2 (PROPOSED) |
-|---|---|---|
-| Magic | `0x50424330` ("PBC0") | **unchanged** |
-| Header size | 32 bytes | **unchanged layout** |
-| `formatVersion` | `0x0100` | `0x0200` |
-| `languageVersion` | `0x0100` | `0x0200` |
-| `reserved16/32a/32b` | must be 0 | **must remain 0** (rule) |
-| Section directory entry | 20 bytes | **unchanged** |
-| Footer | `"PBCF"` + CRC32 | **unchanged** |
-| Sections 1–6 | constants, names, functions, requirements, exceptions, code | same IDs; **v2 layouts** where extended |
-| Section 7 | optional, count=0 | **PROPOSED: signature descriptors** |
-| Section 8 | optional, count=0 | **PROPOSED: call descriptors** |
-| `MAKE_FUNCTION` | `0x60` (U16 functionId) | unchanged |
-| `CALL` | `0x61` (U16 argCount) | unchanged (positional-only calls) |
-| `MAKE_FUNCTION_V2` | — | **PROPOSED `0x63`** (U16 functionId) |
-| `CALL_V2` | — | **PROPOSED `0x64`** (U32 callDescriptorIndex) |
+For `formatVersion = 0x0100`:
 
-**Design note — why not a new container?** The existing header already
-carries a `formatVersion` field that is read before any section parsing, and
-the section directory supports arbitrary IDs. Reusing the container preserves
-CRC integrity, bounds checking, and limits with zero new infrastructure. A
-new container was considered and **rejected** as unnecessary complexity
-(§14, decision O-2).
+- Sections 1–6 are mandatory, flags `1`, with their existing record layouts and
+  limits.
+- Sections 7–8 are optional, flags `2`, element count zero, with opaque payloads.
+- IDs `0x0000` and `0x0009`–`0x00FF` are invalid.
+- Unknown IDs `>= 0x0100` are optional, flags `2`, element count zero, with
+  opaque payloads; they do not acquire execution semantics.
+- Unknown mandatory sections, unknown opcodes, nonzero reserved fields, and
+  unsupported versions are rejected. Unknown opcodes are never skipped because
+  their length and stack effect are unknown.
+
+### 4.2 V2 section directory
+
+For `formatVersion = 0x0200`, the following rules apply:
+
+| Section ID | Flags | Element count | Payload meaning |
+|---:|---:|---|---|
+| `0x0001`–`0x0006` | `1` (mandatory) | existing v1 meanings | Existing constant, name, function, module, exception, and instruction sections. Function records remain byte-identical to v1. The instruction stream may contain the v2 `CALL_V2` opcode. |
+| `0x0007`–`0x0008` | `2` (optional) | `0` | Existing opaque source-map/debug payloads; unchanged meanings and feature bits. |
+| `0x0009`–`0x00FF` | — | — | Invalid. |
+| `0x0100` | `1` (mandatory) | exactly the function count from section 3 | Dense function signature records, in function-ID order; schema in §5. |
+| `0x0101` | `1` (mandatory) | number of call descriptor records, bounded by `maxInstructions` | Dense call descriptors; schema in §7. May be empty when there are no `CALL_V2` instructions. |
+| `>= 0x0102` | `2` (optional) | `0` | Unknown opaque extension payloads; no execution semantics. Unknown mandatory high sections are rejected. |
+
+Every required section must occur exactly once. The directory remains strictly
+ordered, payloads remain contiguous, and the final payload must end at the
+footer. The profile's existing section, file, section-size, and optional-
+extension limits still apply. The two new known mandatory sections are not
+unknown optional extensions and are not counted as such. Their flags and counts
+are interpreted only for `0x0200`; a v1 file containing the same numeric IDs
+retains the v1 opaque optional-section rules and is never reinterpreted.
+
+**Why mandatory known sections?** Signature and call descriptors determine
+stack effects and argument binding. A loader must not be allowed to ignore them
+as opaque metadata and then execute with different semantics. Empty call
+descriptor payloads keep modules that do not use `CALL_V2` valid without making
+the metadata optional.
+
+### 4.3 Decode and validation requirements
+
+- Decode section 3 with the existing v1 function-record layout. Do not append
+  fields to function records or reuse their reserved fields.
+- Decode sections `0x0100` and `0x0101` into typed v2 records. The current
+  `optionalSectionPayloads` opaque map is not sufficient for execution metadata;
+  the future module model must retain these records explicitly.
+- Validate each section's declared count and containing length before allocating
+  its records. After decoding, require exact payload consumption with no
+  trailing bytes and recompute the expected section length.
+- Decode instructions with fixed opcode/operand widths. `CALL_V2` has a U32
+  operand and therefore a five-byte instruction encoding; there are no
+  variable-length instructions.
+- Run all applicable v1 metadata, reference, exception, feature, CFG,
+  stack-height, and `max_stack` checks (using the selected version's container
+  rules) in addition to the v2 checks. Any failure rejects the whole module
+  before execution.
 
 ---
 
-## 4. Header and versioning
+## 5. Exact function signature schema
 
-### 4.1 Can the existing header accommodate v2?
+### 5.1 Section `0x0100` record layout
 
-**Yes — PROPOSED.** The 32-byte header layout is **identical** for v1 and v2.
-Every field keeps its position, width, and meaning. Only the **value** of
-`formatVersion` changes (`0x0100` → `0x0200`), and `languageVersion` advances
-to `0x0200` to signal new language features. The reserved fields
-(`reserved16`, `reserved32a`, `reserved32b`) **remain zero** — they do not
-acquire new meanings.
-
-| Header field (offset) | v1.0 | v2 (PROPOSED) | Rule |
-|---|---|---|---|
-| `magic` (0, u32) | `0x50424330` | `0x50424330` | unchanged |
-| `formatVersion` (4, u16) | `0x0100` | `0x0200` | **version selector** |
-| `languageVersion` (6, u16) | `0x0100` | `0x0200` | signals language features |
-| `compilerVersion` (8, u16) | `0x0100` | > 0x0100 | informational |
-| `reserved16` (10, u16) | 0 | **0** | never reused |
-| `featureFlags` (12, u32) | bits 0–5 | bits 0–5 + new v2 bits (6+) | v2 bits only in v2 files |
-| `headerSize` (16, u32) | `32 + 20*sectionCount` | same formula | unchanged |
-| `sectionCount` (20, u16) | 6 (+ optionals) | 6–8 | v2 may add sections 7–8 |
-| `directoryEntrySize` (22, u16) | 20 | 20 | unchanged |
-| `reserved32a` (24, u32) | 0 | **0** | never reused |
-| `reserved32b` (28, u32) | 0 | **0** | never reused |
-
-### 4.2 Version detection and dispatch
-
-**PROPOSED dispatch rule:** the decoder reads `magic` and `formatVersion`
-first, then dispatches **before** reading `languageVersion` semantics or any
-section directory entry:
+The section contains one record per function, in dense function-ID order. Its
+`elementCount` must equal section 3's function count. Each record is:
 
 ```text
-read magic            → must equal 0x50424330, else MAGIC_INVALID
-read formatVersion    → 0x0100 : v1 decoder
-                        0x0200 : v2 decoder
-                        other  : VERSION_UNSUPPORTED (fail-safe)
-only then parse the remainder of the header and the section directory
-    using the selected version's rules
+u16 signature_flags;
+    bit 0 (0x0001) EXTENDED_SIGNATURE
+    bits 1–15 reserved, must be zero
+u16 declared_parameter_count;   // N: all logical parameters
+u16 positional_parameter_count; // P: must equal function.parameterCount
+u16 reserved;                   // zero
+if (signature_flags & EXTENDED_SIGNATURE) != 0:
+    u16 parameter_flags[N];
 ```
 
-- A **v1-only** decoder (current code) rejects `0x0200` at the existing
-  `formatVersion != 0x0100` check — no code change needed for fail-safe
-  behavior.
-- A **v2-capable** decoder accepts both `0x0100` (v1 layout) and `0x0200`
-  (v2 layout). It never applies v2 layouts to a `0x0100` file or vice versa.
-- **Minor versions:** `0x0201`, `0x0202`, … are compatible additions within
-  v2 only if the v2 spec explicitly declares them backward-compatible.
-  Unknown **majors** (`0x03xx`) are always rejected.
+Thus a record is 8 bytes when not extended, or `8 + 2 * N` bytes when extended.
+There is no padding and no trailing payload.
 
-### 4.3 Section-ID rules for v2
+A **non-extended** record describes a legacy v1-style signature: `N = P`, all
+parameters are positional-only, there are no defaults, no variadic parameters,
+and no keyword-only parameters. It has no parameter-flags array. Function 0
+(the module function) must be non-extended with `N = P = 0`.
 
-Because dispatch happens at the header, the v1 section-ID restrictions
-(IDs 9–255 invalid; ≥0x0100 must be optional/count=0) apply **only to v1
-files**. The v2 spec defines its own rules for `formatVersion = 0x0200`:
+An **extended** record contains exactly `N` flags, one per declared parameter.
+Declared parameters occupy the first `N` local slots in declaration order, and
+parameter index `i` maps to local slot `i`. The first `P` slots are the v1
+positional parameter slots and retain the `PARAMETER` flag. Slots `P` through
+`N-1` are keyword-only or variadic-keyword slots and remain non-parameter
+local slots under the existing v1 flag rule; no reserved flag bit is reused.
+The existing function-record `parameterCount`
+therefore keeps its v1 meaning: it is the number of leading **positional**
+parameter slots, including a variadic positional parameter. The signature
+record supplies the additional total declared count `N`; it does not redefine
+the function record or spend reserved local-slot flag bits.
 
-- Sections **1–6** keep their IDs and purposes; layouts may be extended for
-  v2 (e.g., function records in section 3 remain byte-identical to v1 — see
-  §5; new opcodes may appear in section 6).
-- Section **7** — **PROPOSED:** signature descriptors (see §5).
-- Section **8** — **PROPOSED:** call descriptors (see §7).
-- This redefinition of IDs 7–8 for v2 files is safe: a v1 decoder rejects the
-  file at the `formatVersion` check **before** reading any section entry.
+### 5.2 Parameter flag bits
+
+| Bit | Name | Meaning |
+|---:|---|---|
+| `0x0001` | `POSITIONAL_ONLY` | May receive positional arguments only; cannot be passed by keyword. |
+| `0x0002` | `HAS_DEFAULT` | Has a runtime-evaluated default value stored on each created closure. |
+| `0x0004` | `VARIADIC_POSITIONAL` | Collects remaining positional arguments into a guest list. |
+| `0x0008` | `VARIADIC_KEYWORD` | Collects remaining keyword arguments into a guest dictionary. |
+| `0x0010` | `KEYWORD_ONLY` | Must be supplied by keyword; cannot receive a positional argument. |
+| `0xFFE0` | reserved | Must be zero. |
+
+In an extended record, a parameter with no flags is an ordinary
+positional-or-keyword parameter. `POSITIONAL_ONLY` and `KEYWORD_ONLY` are
+mutually exclusive. Variadic parameters cannot have defaults.
+
+### 5.3 Ordering and validity rules
+
+The verifier must enforce all of the following:
+
+1. `N` and `P` are within `maxParameters`, `P` equals the function record's
+   `parameterCount`, `N >= P`, and `N <= localCount`. The flags array length is
+   exactly `N`. Declared parameters occupy the first `N` local slots; existing
+   local-name uniqueness and the v1 parameter-flag ordering checks remain in
+   force.
+2. The first `P` parameters are the positional parameter slots. None of them
+   may have `KEYWORD_ONLY` or `VARIADIC_KEYWORD`. Parameters at indices `P`
+   through `N-1` must be `KEYWORD_ONLY`, except that a final
+   `VARIADIC_KEYWORD` may occupy index `N-1`.
+3. At most one `VARIADIC_POSITIONAL` and at most one `VARIADIC_KEYWORD` are
+   allowed. If `VARIADIC_KEYWORD` is present, `N > P`, it is the last parameter
+   at index `N-1`, and it cannot have `POSITIONAL_ONLY`, `HAS_DEFAULT`,
+   `VARIADIC_POSITIONAL`, or `KEYWORD_ONLY`.
+4. `VARIADIC_POSITIONAL`, if present, must be the last parameter in the
+   positional prefix (index `P-1`). It cannot have `POSITIONAL_ONLY`,
+   `HAS_DEFAULT`, or `KEYWORD_ONLY`, and no ordinary positional parameter may
+   follow it. This also makes a bare `*` representable as the first
+   `KEYWORD_ONLY` parameter at index `P` without a variadic positional slot.
+5. Within the positional prefix, once an ordinary positional parameter has a
+   default, every later ordinary positional parameter must also have a default.
+   The variadic positional parameter is exempt and must be last as described
+   above. Required keyword-only parameters may follow defaulted parameters.
+6. `HAS_DEFAULT` is invalid on either variadic parameter. The default count `D`
+   is the number of `HAS_DEFAULT` flags in parameter order.
+7. `POSITIONAL_ONLY` and `KEYWORD_ONLY` are mutually exclusive. A parameter
+   after the positional prefix cannot be `POSITIONAL_ONLY` or
+   `VARIADIC_POSITIONAL`.
+
+These rules support required, defaulted, positional-only, keyword-only,
+`*args`, `**kwargs`, and combined signatures, including:
+
+```text
+def configure(host, port=25565, *args, secure=False, **kwargs)
+def configure(name, *, enabled=True)
+```
+
+### 5.4 Signature validation before execution
+
+Signature records are validated before control-flow/stack verification. The
+verifier rejects malformed counts, reserved bits, invalid ordering, duplicate
+parameter names through the existing local-slot checks, invalid function
+mapping, and any inconsistent default count. If signature metadata is invalid,
+the module is not executed and no stack effect is inferred from it.
 
 ---
 
-## 5. Function signature layout
+## 6. `MAKE_FUNCTION` and default evaluation semantics
 
-**PROPOSED.** v2 keeps the section-3 function records **byte-identical to
-v1** (same 60-byte fixed portion + slot arrays). Extended signature metadata
-lives in a **new section 7 — signature descriptors** — indexed by function.
-This keeps the v1 function parser unchanged and cleanly separates signature
-metadata from code metadata.
+### 6.1 Reused opcode and exact stack contract
 
-### 5.1 Section 7 — signature descriptors (PROPOSED)
-
-- **Presence:** optional. If **absent**, every function uses a plain v1-style
-  signature (positional parameters only, no defaults, no variadics).
-- **Cardinality (when present):** `elementCount == functionCount` (section 3
-  `elementCount`). Entry *i* describes function *i*. **Dense** layout chosen
-  for O(1) lookup and simple verification; at `maxFunctions = 1024` the
-  overhead is ≤ 2 KB (a plain function entry is just a flags word).
-- **Entry format:**
+`MAKE_FUNCTION` remains opcode `0x60` with a U16 function ID. For a v2 target
+signature with `D` defaulted parameters, its stack contract is:
 
 ```text
-u16 signatureFlags
-    bit0 (0x0001) HAS_EXTENDED_SIGNATURE
-    bits 1–15 reserved, must be 0
-if HAS_EXTENDED_SIGNATURE:
-    per parameter p in 0..parameterCount-1 (parameterCount from the function record):
-        u16 paramFlags
-            bit0 (0x0001) POSITIONAL_ONLY   — cannot be passed by keyword
-            bit1 (0x0002) HAS_DEFAULT       — a default value exists
-            bit2 (0x0004) VARIADIC_POSITIONAL — *args collector
-            bit3 (0x0008) VARIADIC_KEYWORD    — **kwargs collector
-            bit4 (0x0010) KEYWORD_ALLOWED   — may be passed by keyword
-        (default VALUES are not stored here — see §6)
+input:  [..., S, d0, d1, ..., d(D-1)]
+output: [..., S, closure]
 ```
 
-- **Parameter names** come from the existing function record's `localSlots`:
-  the first `parameterCount` slots with the parameter flag (bit0) are the
-  parameters, in order. The signature section adds only the per-parameter
-  **flags**; it does not duplicate names.
+Here `S` is the pre-existing operand stack, and the `D` default values are the
+top `D` values in parameter declaration order (`d0` is deepest among the
+defaults, `d(D-1)` is top). If the input height is `H`, verification requires
+`H >= D` and computes the result height as `H - D + 1`. For `D = 0`, this is the
+unchanged v1 `+1` operation.
 
-### 5.2 Parameter ordering constraints (PROPOSED)
+The VM resolves the target signature by the existing function ID, captures the
+current lexical environment as it does today, attaches a dense `D`-entry default
+array to the new closure, and pushes the closure. The array is ordered by the
+defaulted parameters' declaration order: entry `j` belongs to the `j`-th
+parameter with `HAS_DEFAULT`, skipping non-defaulted parameters. There is no
+sentinel value in this array. The verifier computes the same `D` from the
+validated target signature. The compiler must use the same resolver when
+calculating `max_stack`.
 
-1. At most **one** `VARIADIC_POSITIONAL` (`*args`) parameter.
-2. At most **one** `VARIADIC_KEYWORD` (`**kwargs`) parameter.
-3. A parameter **without** a default cannot follow a parameter **with** a
-   default within the positional parameter list (defaults are trailing) —
-   this keeps default binding deterministic and matches user expectations.
-4. `VARIADIC_POSITIONAL`, if present, follows all fixed positional
-   parameters; `VARIADIC_KEYWORD` is last.
-5. Keyword-only parameters (parameters after `*args` that are not variadic)
-   are expressed as: `VARIADIC_POSITIONAL` present + subsequent parameters
-   with `KEYWORD_ALLOWED` and not `POSITIONAL_ONLY`.
-6. `POSITIONAL_ONLY` and `KEYWORD_ALLOWED` are mutually exclusive per
-   parameter (a parameter is either positional-only or keyword-capable).
-7. `parameterCount ≤ maxParameters` (64). `VARIADIC_KEYWORD` collects into a
-   dictionary bounded by `maxCollectionItems`.
+### 6.2 Definition-time evaluation and compiler lowering
 
-### 5.3 Combined signature example
+For a definition such as:
 
 ```python
-def configure(host, port=25565, *args, secure=False, **kwargs): ...
+def f(first, second=expression_one, third=expression_two):
+    ...
 ```
 
-maps to: `parameterCount = 5` (`host`, `port`, `args`, `secure`, `kwargs`);
-signature flags per parameter:
+the compiler emits the default expressions **in the enclosing function**, in
+parameter declaration order, immediately before `MAKE_FUNCTION f`:
 
-| Param | Flags |
-|---|---|
-| `host` | `KEYWORD_ALLOWED` |
-| `port` | `KEYWORD_ALLOWED \| HAS_DEFAULT` |
-| `args` | `VARIADIC_POSITIONAL` |
-| `secure` | `KEYWORD_ALLOWED \| HAS_DEFAULT` (keyword-only, after `*args`) |
-| `kwargs` | `VARIADIC_KEYWORD` |
+1. Evaluate `expression_one`.
+2. Evaluate `expression_two`.
+3. Execute `MAKE_FUNCTION f`, which consumes the two values and creates the
+   closure with defaults `[expression_one_value, expression_two_value]`.
 
-### 5.4 Invalid signature rejection (verifier)
+The nested function's body does not re-evaluate defaults on calls. Default
+expressions are evaluated in the definition site's lexical environment and may
+capture enclosing bindings normally. Initial v2 default expressions are
+synchronous and non-yielding; asynchronous/suspended default evaluation is
+deferred to a later milestone with an explicit checkpoint design.
 
-The verifier rejects: duplicate parameter names; more than one variadic of
-each kind; a non-default parameter after a default parameter; flags outside
-the defined bits; `signatureFlags` reserved bits set; `elementCount` mismatch
-with the function count; `parameterCount` exceeding `maxParameters`.
+If default evaluation raises, the definition fails before the closure is
+created or bound. There is no partially initialized function object.
+
+### 6.3 Missing values, null, and mutable defaults
+
+- A parameter omitted by a call receives its closure's stored default value.
+- An explicitly supplied `None` is an assigned value and does **not** trigger
+  the default. Missing and explicit null are always distinguishable.
+- Defaults are evaluated once per function definition execution, not once per
+  call and not at module load unless the definition executes then.
+- The resulting values are stored on the closure and shared by all calls of
+  that closure. **Mutable defaults are shared**: if a default is a list or
+  dict, every call that omits the parameter receives the same value identity.
+  The binder does not clone it. This is intentional, documented semantics, not
+  an accidental Python-style side effect.
+- Different executions of the same definition site create different closures
+  and therefore evaluate and retain separate default values.
+- Each closure's default array length must equal its signature's `D`; the binder
+  maps parameters to entries by default ordinal, never by treating a guest
+  `None` or any other value as a missing-default marker.
+
+### 6.4 GC and persistence prerequisites in the current runtime
+
+The current implementation cannot provide these semantics unchanged:
+
+- `VmClosure` has no defaults field and `collectReferences` retains only its
+  capture environment.
+- `VmExecutionContext.invokeClosure` currently requires
+  `arguments.size() == parameterCount` and binds positional arguments directly;
+  `VmFrame.bindParameter` accepts only slots below that positional count.
+- `VmCheckpointGraph` and `VmCheckpointRestorer` serialize a closure as only a
+  function ID and capture environment.
+
+A safe future implementation must add explicit closure default storage,
+include every default value in GC reference traversal and allocation accounting,
+and preserve object identity/cycles. While values remain on the operand stack,
+they are roots; the implementation must keep them rooted until the new closure
+is registered, then remove the temporary stack values. Hidden capture cells or
+a global side table are not acceptable substitutes: they would violate existing
+capture verification or make GC/persistence identity unsafe.
+
+PBC itself stores signature metadata and default **expressions in code**, not
+evaluated default values. Active closure defaults are runtime state and must be
+handled by the checkpoint rules in §11. Until checkpoint support exists, a
+session containing default-bearing closures must be refused for checkpointing
+(`CHECKPOINT_NOT_ELIGIBLE`) rather than silently dropping defaults.
 
 ---
 
-## 6. Default-value semantics
+## 7. Exact `CALL_V2` descriptor and stack layout
 
-### 6.1 The decision
+### 7.1 Opcode and section `0x0101` schema
 
-**PROPOSED (recommended): evaluate defaults once, at function definition
-time** (define-time evaluation), matching Python semantics.
+`CALL_V2` is opcode `0x63` with a U32 operand. The operand is a zero-based index
+into the dense call descriptor section. The mandatory section's `elementCount`
+is the number of descriptor records and may be zero only when the module has no
+`CALL_V2` instructions. The initial compiler emits descriptors in first-use
+order; the format permits any dense ordering because every record and reference
+is independently validated.
 
-| Option | Evaluation time | Trade-off |
-|---|---|---|
-| **1. Define-time (RECOMMENDED)** | Once, when the `def` statement executes | Matches Python; supports arbitrary expressions (including closure captures); deterministic; defaults stored on the function object and shared across calls |
-| 2. Per-invocation | On every call | Most dynamic but slow; re-evaluates side-effecting expressions repeatedly; surprising for mutable defaults; complex bytecode |
-| 3. Constant-only | Compile time | Simplest to verify and persist, but forbids expressions and closure captures in defaults — too restrictive for a general-purpose language |
-
-**Why define-time:** the language is Python-like and general-purpose; users
-expect `def f(x=compute()):` to work and to evaluate `compute()` once. It
-handles closure captures naturally (defaults evaluate in the enclosing
-scope). Per-invocation evaluation is rejected (performance + surprising
-semantics); constant-only is rejected (too restrictive).
-
-### 6.2 Bytecode mechanism (PROPOSED)
-
-At a `def` statement with defaults, the compiler emits, in the enclosing
-scope:
-
-1. Code evaluating each default expression **left to right**, leaving the
-   values on the stack (count = number of `HAS_DEFAULT` parameters).
-2. `MAKE_FUNCTION_V2` (new opcode `0x63`, operand U16 functionId). The VM:
-   - reads the function's signature descriptor (section 7),
-   - pops exactly `D` values (`D` = count of `HAS_DEFAULT` parameters),
-   - creates the function object and **attaches the default values** to it.
-
-The stack effect of `MAKE_FUNCTION_V2` is **static**: `D` is a compile-time
-constant derived from the signature descriptor, so the verifier can validate
-the stack height precisely. (This is why a **new opcode** is required rather
-than overloading `MAKE_FUNCTION` `0x60`, whose stack effect is fixed.)
-
-### 6.3 Semantics (PROPOSED)
-
-- Defaults are evaluated **once** at definition time, **left to right**, in
-  the enclosing lexical scope (closures captured normally).
-- The resulting values are stored on the **function object** and **shared
-  across all calls**. **Mutable defaults are shared** (Python's well-known
-  gotcha), and this is **explicitly documented** as language semantics — not
-  accidental.
-- **Missing vs. explicit null:** a parameter not supplied by the call receives
-  its default; a parameter explicitly supplied `None` receives `None`. The two
-  are always distinguishable (the language has a `None` value, `LOAD_NONE`).
-- **Errors during default evaluation** (e.g., the default expression raises)
-  propagate at **definition time** as normal guest exceptions; the function
-  object is not created.
-- **Serialization/persistence:** default values are **runtime state** on the
-  function object, not PBC constants. A checkpoint that captures a function
-  object must serialize its defaults under the **checkpoint codec's own
-  version** (`VmCheckpointCodec`), independent of the PBC format version.
-  A PBC file alone does not fully describe a function's defaults until the
-  `def` statement executes — this is an accepted, documented property.
-- **GC/memory:** default values are reachable from the function object and
-  accounted under the existing logical memory model.
-
----
-
-## 7. CALL encoding
-
-### 7.1 Forms to support
-
-```python
-connect("localhost", 25565)          # plain positional      → CALL (0x61), unchanged
-connect("localhost", port=25566)     # mixed positional+keyword → CALL_V2
-connect(host="localhost")            # keyword only           → CALL_V2
-connect(*arguments)                  # expanded positional    → CALL_V2 (EXPAND_POSITIONAL)
-connect(host="localhost", **options) # expanded keyword       → CALL_V2 (EXPAND_KEYWORD)
-```
-
-### 7.2 Dedicated CALL_V2 vs. extended CALL — decision
-
-**PROPOSED: a dedicated new opcode `CALL_V2` (`0x64`).** Extending the
-existing `CALL` (`0x61`) was **rejected**: its operand is a fixed-width U16
-count, and changing the operand width or meaning would alter instruction
-decoding for every `CALL` and complicate jump-offset computation — even under
-version dispatch. A new opcode leaves `CALL` fully intact and gives a clean
-version boundary.
-
-### 7.3 Section 8 — call descriptors (PROPOSED)
-
-- **Presence:** optional; present only when `CALL_V2` is used.
-- **Entry format** (indexed by the `CALL_V2` U32 operand):
+Each descriptor record is:
 
 ```text
-u16 flags
-    bit0 (0x0001) EXPAND_POSITIONAL — the slot after the fixed positional
-                                           args is a list to expand
-    bit1 (0x0002) EXPAND_KEYWORD    — the last slot is a dict to expand
-    bits 2–15 reserved, must be 0
-u16 positionalCount   — number of fixed positional args (excluding expansion)
-u16 keywordCount      — number of named keyword args
-u32 keywordNameIndices[keywordCount]  — each an index into the names section
+u16 flags;
+    bit 0 (0x0001) EXPAND_POSITIONAL
+    bit 1 (0x0002) EXPAND_KEYWORD
+    bits 2–15 reserved, must be zero
+u16 positional_count;       // F: fixed positional arguments
+u16 keyword_count;          // K
+u16 reserved;               // zero
+u32 keyword_name_indices[K]; // explicit keyword names in stack order
 ```
 
-### 7.4 Stack layout and static stack effect (PROPOSED)
-
-At `CALL_V2`, the stack (topmost last) is:
+The record size is `8 + 4 * K` bytes. `F` and `K` are bounded by
+`maxCallArguments` (and `K` by `maxParameters`). The fixed argument-slot total
 
 ```text
-[callable]
-[positional arg 0 … positional arg positionalCount-1]
-[expansion list]        ← only if EXPAND_POSITIONAL (exactly one slot)
-[keyword value 0 … keyword value keywordCount-1]
-[expansion dict]        ← only if EXPAND_KEYWORD (exactly one slot)
+A = F + K + (EXPAND_POSITIONAL ? 1 : 0) + (EXPAND_KEYWORD ? 1 : 0)
 ```
 
-Total slots consumed =
-`1 (callable) + positionalCount + (EXPAND_POSITIONAL ? 1 : 0)
-           + keywordCount + (EXPAND_KEYWORD ? 1 : 0)`.
+must not exceed `maxCallArguments`. Every keyword name index must be a valid
+name-table index, not `NO_NAME`; duplicate explicit keyword names in one
+descriptor are invalid. The section count is bounded by `maxInstructions`, the
+existing ceiling on the number of possible call sites, and every `CALL_V2`
+operand must be strictly less than `elementCount`. Every descriptor record is
+validated even if it is not referenced; unreferenced records cannot affect
+execution but remain subject to the same bounds and size limits.
 
-Because the descriptor fully determines this count, the stack effect is
-**static and verifiable** — the dynamic expansion (list/dict unpacking) happens
-**inside** the call machinery at runtime, not as variable stack effects.
+### 7.2 Exact stack layout and effect
 
-### 7.5 Runtime behavior (PROPOSED)
+Values are shown bottom-to-top. The descriptor describes:
 
-1. Pop all slots per the descriptor.
-2. If `EXPAND_POSITIONAL`: the expansion slot **must be a list**; its elements
-   are appended to the positional arguments (bounded by `maxCallArguments`).
-3. If `EXPAND_KEYWORD`: the expansion slot **must be a dict**; its entries are
-   merged into the keyword arguments (bounded by `maxCollectionItems`).
-4. Bind arguments to the callee's parameters via the **single centralized
-   argument binder** (§9), detecting: unknown keyword names, duplicate
-   assignments (positional + keyword for the same parameter), missing
-   required parameters, and too many positional arguments.
-5. Violations raise **guest exceptions** (`TypeError`-class); they never leak
-   host exceptions.
+```text
+[callable,
+ p0, ..., p(F-1),
+ (listExpansion if EXPAND_POSITIONAL),
+ k0, ..., k(K-1),
+ (dictExpansion if EXPAND_KEYWORD)]
+```
 
-### 7.6 Evaluation order and limits (PROPOSED)
+`ki` is the value for `keyword_name_indices[i]`. The expansion list, when
+present, is one list value; the expansion dictionary, when present, is one dict
+value. They are not variable-length instruction operands.
 
-- Arguments are evaluated **left to right** at the call site, before the call
-  instruction executes (standard stack-machine order).
-- Limits: `positionalCount + keywordCount + expansions ≤ maxCallArguments`
-  (64); keyword name indices must be within the names section; descriptor
-  index must be within section 8; all reserved flag bits must be zero.
+For input height `H`, verification requires `H >= A + 1` and computes:
 
----
+```text
+result height = H - A
+```
 
-## 8. Verifier requirements
+The instruction consumes the callable and all `A` argument/expansion slots and
+pushes one result. This is the same net stack shape as `CALL`, but `A` and the
+expansion positions come from a validated descriptor rather than only a count.
 
-**PROPOSED.** The v2 verifier = all v1 checks **plus**:
+### 7.3 Evaluation order and runtime normalization
 
-### 8.1 Header and version
-- `formatVersion == 0x0200` (for v2 files); `languageVersion` within the
-  accepted v2 range; `reserved16/reserved32a/reserved32b == 0`;
-  `directoryEntrySize == 20`; `headerSize == 32 + 20*sectionCount`.
-- Section directory valid under **v2** ID rules; per-section CRC32 valid;
-  footer CRC32 valid.
+The source grammar and compiler must use this deterministic order:
 
-### 8.2 Signature descriptors (section 7)
-- If present: `elementCount == functionCount`; `signatureFlags` reserved bits
-  zero; per-parameter `paramFlags` within defined bits; ordering constraints
-  (§5.2); `parameterCount ≤ maxParameters`.
+1. Evaluate the callable.
+2. Evaluate fixed positional expressions and any `*args` expression from left
+   to right.
+3. Evaluate explicit keyword values from left to right.
+4. Evaluate the final `**kwargs` expression, if present.
 
-### 8.3 Call descriptors (section 8)
-- `CALL_V2` operand < section 8 `elementCount`; descriptor flags reserved bits
-  zero; `keywordNameIndices` within names-section bounds; argument totals
-  within `maxCallArguments`.
+Positional or starred positional arguments after an explicit keyword argument
+are rejected by the initial grammar; `**kwargs` must be last. The compiler must
+not reorder side-effecting expressions to fit a different stack layout.
 
-### 8.4 Instruction stack effects
-- `MAKE_FUNCTION_V2`: stack height at the instruction equals the function's
-  default count `D` (from section 7) plus the normal creation baseline; pops
-  `D`, pushes 1.
-- `CALL_V2`: stack effect computed from the descriptor (§7.4) matches the
-  verifier's tracked stack height.
-- All v1 control-flow, jump-target, exception-region, and slot-reference
-  checks still apply.
+At runtime the VM:
 
-### 8.5 Defenses against malformed bytecode
-- **Truncated records/extension blocks:** length and count fields are bounds-
-  checked against the section length before reading.
-- **Integer overflow:** all count/offset arithmetic uses checked (wide)
-  arithmetic; overflow → verification failure.
-- **Invalid string/name references:** every name index is bounds-checked
-  against the names section.
-- **Oversized allocations during decode:** section `elementCount` and lengths
-  are validated against profile limits **before** allocating.
-- **Crafted bypass attempts:** there is no sentinel or flag that skips argument
-  validation — binding always runs the centralized binder (§9). A hand-crafted
-  module cannot omit keyword/duplicate/missing checks.
-- **Failure atomicity:** any verification failure rejects the **whole** module;
-  no partial execution.
+1. Removes the expansion dictionary, if present, and requires a guest dict;
+   removes the explicit keyword values; removes the expansion list, if present,
+   and requires a guest list; removes fixed positional values; then removes the
+   callable.
+2. Flattens the expansion list after the fixed positional arguments and merges
+   the expansion dictionary after explicit keyword entries. Wrong expansion
+   types, duplicate keyword assignments, and excessive expanded argument counts
+   produce controlled guest/resource failures; no values are truncated.
+3. Produces a normalized ordered call containing positional values and keyword
+   names/values. Explicit keyword order and dictionary insertion order are
+   preserved for deterministic diagnostics and binding.
+4. Invokes the centralized binder or the appropriate versioned host/legacy
+   adapter described in §8.
+
+### 7.4 Verification and errors
+
+Before execution, the verifier checks descriptor index bounds, all counts and
+reserved bits, name indices and duplicates, the exact stack effect, control-flow
+joins, and `max_stack`. Malformed
+descriptors, invalid expansion stack shapes, and stack underflow fail
+verification. Unknown keyword names, duplicate positional/keyword assignment,
+missing required parameters, and wrong runtime expansion types are guest
+calling-convention errors (`TypeError`-class), not host exceptions. Resource
+limit violations retain the existing hard/resource error behavior.
 
 ---
 
-## 9. Runtime architecture
+## 8. Central argument binder and cross-version adapters
 
-**PROPOSED future changes (not implemented in L2.5):**
+### 8.1 Guest argument-binding algorithm
 
-| Component | Required change |
+All guest-defined v2 functions use one binder. Given normalized positional
+values and ordered keyword entries:
+
+1. Bind fixed positional-capable parameters in declaration order. If there is
+   no `VARIADIC_POSITIONAL`, too many positional values are a guest `TypeError`.
+2. If `VARIADIC_POSITIONAL` exists, collect all remaining positional values into
+   a new guest list (possibly empty) and bind it to that parameter.
+3. Resolve each keyword name against declared parameters. Ordinary parameters
+   accept keywords unless `POSITIONAL_ONLY`; keyword-only parameters accept
+   keywords; variadic parameters do not accept a keyword named after themselves.
+   A keyword for a positional-only or otherwise non-keyword parameter is either
+   collected by `**kwargs` or rejected as unknown, according to whether that
+   variadic keyword parameter exists.
+4. Reject a keyword that duplicates an already positional assignment, duplicate
+   keyword assignments, unknown keywords without `**kwargs`, and missing
+   required parameters with guest `TypeError` diagnostics.
+5. Collect all unmatched keyword entries into a new guest dict for
+   `VARIADIC_KEYWORD`, preserving deterministic order. Without that parameter,
+   any unmatched entry is an unknown-keyword error.
+6. For every unassigned non-variadic parameter with `HAS_DEFAULT`, bind the
+   closure's dense default array entry at that parameter's default ordinal (the
+   number of `HAS_DEFAULT` parameters before it in declaration order). Explicit
+   `None` counts as assigned. If an unassigned parameter has no default, raise
+   missing-required-argument `TypeError`.
+7. Bind the resulting values to local slots in parameter index order. The first
+   `P` slots use the existing positional parameter/cell path; the remaining
+   declared slots require the v2 frame-binding path, including cell-backed
+   initialization, because the current `bindParameter` method only accepts slots
+   below the function record's positional `parameterCount`. Variadic parameters
+   receive their list or dict even when empty.
+
+Error precedence is deterministic: resource/limit failures are reported first;
+then positional arity errors; then keyword entries in normalized call order for
+duplicate or unknown keywords; then missing required parameters in declaration
+order. No diagnostic depends on hash iteration order.
+
+The binder never invokes host code and never exposes a host callable as a guest
+function. Host built-ins and device functions remain behind explicit adapters
+with their own validated calling conventions and capability checks.
+
+### 8.2 Cross-version invocation
+
+A callable must retain its **defining module's format version** (or an
+equivalent verified signature kind). The current single-`VmModuleView` closure
+model does not contain that identity; adding it is a required future runtime
+change. The caller's version must never be used to interpret a callee's
+signature.
+
+| Caller → callee | Required adapter behavior |
 |---|---|
-| `PbcDecoder` | Add version dispatch on `formatVersion` (§4.2); parse v2 sections 7–8 and v2 layouts only for `0x0200` |
-| `PbcEncoder` | Emit `0x0200` header + sections 7–8 + new opcodes when v2 features are used; keep emitting `0x0100` for the existing subset |
-| `PbcVerifier` | Add v2 checks (§8); keep all v1 checks |
-| `VirtualMachine` | Execute `MAKE_FUNCTION_V2` (`0x63`) and `CALL_V2` (`0x64`); function objects store signature + default values |
-| **Argument binder** | **Single centralized guest binder** handling required/optional/positional/keyword/`*args`/`**kwargs`, duplicates, unknown keywords, missing params |
-| Built-in / host APIs | Keep **explicit adapters** with their own calling conventions; they never weaken guest validation |
-| Function object (runtime) | Holds parameter descriptors + evaluated default values; reachable from GC |
-| `VmCheckpointCodec` | Own version bump if v2 runtime state (defaults, new frame data) must be checkpointed |
+| v1 → v1 | Existing exact positional arity behavior. |
+| v1 → v2 | The v1 `CALL` supplies only positional values. Pack them with an empty keyword map and invoke the v2 binder. Defaults may apply; unsatisfied required keyword-only parameters produce guest `TypeError`. |
+| v2 → v2 | Use the centralized binder with the callee's signature. |
+| v2 → v1 | Normalize the call, then use a legacy adapter. It accepts only an empty final keyword map; positional values, including any flattened `*args`, must exactly match the v1 parameter count. Nonempty keyword entries, including a nonempty `**kwargs` expansion, produce guest `TypeError`; an empty expansion is equivalent to no keywords. It does not synthesize defaults or variadic values. |
+| any → host built-in/device function | Use the host adapter. Positional-only host APIs reject keyword calls unless they explicitly declare and validate a keyword convention. Capability checks remain mandatory. |
 
-**Separation guarantee:** host-provided device APIs remain behind explicit,
-capability-gated adapters. Guest argument binding never routes through host
-callables, and no host callable can be invoked as a guest function.
+Both v1 and v2 modules may be loaded by one v2-capable runtime. A v1-only
+runtime rejects a v2 container at the format-version check. Cross-version module
+imports must preserve the defining module identity and use these adapters; no
+raw host object or unrestricted callable crosses the boundary.
 
 ---
 
-## 10. Compatibility guarantees
+## 9. Runtime, compiler, GC, and persistence architecture
 
-1. **v1.0 modules** (`formatVersion = 0x0100`) load and execute **unchanged**
-   on a v2-capable runtime. Their meaning is identical to today.
-2. **v2 modules** (`formatVersion = 0x0200`) are **rejected** by v1-only
-   decoders with `VERSION_UNSUPPORTED` — fail-safe, no partial execution.
-3. **Coexistence:** a v2-capable installation can load **both** v1 and v2
-   modules in the same runtime.
-4. **Cross-version calls:**
-   - v1 → v2: a v1 `CALL` (positional only) can invoke a v2 function; the
-     binder maps positional args to the v2 function's positional parameters.
-     If the v2 function **requires** keyword/variadic binding that a positional
-     call cannot satisfy, the call fails with a guest `TypeError`.
-   - v2 → v1: `CALL_V2` with only positional args can call a v1 function; keyword
-     calls to a v1 function fail with a guest `TypeError` (v1 functions have no
-     keyword parameters).
-5. **Checkpoints:** `VmCheckpointCodec` has its **own version**. A checkpoint
-   written under v2 execution that a v1 runtime cannot restore is rejected by
-   the checkpoint version check — fail-safe. Checkpoints reference `PbcModule`
-   objects; the PBC format version is independent of the checkpoint version.
-6. **OS packages:** the manifest `ApiVersion` is separate from the PBC
-   `formatVersion`. A package with a v2 entrypoint PBC requires a v2-capable
-   runtime; older runtimes reject it at decode time.
-7. **No silent rewrite:** existing user data (saves, packages, checkpoints) is
-   **never** automatically rewritten. Migration is an explicit, optional tool
-   step (§11).
+The following are **future implementation requirements**, not changes made in
+L2.6:
+
+| Component | Required future work |
+|---|---|
+| `PbcDecoder` / `PbcEncoder` | Add explicit format/language dispatch, typed v2 sections, fixed `CALL_V2` decoding, canonical encoding, and complete bounds/CRC validation. Current code hard-codes v1 section and opcode rules. |
+| `PbcVerifier` | Validate v2 headers/sections/signatures/descriptors, derive `MAKE_FUNCTION` and `CALL_V2` stack effects from validated metadata, and retain all v1 checks. |
+| `CompilerEngine` / `InstructionEmitter` | Emit default expressions at definition sites, emit signature and call descriptor sections, and share the verifier's stack-effect rules when computing `max_stack`. |
+| `VmModuleView` / `VirtualMachine` | Retain typed v2 metadata and defining-module version; execute reused `MAKE_FUNCTION` and new `CALL_V2`; route calls through the centralized binder/adapters. |
+| `VmClosure` / frame binding | Store default values and defining-module identity; retain defaults in GC and bind all parameter categories safely. |
+| Host/device adapters | Keep explicit positional/keyword conventions and capability checks; never bypass guest validation. |
+| Checkpoint model | Add a separately versioned representation for closure defaults and any new runtime state, or refuse unsupported sessions. |
+
+No host filesystem, process, reflection, arbitrary Java object, or unrestricted
+network capability is introduced. Bytecode and checkpoints never grant device
+capabilities.
 
 ---
 
-## 11. Migration strategy
+## 10. Version compatibility and minor versions
 
-1. **L2.5 (now):** design only. No implementation. Owner review of this
-   document.
-2. **Phase A (requires approval):** implement the v2 **decoder + verifier +
-   VM opcodes** (`MAKE_FUNCTION_V2`, `CALL_V2`, sections 7–8) in a
-   backward-compatible way — v1 modules keep working throughout.
-3. **Phase B:** compiler emits **v2 only when v2-only features are used**
-   (defaults/kwargs/variadic); it continues to emit **v1.0** for the existing
-   subset. This keeps existing programs byte-identical.
-4. **Phase C (optional tool):** an explicit `pbc v1→v2` conversion tool
-   re-emits a v1 module with a `0x0200` header and any added sections. For
-   modules using only the existing subset, conversion is essentially a header
-   version bump (content layouts are unchanged). Conversion is **never**
-   automatic.
-5. **Existing saves/packages/checkpoints:** no action required; v1 files keep
-   working. New v2 programs simply require a v2-capable runtime.
+### 10.1 Independent format/language matrix
 
----
+The initial supported combinations are:
 
-## 12. Security considerations
+| `formatVersion` | `languageVersion` | V1-only reader | V2-capable reader |
+|---:|---:|---|---|
+| `0x0100` | `0x0100` | Supported; exact existing v1 behavior | Supported legacy module |
+| `0x0100` | `0x0200` | Rejected | Rejected initially: new language semantics require the v2 container |
+| `0x0100` | any other value | Rejected | Rejected |
+| `0x0200` | `0x0100` | Rejected at format dispatch | Supported only with non-extended signatures and no `CALL_V2`; binary container is still v2 |
+| `0x0200` | `0x0200` | Rejected at format dispatch | Supported full v2 semantics |
+| `0x0200` | any other value | Rejected | Rejected as unsupported language version/combination |
+| any other format | any language | Rejected | Rejected before version-specific decoding |
 
-- **Version confusion:** dispatch happens at the header **before** any
-  version-specific parsing; a v2 decoder never reads v1 bytes with v2 layouts
-  and vice versa (§4.2). Cross-version interpretation is structurally
-  impossible.
-- **Reserved fields:** `reserved16`, `reserved32a`, `reserved32b`, function
-  `reserved`/`reserved2`, and all reserved flag bits **must be zero** and are
-  rejected otherwise. None acquire new meanings.
-- **No validation bypass:** argument binding always runs the centralized
-  binder; there is no sentinel/flag path that skips keyword, duplicate, or
-  missing-parameter checks (§8.5). The L2 sentinel-default workaround remains
-  rejected.
-- **Bounds and overflow:** all descriptor indices, name indices, counts, and
-  offsets are bounds-checked; arithmetic is overflow-checked; allocations are
-  capped by profile limits **before** allocation (§8.5).
-- **Resource limits:** `maxParameters` (64), `maxCallArguments` (64),
-  `maxCollectionItems`, `maxConstants` (4096), `maxNames` (4096), file/section
-  size caps all apply to v2 structures. Expansion of `*args`/`**kwargs` is
-  bounded.
-- **Sandbox preserved:** no host filesystem, process, network, reflection, or
-  arbitrary Java object access is introduced. Host capabilities remain
-  behind explicit, capability-gated adapters (§9).
-- **Guest errors:** normal calling-convention failures raise **guest
-  exceptions**; malformed bytecode fails **verification** before execution.
-  Neither leaks host exceptions.
+This matrix keeps the axes independent without guessing. A v2 container can
+carry language 1.0 semantics for a legacy subset, but its binary format is still
+v2 and a v1-only reader rejects it. A future version may explicitly allow
+additional combinations when every required feature is representable.
+
+### 10.2 Minor versions and unsupported features
+
+- Versions remain packed `(major << 8) | minor`. Unknown majors are always
+  rejected. A reader accepts a minor version only when it explicitly declares
+  support for that version or a compatible range; it never silently treats an
+  unknown minor as the latest known version.
+- Within one major, a minor version may add only explicitly specified compatible
+  features. Changes to mandatory layout, existing operand meanings, or required
+  execution semantics require a new major version. The signature-derived
+  `MAKE_FUNCTION` rule is part of the new `0x0200` major; v1 retains its original
+  fixed `+1` rule.
+- A known format/language version does not imply that every feature is
+  implemented. If a module uses an unsupported opcode, known section, signature
+  flag, call form, or language feature, loading/verification fails with a
+  controlled unsupported-feature diagnostic before execution. It is not
+  silently downgraded or partially executed.
+- Unknown optional opaque sections may be ignored only under the explicit
+  section rules above. Unknown mandatory sections and unknown opcodes are
+  rejected. Signature and call descriptor sections can never be ignored when
+  they are required for verification or execution.
+- Device profiles may impose lower resource limits or deny capabilities. Those
+  failures remain controlled load/admission/call errors as defined by the
+  existing security model; bytecode never grants a capability.
 
 ---
 
-## 13. Test strategy
+## 11. Checkpoint compatibility and migration rules
 
-**PROPOSED test plan (to be implemented with Phase A):**
+### 11.1 Current source constraints
 
-### 13.1 Version handling
-- Valid v1 decode (regression: existing fixture corpus must pass unchanged).
-- Valid v2 decode.
-- Unsupported versions (`0x0300`, `0x0000`) → `VERSION_UNSUPPORTED`.
-- Corrupted magic, truncated header, truncated section directory, truncated
-  records.
-- **Version confusion:** feed v2 bytes to a v1 decoder and v1 bytes to a v2
-  decoder — both must fail safely, never misinterpret.
+`VmCheckpointCodec` currently uses its own `VMCKPT1` magic and `VERSION = 1`.
+It hashes the canonical encoded PBC module and the execution profile and
+rejects a mismatch with `CHECKPOINT_COMPATIBILITY`. Its closure graph node
+contains only function ID and capture environment. The restorer validates
+function IDs, instruction positions, frames, and exception regions against the
+supplied module.
 
-### 13.2 Signature validation
-- Required / default / keyword-only / `*args` / `**kwargs` / combined
-  signatures decode and verify.
-- Invalid ordering (non-default after default), duplicate parameter names,
-  multiple variadics of one kind, excessive parameter counts,
-  reserved-flag-bit violations, `elementCount` mismatch.
+Therefore:
 
-### 13.3 Call encoding
-- Positional (`CALL`), named, mixed, `*values` expansion, `**options`
-  expansion, and all combinations.
-- Duplicate assignment, unknown keyword, missing required parameter, too many
-  positional args → guest exceptions.
-- Invalid descriptor index, invalid name index, reserved flag bits.
+- The checkpoint format version is independent of the PBC format version.
+  The profile hash must cover every execution-affecting profile setting; adding
+  a setting without updating that identity must make old checkpoints
+  incompatible rather than silently restoring them.
+- Every v2 signature and call descriptor must be included in canonical PBC
+  encoding and therefore in the module hash. Identity is the canonical encoded
+  module, not merely its source text or a noncanonical container spelling.
+  Omitting descriptors from the encoding would make changed signatures
+  invisible to checkpoint compatibility checks.
+- A changed function signature, parameter order/count, local-slot mapping, code
+  range, instruction offset, or exception layout is **not** restorable into an
+  existing suspended session. The exact module/profile identity check must
+  reject it; frames must never be rebound to a different signature.
 
-### 13.4 Security
-- Malformed bytecode, integer overflow in counts/offsets, excessive
-  allocation attempts, invalid string indexes, invalid control-flow targets,
-  resource exhaustion — all rejected at verification.
+### 11.2 Required compatibility rules
 
-### 13.5 Compatibility
-- Existing v1 fixture corpus passes on the v2-capable runtime.
-- Cross-version calls (v1→v2, v2→v1) behave per §10.
-- Checkpoint version rejection for incompatible state.
+| Situation | Required result |
+|---|---|
+| Supported checkpoint version, exact same canonical module bytes, same execution profile | Restore using that checkpoint version's schema. |
+| Checkpoint module hash or profile hash differs | Reject with `CHECKPOINT_COMPATIBILITY`; no partial restore. |
+| Function signature/code/metadata changed relative to the checkpoint | Reject, even if some function IDs or offsets happen to match. |
+| Unknown or unsupported checkpoint version | Reject safely before graph interpretation or execution. |
+| V1 checkpoint for an identical v1 module | Remains supported by v1 runtimes and by v2 runtimes that explicitly support checkpoint version 1. |
+| V2 checkpoint for an identical v2 module | Requires a checkpoint implementation that explicitly supports the new checkpoint version and all v2 runtime state. |
+| Default-bearing closure in an existing v1 checkpoint schema | Not representable. Refuse checkpointing or require the separately versioned checkpoint extension; never omit defaults. |
+| Suspended frame with changed signature/module identity | Reject; never resume with rebound parameters or a different code layout. |
 
-### 13.6 Fuzzing (future)
-- Fuzz targets for the **decoder** and **verifier** over both v1 and v2
-  inputs: random byte mutations, truncated inputs, and structured malformed
-  signatures/descriptors. Any crash, hang, or acceptance of malformed input
-  is a failure.
+A future checkpoint v2 must preserve each closure's dense default array (with
+the signature identity needed to interpret its ordinals), its object identity
+and cycles, capture environments, frames, operand stacks, exception regions,
+and suspension state. Until that exists, sessions containing such closures are not
+checkpoint eligible. Existing v1 checkpoint bytes are never rewritten or
+silently converted. Any future migration is an explicit, validated tool step
+with owner approval.
 
 ---
 
-## 14. Open architectural decisions
+## 12. Security and verifier invariants
 
-The following require **owner approval** before implementation:
+1. **Version isolation:** format dispatch occurs before version-specific section
+   or instruction decoding; v1 and v2 bytes are never interpreted with each
+   other's layouts.
+2. **Reserved data stays reserved:** header reserved fields, function reserved
+   fields, local-slot reserved bits, and all new reserved flag bits must be zero.
+   No reserved v1 field or feature bit is repurposed.
+3. **Complete pre-execution verification:** header, directory, CRCs, sections,
+   signatures, call descriptors, references, features, control flow, stack
+   heights, and `max_stack` are validated before a session executes. Failure is
+   atomic; there is no partial execution.
+4. **Static stack effects:** `MAKE_FUNCTION` derives `D` from the validated
+   target signature; `CALL_V2` derives its exact stack effect from its validated
+   descriptor. Compiler and verifier use the same rules.
+5. **No validation bypass:** runtime argument binding always performs keyword,
+   duplicate, missing-parameter, variadic, and type checks. Hand-crafted
+   bytecode cannot omit them through a sentinel or flag.
+6. **Bounded decoding:** counts and lengths are checked against profile limits
+   and containing sections before allocation; arithmetic is overflow-checked;
+   malformed/truncated input is rejected.
+7. **Determinism:** canonical table/section ordering, left-to-right evaluation,
+   ordered keyword processing, and deterministic diagnostics are required.
+8. **Resource safety:** existing instruction, stack, call-depth, parameter,
+   argument, collection, memory, and file limits apply. Expansion cannot bypass
+   argument or memory limits.
+9. **GC/checkpoint completeness:** closure defaults and all referenced values
+   remain reachable and accounted for. Unsupported runtime state is never
+   silently omitted from a checkpoint.
+10. **Capability separation:** host APIs remain explicit adapters with
+    capability checks. No host filesystem, process, reflection, arbitrary Java
+    object, or unrestricted network access is exposed.
 
-- **O-1. Default evaluation semantics.** Define-time (recommended, §6) vs.
-  constant-only vs. per-invocation. Affects language fidelity, bytecode
-  complexity, and persistence of function objects.
-- **O-2. Container reuse vs. new container.** This design reuses the existing
-  header + section directory (§3). A new versioned container was considered
-  and rejected as unnecessary; confirm agreement.
-- **O-3. Section-ID redefinition for v2.** v2 redefines section IDs 7–8 for
-  `formatVersion = 0x0200` (safe due to header dispatch, §4.3). Confirm this
-  is acceptable vs. allocating a fresh ID range.
-- **O-4. `languageVersion` for v2 files.** Proposed `0x0200`; confirm vs.
-  keeping `0x0100` when only the format (not the language subset) changes.
-- **O-5. Signature storage.** Dense per-function section (recommended, §5.1)
-  vs. sparse (only functions with extended signatures) vs. in-place function
-  record extension.
-- **O-6. Checkpoint versioning.** Whether/when `VmCheckpointCodec` needs a
-  new version for v2 runtime state (function defaults, new frame data).
-- **O-7. Minor-version policy.** Which `0x02xx` minor versions a reader
-  accepts, and the rules for declaring a minor version compatible.
+---
 
-**No implementation of PBC v2 begins until these are resolved and the owner
-approves.** L3 has not started.
+## 13. Migration strategy
+
+1. **L2.5/L2.6 (current):** documentation and review only. Owner reviews the
+   final recommendation and open implementation risks.
+2. **Phase A, only after approval:** implement versioned v2 decoding,
+   verification, typed metadata, reused `MAKE_FUNCTION` semantics, and
+   `CALL_V2`, while keeping v1 modules readable and unchanged.
+3. **Phase B:** the compiler emits v2 only when v2-only language features are
+   used; it continues to emit v1.0 for the existing subset. Default and keyword
+   semantics require the runtime closure/binder changes described above.
+4. **Phase C:** an optional explicit v1→v2 conversion tool may re-emit modules
+   with the v2 header and required sections. Conversion is never automatic and
+   never rewrites persisted user data silently.
+5. **Checkpoints:** retain existing v1 checkpoint support. Add any v2 runtime
+   state through a separate checkpoint version; refuse unsupported sessions
+   rather than losing state.
+
+---
+
+## 14. Test strategy for the future implementation
+
+No new executable tests are added in this documentation-only milestone. The
+future implementation must include at least:
+
+- Golden v1 byte-for-byte compatibility tests and v2 header/section golden
+  tests; unsupported versions, version confusion, truncation, bad CRCs, and
+  malformed directory cases.
+- Signature schema tests for every parameter category, ordering violations,
+  duplicate names, count mismatches, reserved bits, and excessive counts.
+- `MAKE_FUNCTION` stack-effect tests with zero and multiple defaults, compiler/
+  verifier `max_stack` agreement, underflow, and exceptional control flow.
+- `CALL_V2` tests for positional, named, mixed, `*args`, `**kwargs`, combined
+  calls, wrong expansion types, duplicate/unknown/missing arguments, descriptor
+  bounds, and stack effects.
+- Define-time default order, shared mutable identity, explicit `None` versus
+  missing values, exceptions during default evaluation, GC retention/cycles,
+  and checkpoint persistence of defaults.
+- Cross-version caller/callee and host-adapter tests, plus checkpoint tests for
+  exact module/profile identity, changed signatures, suspended frames, and
+  unsupported checkpoint versions.
+- Decoder/verifier fuzzing for both format versions, including crafted
+  signatures and call descriptors.
+
+---
+
+## 15. Owner decisions and remaining risks
+
+### Resolved by this review (recommended final decisions)
+
+- **D1:** Reuse the existing container and explicit `formatVersion` dispatch;
+  preserve v1 bytes and behavior.
+- **D2:** Keep sections 7–8 as source-map/debug metadata. Use known high
+  sections `0x0100` (signatures) and `0x0101` (calls), with exact v2 rules.
+- **D3:** Do **not** add `MAKE_FUNCTION_V2`. Reuse `MAKE_FUNCTION` with a
+  signature-derived stack effect; the existing function ID is sufficient for
+  lookup.
+- **D4:** Add only `CALL_V2` (`0x63`, U32 descriptor index) for keyword and
+  expansion calls; its necessity is demonstrated by the existing CALL operand
+  and VM call path.
+- **D5:** Use dense signature records with an extended/non-extended flag,
+  separate declared and positional parameter counts, and per-parameter flags;
+  preserve the existing function record's positional `parameterCount` meaning
+  and the local-slot flag semantics.
+- **D6:** Use define-time, left-to-right default evaluation with values stored
+  on closures and shared mutable defaults. Explicit `None` differs from a
+  missing argument. The current runtime's missing closure/checkpoint support is
+  documented as a prerequisite, not hidden by another semantic.
+- **D7:** Make `formatVersion` and `languageVersion` independent and adopt the
+  compatibility matrix in §10. `compilerVersion` remains producer metadata.
+- **D8:** Use default-deny minor-version handling: unknown versions and
+  unsupported features fail safely; only explicitly compatible additions are
+  accepted.
+- **D9:** Use one centralized guest binder and explicit legacy/host adapters;
+  callables carry their defining module version.
+- **D10:** Keep checkpoint versioning independent, require exact module/profile
+  identity, reject changed signatures, and refuse unsupported runtime state.
+
+### Remaining implementation risks / approval points
+
+- Reusing `MAKE_FUNCTION` with a signature-dependent stack effect requires a
+  coordinated compiler, verifier, and VM change. If that contextual opcode
+  semantics is not approved, a new function-creation opcode requires a separate
+  owner decision; it is not silently introduced here.
+- The current runtime lacks closure default storage, defining-module identity,
+  and checkpoint representation for defaults. Full semantics and checkpointing
+  cannot be completed safely until those prerequisites are implemented.
+- Cross-version module calls are not supported by the current single-module VM
+  path; the loader/callable identity and adapters must be implemented together.
+- The new high section IDs claim currently opaque extension IDs only for v2.
+  Owner approval is required for that allocation; sections 7–8 must not be
+  repurposed.
+- Initial default expressions are synchronous/non-yielding. Suspended default
+  evaluation remains deferred rather than being given ambiguous semantics.
+
+**No PBC v2 implementation, L3 work, release, or merge is authorized by this
+document. Explicit owner approval is required before implementation.**

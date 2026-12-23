@@ -1,12 +1,13 @@
 # Power Up! Language v2 — Specification Hub
 
-> **Status:** L0 architecture audit, L1–L2 implementation, and L2.5 PBC v2
-> design. This directory contains the Language v2 design contract, derived from
-> a source-level audit of the current implementation (branch
-> `vibe/feat/parser-ast-225498`). L1 (collections) and L2 (lambda/first-class
-> functions/closures) are implemented and tested. **L2.5 is a design-only
-> milestone: the PBC v2 specification is proposed, not implemented, and awaits
-> owner approval.**
+> **Status:** L0 architecture audit, L1–L2 implementation, and L2.5/L2.6 PBC
+> v2 design and technical review. This directory contains the Language v2
+> design contract, derived from a source-level audit of the current
+> implementation (branch `vibe/feat/parser-ast-225498`). L1 (collections) and
+> L2 (lambda/first-class functions/closures) are implemented and tested.
+> **L2.5/L2.6 are design-only milestones: the PBC v2 specification is a
+> reviewed recommendation, not implemented, and awaits explicit owner
+> approval.**
 
 ---
 
@@ -34,10 +35,10 @@ cite actual source files and tests, not design documents.
 | [grammar-roadmap.md](grammar-roadmap.md) | Current grammar subset vs. target grammar, and the order in which grammar features should land. |
 | [runtime-architecture.md](runtime-architecture.md) | Audited VM/runtime architecture: value model, frames, closures, exceptions, GC, scheduler, and evolution guidance. |
 | [bytecode-evolution.md](bytecode-evolution.md) | PBC v1.0 audit and the PBC v2 direction (versioning, opcode evolution, source maps, verification, migration). |
-| [pbc-v2-design.md](pbc-v2-design.md) | **L2.5 DESIGN ONLY:** full PBC v2 architecture — header/versioning, function signature layout, default semantics, CALL encoding, verifier, compatibility, migration, and open decisions. Not implemented; awaits owner approval. |
+| [pbc-v2-design.md](pbc-v2-design.md) | **L2.5/L2.6 DESIGN ONLY:** reviewed PBC v2 recommendation — exact container/section rules, signature and CALL_V2 schemas, opcode necessity, default/GC semantics, version matrix, checkpoint rules, verifier invariants, and remaining risks. Not implemented; awaits owner approval. |
 | [security-model.md](security-model.md) | Audited sandbox, capability, and resource model; boundaries that must be preserved. |
 | [migration-strategy.md](migration-strategy.md) | How language v2 features migrate onto PBC v1.0 / v2 without breaking existing programs. |
-| [roadmap.md](roadmap.md) | Dependency-aware milestone plan (L1–L15, incl. L2.5 PBC v2 design) with scope, dependencies, gates, and acceptance criteria. |
+| [roadmap.md](roadmap.md) | Dependency-aware milestone plan (L1–L15, incl. L2.5/L2.6 PBC v2 design and review) with scope, dependencies, gates, and acceptance criteria. |
 
 ---
 

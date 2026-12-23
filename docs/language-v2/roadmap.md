@@ -27,7 +27,8 @@
 L1 Control Flow & Collections (foundation)
   ├─ L2 Advanced Functions, Closures, Recursion
   │     └─ L2.5 PBC v2 Architecture & Migration Design (docs only)
-  │           └─ (gates L3, L4, L9 and other PBC-v2 features)
+  │           └─ L2.6 PBC v2 Design Review & Final Decisions (docs only)
+  │                 └─ (gates L3, L4, L9 and other PBC-v2 features)
   ├─ L10 Virtual File I/O & Serialization (storage APIs)
   └─ L12 Debugging & Diagnostics (source maps)
         └─ L3 Iterators & Generators
@@ -45,9 +46,9 @@ L1 Control Flow & Collections (foundation)
 
 > Some edges are soft (e.g. L7 stdlib can grow incrementally). The graph shows
 > the **critical path**; independent tracks (debugging, file I/O) can proceed in
-> parallel once their foundations exist. **L2.5 is a documentation-only design
-> milestone**; milestones that require PBC v2 (L3, L4, L9, and advanced function
-> binding) are gated on owner approval of the
+> parallel once their foundations exist. **L2.5/L2.6 are documentation-only
+> design and review milestones**; milestones that require PBC v2 (L3, L4, L9,
+> and advanced function binding) are gated on owner approval of the
 > [pbc-v2-design.md](pbc-v2-design.md) specification.
 
 ---
@@ -87,8 +88,9 @@ L1 Control Flow & Collections (foundation)
 - **Deferred (require PBC v2, awaiting owner approval):** default parameter
   values, keyword arguments, `*args`, `**kwargs`. The v1.0 `Function` record
   cannot store defaults/variadic markers and `CALL` conveys no keyword names.
-  The exact incompatibility is in [functions.md](functions.md) §3; the full
-  PBC v2 design is in [pbc-v2-design.md](pbc-v2-design.md) (L2.5, design only).
+  The exact incompatibility is in [functions.md](functions.md) §3; the reviewed
+  PBC v2 design is in [pbc-v2-design.md](pbc-v2-design.md) (L2.5/L2.6, design
+  only).
 - **Dependencies:** L1.
 - **Test strategy (delivered):** 37 new tests (lambda parser + function
   semantics: first-class, higher-order, lambda, closures, composition, GC).
@@ -113,13 +115,31 @@ L1 Control Flow & Collections (foundation)
   features labeled DESIGN ONLY pending owner approval.
 - **Acceptance:** the design doc covers all required sections and every
   proposal is evidence-based against the v1.0 source. **Implementation of PBC
-  v2 is gated on owner approval** (open decisions O-1…O-7 in the design doc).
+  v2 is gated on owner approval.** L2.6 reviewed and resolved the initial
+  open questions; see the decisions and remaining risks in the design doc.
+
+### L2.6 — PBC v2 Design Review & Final Architecture Decisions — **COMPLETE (design only)**
+- **Scope:** source-level review of the L2.5 proposal; exact container and
+  section rules, signature and CALL_V2 schemas, opcode necessity, independent
+  format/language versions, cross-version adapters, default/GC semantics, and
+  checkpoint compatibility. **No executable code or format is changed.**
+- **Dependencies:** L2.5.
+- **Deliverable:** reviewed [pbc-v2-design.md](pbc-v2-design.md) and updated
+  cross-references in `bytecode-evolution.md`, `functions.md`, and `README.md`.
+- **Key decisions:** preserve sections 7–8; use high sections `0x0100`/`0x0101`;
+  reuse `MAKE_FUNCTION` (no `MAKE_FUNCTION_V2`); retain `CALL_V2` only for the
+  demonstrated keyword/expansion need; preserve positional `parameterCount`;
+  use independent language versions and exact checkpoint identity.
+- **Compatibility:** PBC v1.0 remains byte-for-byte supported; all v2 features
+  remain DESIGN ONLY pending explicit owner approval.
+- **Acceptance:** all nine L2.6 investigations are answered with source
+  evidence, and remaining implementation risks are explicit. L3 has not started.
 
 ### L3 — Iterators and Generators
 - **Scope:** user-defined iterators, `yield`, generator functions, resumable
   frames.
-- **Gate:** requires owner approval of the PBC v2 design (L2.5) — `YIELD`
-  generalization and generator suspension target PBC v2.
+- **Gate:** requires owner approval of the reviewed PBC v2 design (L2.5/L2.6) —
+  `YIELD` generalization and generator suspension target PBC v2.
 - **Dependencies:** L2 (functions), scheduler substrate (present).
 - **Expected modules:** `runtime/vm/` (suspension), `runtime/scheduler/`,
   `language/ast/Ast.java` (`Yield`), PBC `YIELD` generalization.
