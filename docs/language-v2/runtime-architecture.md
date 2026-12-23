@@ -189,7 +189,7 @@ serialization in the execution path.
   automatically without changing the generator to `SUSPENDED`.
 - `VmGeneratorRuntime` enforces 64 suspended generators and 64 nested drivers.
   Suspended frames are deactivated for active-recursion accounting and reactivated
-  on resume. The complete JDK-only suite currently passes 903 tests, including 26
+  on resume. The complete JDK-only suite currently passes 904 tests, including 27
   focused generator runtime tests.
 - **Remaining gates:** normal compiler V2 emission and source-level generator
   acceptance require separate approval; V2 checkpoint restoration and cross-module

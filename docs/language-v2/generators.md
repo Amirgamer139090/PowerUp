@@ -604,8 +604,8 @@ operation, never a RAM-saving side effect of suspension.
 
 ## 11. Testing strategy
 
-The runtime foundation currently has 26 focused `GeneratorRuntimeTest` tests plus
-the frontend/verifier tests. The complete JDK-only suite passes with 903 tests.
+The runtime foundation currently has 27 focused `GeneratorRuntimeTest` tests plus
+the frontend/verifier tests. The complete JDK-only suite passes with 904 tests.
 The table below records the full target matrix; source-level compiler integration,
 persistent checkpoint restoration, and cross-module execution remain future
 acceptance work.
