@@ -160,21 +160,26 @@ never bypass runtime validation.
 
 ### 3.1 Proposed PBC v2 migration (for approval — not implemented)
 
-A minimal, backward-compatible v2 (`0x0200`) that keeps v1.0 readable:
+The full PBC v2 architecture and migration specification — header/versioning,
+signature layout, default-evaluation semantics, CALL encoding, verifier,
+compatibility guarantees, and migration strategy — is documented in
+**[pbc-v2-design.md](pbc-v2-design.md)** (**DESIGN ONLY**, L2.5). In brief, the
+proposed direction is:
 
-- **Function signature metadata:** extend the function record (or add a
-  parameter-descriptor section) with, per parameter: a flags word
-  (`POSITIONAL_ONLY`, `HAS_DEFAULT`, `VARIADIC_POSITIONAL`, `VARIADIC_KEYWORD`,
-  `KEYWORD_ALLOWED`) and an optional **default-value constant index**.
-- **Call convention:** add a keyword-aware call form (e.g. a `CALL_KW` opcode or
-  an extended `CALL` operand carrying a name-table index list) so the VM can
-  match keyword arguments to parameters and detect unknown/duplicate/missing
-  parameters at runtime.
-- **Verifier:** validate the new signature metadata, default constant references,
-  and the keyword call stack effects; reject malformed signatures.
-- **Compatibility:** v1.0 modules load and execute unchanged on a v2-capable VM;
-  the compiler emits v1.0 for programs using only the current subset and v2 only
-  when a v2-only feature is used. Conversion v1.0 → v2 is an explicit tool step.
+- **Function signature metadata:** a v2 signature-descriptor section with, per
+  parameter, a flags word (`POSITIONAL_ONLY`, `HAS_DEFAULT`,
+  `VARIADIC_POSITIONAL`, `VARIADIC_KEYWORD`, `KEYWORD_ALLOWED`).
+- **Default values:** evaluated once at definition time and stored on the
+  function object (define-time semantics — see the design doc §6).
+- **Call convention:** a dedicated keyword-aware call opcode (`CALL_V2`) with a
+  call-descriptor section, so the VM can match keyword arguments to parameters
+  and detect unknown/duplicate/missing parameters at runtime.
+- **Verifier:** validate the new signature metadata, descriptor references, and
+  call stack effects; reject malformed signatures.
+- **Compatibility:** v1.0 modules load and execute unchanged on a v2-capable
+  VM; the compiler emits v1.0 for programs using only the current subset and
+  v2 only when a v2-only feature is used. Conversion v1.0 → v2 is an explicit
+  tool step.
 
 **Owner approval is requested before implementing this migration.**
 

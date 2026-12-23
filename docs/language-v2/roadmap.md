@@ -26,6 +26,8 @@
 ```text
 L1 Control Flow & Collections (foundation)
   ├─ L2 Advanced Functions, Closures, Recursion
+  │     └─ L2.5 PBC v2 Architecture & Migration Design (docs only)
+  │           └─ (gates L3, L4, L9 and other PBC-v2 features)
   ├─ L10 Virtual File I/O & Serialization (storage APIs)
   └─ L12 Debugging & Diagnostics (source maps)
         └─ L3 Iterators & Generators
@@ -43,7 +45,10 @@ L1 Control Flow & Collections (foundation)
 
 > Some edges are soft (e.g. L7 stdlib can grow incrementally). The graph shows
 > the **critical path**; independent tracks (debugging, file I/O) can proceed in
-> parallel once their foundations exist.
+> parallel once their foundations exist. **L2.5 is a documentation-only design
+> milestone**; milestones that require PBC v2 (L3, L4, L9, and advanced function
+> binding) are gated on owner approval of the
+> [pbc-v2-design.md](pbc-v2-design.md) specification.
 
 ---
 
@@ -82,8 +87,8 @@ L1 Control Flow & Collections (foundation)
 - **Deferred (require PBC v2, awaiting owner approval):** default parameter
   values, keyword arguments, `*args`, `**kwargs`. The v1.0 `Function` record
   cannot store defaults/variadic markers and `CALL` conveys no keyword names.
-  The exact incompatibility and a proposed v2 migration are in
-  [functions.md](functions.md) §3.
+  The exact incompatibility is in [functions.md](functions.md) §3; the full
+  PBC v2 design is in [pbc-v2-design.md](pbc-v2-design.md) (L2.5, design only).
 - **Dependencies:** L1.
 - **Test strategy (delivered):** 37 new tests (lambda parser + function
   semantics: first-class, higher-order, lambda, closures, composition, GC).
@@ -94,9 +99,27 @@ L1 Control Flow & Collections (foundation)
   Advanced argument binding (defaults/kwargs/variadic) awaits the PBC v2
   decision.
 
+### L2.5 — PBC v2 Architecture & Migration Design — **COMPLETE (design only)**
+- **Scope:** documentation-only specification of a backward-compatible PBC v2
+  (`0x0200`): header/versioning and dispatch, function signature layout
+  (defaults, keyword-only, `*args`, `**kwargs`), default-evaluation semantics,
+  `CALL_V2` encoding, verifier and security requirements, runtime/compiler
+  change architecture, compatibility guarantees, migration strategy, and test
+  strategy. **No executable code, opcode, or format is changed.**
+- **Dependencies:** L2 (confirmed the exact v1.0 incompatibilities).
+- **Deliverable:** [pbc-v2-design.md](pbc-v2-design.md) plus updates to
+  `bytecode-evolution.md`, `functions.md`, and `README.md`.
+- **Compatibility:** PBC v1.0 unchanged and permanently supported; all v2
+  features labeled DESIGN ONLY pending owner approval.
+- **Acceptance:** the design doc covers all required sections and every
+  proposal is evidence-based against the v1.0 source. **Implementation of PBC
+  v2 is gated on owner approval** (open decisions O-1…O-7 in the design doc).
+
 ### L3 — Iterators and Generators
 - **Scope:** user-defined iterators, `yield`, generator functions, resumable
   frames.
+- **Gate:** requires owner approval of the PBC v2 design (L2.5) — `YIELD`
+  generalization and generator suspension target PBC v2.
 - **Dependencies:** L2 (functions), scheduler substrate (present).
 - **Expected modules:** `runtime/vm/` (suspension), `runtime/scheduler/`,
   `language/ast/Ast.java` (`Yield`), PBC `YIELD` generalization.

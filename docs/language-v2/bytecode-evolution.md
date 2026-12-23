@@ -1,7 +1,10 @@
 # Language v2 — Bytecode Evolution (PBC v1.0 → v2)
 
-> **Status:** L0. **PBC v1.0 is frozen and remains readable.** This document
-> audits v1.0 and designs v2. No v1.0 opcode or layout is modified by L0.
+> **Status:** L0 audit + L2.5 design. **PBC v1.0 is frozen and remains
+> readable.** This document audits v1.0 and summarizes the v2 direction; the
+> full PBC v2 architecture and migration specification is in
+> [pbc-v2-design.md](pbc-v2-design.md) (**DESIGN ONLY — not implemented**).
+> No v1.0 opcode or layout is modified.
 
 ---
 
@@ -67,6 +70,11 @@ them as `UNSUPPORTED_OPCODE`/`UNSUPPORTED_FEATURE`.
 
 ## 2. PBC v2 design
 
+> The complete PBC v2 format, versioning, signature layout, CALL encoding,
+> verifier, compatibility, and migration specification is in
+> [pbc-v2-design.md](pbc-v2-design.md) (**DESIGN ONLY**). This section
+> summarizes the direction; the design doc is authoritative.
+
 ### 2.1 Goals
 
 - Keep v1.0 readable; introduce v2 (`0x0200`) for new features.
@@ -106,9 +114,10 @@ them as `UNSUPPORTED_OPCODE`/`UNSUPPORTED_FEATURE`.
   - Modules: implement `IMPORT_MODULE` with allow-list.
   - New: `BUILD_TUPLE`, `BUILD_SET`, `MATCH_*` (pattern matching), async opcodes.
   - **Function signatures & calls (proposed, pending approval):** per-parameter
-    default values and variadic/keyword flags in the function record, plus a
-    keyword-aware call form. See [functions.md](functions.md) §3 for the exact
-    v1.0 incompatibility and the proposed v2 design.
+    default values and variadic/keyword flags (proposed v2 section 7 signature
+    descriptors) plus a keyword-aware call form (proposed `CALL_V2` + section 8
+    call descriptors). See [pbc-v2-design.md](pbc-v2-design.md) §5–§7 for the
+    exact layout and [functions.md](functions.md) §3 for the v1.0 incompatibility.
 
 ### 2.4 Module metadata
 
