@@ -9,13 +9,14 @@
 > modules emit explicitly selected PBC v2 when required. Verified V2 modules
 > support signatures, defaults, variadics, `CALL_V2`, lazy generator objects,
 > managed OOP values, suspension/resumption, iteration, `close`, GC ownership,
-> scheduler integration, resource limits, and user-defined modules with
+> scheduler integration, resource limits, user-defined modules with
 > import/export declarations, re-exports, cross-module inheritance, and
-> cross-module execution. V2 checkpoint restore with loaded modules and
+> cross-module execution, and an optional type system with static analysis
+> and runtime enforcement. V2 checkpoint restore with loaded modules and
 > unrelated compiler-wide V2 migration remain limited as documented in
 > [pbc-v2-design.md](pbc-v2-design.md) §16, [pbc-v2-audit.md](pbc-v2-audit.md),
-> [generators.md](generators.md), [oop-pbc-v2.md](oop-pbc-v2.md), and
-> [modules.md](modules.md).
+> [generators.md](generators.md), [oop-pbc-v2.md](oop-pbc-v2.md),
+> [modules.md](modules.md), and [types.md](types.md).
 
 ---
 
@@ -45,6 +46,7 @@ cite actual source files and tests, not design documents.
 | [oop-pbc-v2.md](oop-pbc-v2.md) | Implemented V2 OOP language minor, class metadata section, opcode allocations, verifier rules, and compatibility. |
 | [oop-test-matrix.md](oop-test-matrix.md) | Stage 4 adversarial test matrix, implementation evidence, acceptance criteria, and remaining validation gates. |
 | [modules.md](modules.md) | Stage 5 module system: import/export syntax, PBC module requirements and export metadata, module loader/registry, per-module execution state, cross-module execution, initialization semantics, security model, and deferred limitations. |
+| [types.md](types.md) | Stage 6 type system: optional type annotations, type expression grammar, type descriptor model, static analysis, runtime enforcement, PBC type metadata, and deferred capabilities. |
 | [language-design.md](language-design.md) | Language goals, non-goals, syntax philosophy, type semantics, scope, functions, implemented object model, collections, exceptions, modules, concurrency, memory, security, compatibility. |
 | [grammar-roadmap.md](grammar-roadmap.md) | Current grammar subset vs. target grammar, and the order in which grammar features should land. |
 | [runtime-architecture.md](runtime-architecture.md) | Audited VM/runtime architecture: value model, frames, closures, exceptions, GC, scheduler, and evolution guidance. |

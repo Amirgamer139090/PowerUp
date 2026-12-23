@@ -289,14 +289,35 @@ on syntax alone.
   checkpoint restore with loaded modules, package manager (L11).
   See [modules.md](modules.md) §8.
 
-### L6 — Type Annotations and Type Analysis
-- **Scope:** annotation syntax (`->`, parameter types), optional static checker.
-- **Dependencies:** L4/L5 (so annotations have something to describe).
-- **Expected modules:** `language/Parser.java`, new type-checker module,
-  diagnostics.
-- **Test strategy:** annotation parse tests, checker positive/negative tests.
-- **Compatibility:** no bytecode impact (compile-time only).
-- **Acceptance:** annotations parse; checker flags type errors when enabled.
+### L6 — Type Annotations and Type Analysis — **IMPLEMENTED (Stage 6)**
+- **Scope (delivered):** Optional type annotations (`param: Type`,
+  `-> Type`, `name: Type = value`), type expression grammar (primitives,
+  unions, nullable, collections, class references), immutable type
+  descriptor model (`TypeDescriptor`), type resolver (`TypeResolver`),
+  conservative static checker (`TypeChecker`), PBC type metadata section
+  (`SECTION_TYPES`), and runtime enforcement at function boundaries
+  (parameter and return checks).
+- **Dependencies:** L4/L5. Informs L7 stdlib typing.
+- **Implementation:** `language/types/TypeDescriptor.java`,
+  `language/types/TypeResolver.java`, `language/types/TypeChecker.java`,
+  `language/ast/Ast.java` (TypeExpr, annotation fields),
+  `language/Parser.java` (annotation parsing),
+  `runtime/pbc/TypeMetadata.java` (codec),
+  `runtime/pbc/PbcModule.java` (SECTION_TYPES),
+  `compiler/CompilerEngine.java` (type collection/emission),
+  `runtime/vm/VmExecutionContext.java` (runtime enforcement).
+- **Test strategy (delivered):** 38 new tests across parser (9),
+  static checker (14), PBC metadata (4), and runtime enforcement (11).
+  Full suite: 991/994 passing (3 pre-existing OS resource failures).
+- **Compatibility:** V1 output byte-for-byte identical (type section only
+  for V2 modules with annotations). Modules without annotations have no
+  type metadata. Unknown types preserve dynamic behavior.
+- **Acceptance (met):** Annotations parse; static checker flags definite
+  type errors; runtime enforcement produces guest-facing TYPE_ERROR;
+  unions and nullable types work; int→float widening supported.
+- **Deferred:** typed instance fields, method override checking,
+  cross-module type identity, generic type variables, type narrowing,
+  generator yield/return type distinction. See [types.md](types.md) §9.
 
 ### L7 — Standard Library
 - **Scope:** general stdlib modules (math, string methods, collections API,
