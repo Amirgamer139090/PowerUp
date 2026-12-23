@@ -4,7 +4,8 @@
 > implementation is covered by `OopStage4Test` and the existing JDK-only suite:
 > construction, inheritance/`super`, properties, static methods, closures,
 > generators, equality, defaults/keywords/variadics, guest failures, malformed
-> ownership metadata, V1/V2 round-trips, checkpoint refusal, and cyclic GC.
+> ownership metadata, V1/V2 round-trips, checkpoint refusal, cyclic GC, and
+> adversarial recursion/visibility/resource-limit cases (`OopStage4AdversarialTest`).
 > Full build/CI results are reported with the final delivery; external
 > infrastructure failures are not represented as source test failures.
 
