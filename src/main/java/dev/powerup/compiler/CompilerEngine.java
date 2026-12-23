@@ -65,6 +65,7 @@ final class CompilerEngine {
     private final Map<String, Integer> moduleRequirementIndexes = new HashMap<>();
     private final Set<String> exportedNames = new HashSet<>();
     private final Map<String, String> importedNameToModule = new HashMap<>();
+    private final List<dev.powerup.runtime.pbc.TypeMetadata.FunctionTypes> typeRecords = new ArrayList<>();
     private boolean keywordCalls;
     private boolean hasImports;
     private FunctionPlan modulePlan;
@@ -114,6 +115,7 @@ final class CompilerEngine {
         collectProgram();
         sortModuleRequirements();
         createPlans();
+        collectTypeMetadata();
         buildLocalMetadata();
         buildFreeMetadata();
         buildModuleMetadata();
@@ -377,6 +379,34 @@ final class CompilerEngine {
 
     private void collectName(Name name) throws CompilationException {
         tables.addName(name.name(), name.location());
+    }
+
+    private void collectTypeMetadata() {
+        for (FunctionPlan plan : allPlans) {
+            if (plan.functionId <= 0 || plan.definition == null) {
+                continue;
+            }
+            FunctionDefinition func = plan.definition;
+            boolean hasAnnotations = func.hasAnnotations();
+            if (!hasAnnotations) {
+                continue;
+            }
+            List<dev.powerup.language.types.TypeDescriptor> paramTypes = new ArrayList<>();
+            for (Optional<TypeExpr> ann : func.parameterAnnotations()) {
+                if (ann.isPresent()) {
+                    var result = dev.powerup.language.types.TypeResolver.resolve(ann.orElseThrow());
+                    paramTypes.add(result.descriptor());
+                } else {
+                    paramTypes.add(dev.powerup.language.types.TypeDescriptor.unknown());
+                }
+            }
+            dev.powerup.language.types.TypeDescriptor returnType =
+                    func.returnAnnotation()
+                            .map(ann -> dev.powerup.language.types.TypeResolver.resolve(ann).descriptor())
+                            .orElse(dev.powerup.language.types.TypeDescriptor.unknown());
+            typeRecords.add(new dev.powerup.runtime.pbc.TypeMetadata.FunctionTypes(
+                    plan.functionId, paramTypes, returnType, true));
+        }
     }
 
     private void sortModuleRequirements() {
@@ -1536,11 +1566,14 @@ final class CompilerEngine {
         long exceptionSize = totalExceptions * 28;
         long signatureSize = v2 ? signaturePayloadSize(signatures) : 0;
         long callDescriptorSize = v2 ? callDescriptorPayloadSize(callDescriptors) : 0;
+        byte[] typeMetadataBytes = typeRecords.isEmpty() ? null
+                : dev.powerup.runtime.pbc.TypeMetadata.encode(typeRecords);
+        long typeMetadataSize = typeMetadataBytes == null ? 0 : typeMetadataBytes.length;
         long oopSize = oop ? 12L + 32L * classes.size() + 24L * members.size() : 0;
-        int sectionCount = 6 + (v2 ? 2 : 0) + (oop ? 1 : 0);
+        int sectionCount = 6 + (v2 ? 2 : 0) + (oop ? 1 : 0) + (typeMetadataBytes != null ? 1 : 0);
         long headerSize = 32L + 20L * sectionCount;
         long fileSize = headerSize + constantSize + nameSize + functionSize + requirementsSize + exceptionSize
-                + totalCodeSize + signatureSize + callDescriptorSize + oopSize + 8;
+                + totalCodeSize + signatureSize + callDescriptorSize + oopSize + typeMetadataSize + 8;
         if (constantSize > limits.maxSectionSize() || nameSize > limits.maxSectionSize()
                 || functionSize > limits.maxSectionSize() || requirementsSize > limits.maxSectionSize()
                 || exceptionSize > limits.maxSectionSize()
@@ -1567,10 +1600,16 @@ final class CompilerEngine {
         if (oop) {
             lengths.add(oopSize); counts.add((long) classes.size()); ids.add(PbcModule.SECTION_OOP);
         }
+        if (typeMetadataBytes != null) {
+            lengths.add(typeMetadataSize); counts.add(0L); ids.add(PbcModule.SECTION_TYPES);
+        }
         List<PbcModule.Section> sections = new ArrayList<>();
         long offset = headerSize;
         for (int index = 0; index < sectionCount; index++) {
-            sections.add(new PbcModule.Section(ids.get(index), 1, offset, lengths.get(index), counts.get(index), 0));
+            boolean isTypeSection = typeMetadataBytes != null && ids.get(index) == PbcModule.SECTION_TYPES;
+            int flags = isTypeSection ? 2 : 1;
+            long elementCount = isTypeSection ? 0 : counts.get(index);
+            sections.add(new PbcModule.Section(ids.get(index), flags, offset, lengths.get(index), elementCount, 0));
             offset += lengths.get(index);
         }
         int formatVersion = v2 ? PbcModule.FORMAT_V2 : PbcModule.FORMAT_V1;
@@ -1583,13 +1622,16 @@ final class CompilerEngine {
             System.arraycopy(function.code(), 0, stream, streamOffset, function.code().length);
             streamOffset += function.code().length;
         }
+        Map<Integer, byte[]> optionalPayloads = typeMetadataBytes == null ? Map.of()
+                : Map.of(PbcModule.SECTION_TYPES, typeMetadataBytes);
         if (v2) {
             return new PbcModule(header, fileSize, sections, tables.constants(), tables.names(), functions,
-                    requirements, exceptionRecords, stream, totalInstructions, Map.of(), signatures, callDescriptors,
-                    classes, members);
+                    requirements, exceptionRecords, stream, totalInstructions, optionalPayloads, signatures,
+                    callDescriptors, classes, members);
         }
         return new PbcModule(header, fileSize, sections, tables.constants(), tables.names(), functions,
-                requirements, exceptionRecords, stream, totalInstructions);
+                requirements, exceptionRecords, stream, totalInstructions, optionalPayloads, List.of(), List.of(),
+                List.of(), List.of());
     }
 
     private record BaseClassRef(boolean crossModule, long localClassId, int moduleRequirementIndex,
