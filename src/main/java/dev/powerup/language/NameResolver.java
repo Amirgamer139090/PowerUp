@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.Set;
 
 public final class NameResolver {
     public static final String INVALID_BINDING_STRUCTURE = "INVALID_BINDING_STRUCTURE";
@@ -18,6 +19,7 @@ public final class NameResolver {
     public static final String INVALID_SCOPE_RELATIONSHIP = "INVALID_SCOPE_RELATIONSHIP";
     public static final String RESOLUTION_CONSISTENCY_ERROR = "RESOLUTION_CONSISTENCY_ERROR";
     public static final String UNKNOWN_EXCEPTION_TYPE = "UNKNOWN_EXCEPTION_TYPE";
+    public static final String YIELD_OUTSIDE_GENERATOR = "YIELD_OUTSIDE_GENERATOR";
 
     private NameResolver() {
     }
@@ -40,6 +42,7 @@ public final class NameResolver {
         private final List<ResolvedReference> resolvedReferences = new ArrayList<>();
         private final Map<FunctionDefinition, ScopeBuilder> functionScopes = new IdentityHashMap<>();
         private final Map<ScopeBuilder, FunctionDefinition> functionDefinitions = new IdentityHashMap<>();
+        private final Set<ScopeBuilder> lambdaScopes = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
         private final Map<String, SymbolBuilder> syntheticGlobals = new LinkedHashMap<>();
         private ScopeBuilder builtinScope;
         private ScopeBuilder moduleScope;
@@ -120,6 +123,8 @@ public final class NameResolver {
                     case ExpressionStatement ignored -> {
                     }
                     case ReturnStatement ignored -> {
+                    }
+                    case YieldStatement ignored -> {
                     }
                     case BreakStatement ignored -> {
                     }
@@ -245,6 +250,15 @@ public final class NameResolver {
                 case RaiseStatement raiseStatement -> resolveExpression(raiseStatement.value(), scope);
                 case ReturnStatement returnStatement -> returnStatement.value()
                         .ifPresent(value -> resolveExpression(value, scope));
+                case YieldStatement yieldStatement -> {
+                    FunctionDefinition function = functionDefinitions.get(scope);
+                    if (scope.kind != ScopeKind.FUNCTION || lambdaScopes.contains(scope)
+                            || function == null || !function.generator()) {
+                        report(yieldStatement.location(), YIELD_OUTSIDE_GENERATOR,
+                                "Yield statement is only valid inside a generator function.");
+                    }
+                    yieldStatement.value().ifPresent(value -> resolveExpression(value, scope));
+                }
                 case BreakStatement ignored -> {
                 }
                 case ContinueStatement ignored -> {
@@ -295,6 +309,7 @@ public final class NameResolver {
                     FunctionDefinition definition = lambda.definition();
                     ScopeBuilder lambdaScope = newScope(ScopeKind.FUNCTION, scope, definition.location());
                     scope.children.add(lambdaScope);
+                    lambdaScopes.add(lambdaScope);
                     functionDefinitions.put(lambdaScope, definition);
                     for (Name parameter : definition.parameters()) {
                         if (lambdaScope.declarations.containsKey(parameter.name())) {

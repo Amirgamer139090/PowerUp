@@ -89,6 +89,7 @@ public final class Parser {
             case INTEGER, FLOAT, STRING, TRUE, FALSE, NONE, LPAREN, LBRACKET, LBRACE, LAMBDA, PLUS, MINUS, NOT ->
                     parseExpressionStatement();
             case RETURN -> parseReturn();
+            case YIELD -> parseYield();
             case BREAK -> parseBreak();
             case CONTINUE -> parseContinue();
             case PASS -> parsePass();
@@ -98,7 +99,7 @@ public final class Parser {
             case DEF -> parseFunctionDefinition();
             case TRY -> parseTry();
             case RAISE -> parseRaise();
-            case CLASS, IMPORT, FROM, AS, EXCEPT, FINALLY, WITH, YIELD, GLOBAL,
+            case CLASS, IMPORT, FROM, AS, EXCEPT, FINALLY, WITH, GLOBAL,
                     NONLOCAL, ASSERT, DEL, IN, IS, AT ->
                     throw unsupported(token, "Unsupported syntax '" + token.lexeme() + "'.");
             default -> throw unexpected(token);
@@ -146,6 +147,34 @@ public final class Parser {
         }
         expectStatementEnd();
         return new ReturnStatement(value, returnToken.location());
+    }
+
+    private Statement parseYield() {
+        Token yieldToken = advance();
+        if (check(TokenType.FROM)) {
+            throw unsupported(peek(), "yield from is not supported.");
+        }
+        if (check(TokenType.IDENTIFIER) && peek().lexeme().equals("send")
+                && peek(1).type() == TokenType.LPAREN) {
+            throw unsupported(peek(), "Generator send() is not supported.");
+        }
+        Optional<Expression> value = Optional.empty();
+        if (!atStatementEnd()) {
+            value = Optional.of(parseExpression());
+        }
+        expectYieldStatementEnd();
+        return new YieldStatement(value, yieldToken.location());
+    }
+
+    private boolean atStatementEnd() {
+        return check(TokenType.NEWLINE) || check(TokenType.DEDENT) || check(TokenType.EOF);
+    }
+
+    private void expectYieldStatementEnd() {
+        if (match(TokenType.NEWLINE) || check(TokenType.DEDENT) || check(TokenType.EOF)) {
+            return;
+        }
+        throw fail(peek(), "EXPECTED_NEWLINE", "Expected a newline after the yield statement.");
     }
 
     private Statement parseBreak() {

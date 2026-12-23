@@ -59,7 +59,8 @@ public enum PbcOpcode {
     IMPORT_MODULE(0x80, Operand.U16),
     LOAD_ATTR(0x81, Operand.U32),
     YIELD(0x90, Operand.NONE),
-    HALT(0x91, Operand.NONE);
+    HALT(0x91, Operand.NONE),
+    YIELD_VALUE(0x92, Operand.NONE);
 
     private static final Map<Integer, PbcOpcode> BY_ID = new HashMap<>();
 
@@ -83,7 +84,7 @@ public enum PbcOpcode {
 
     public static PbcOpcode byId(int id, int formatVersion) {
         PbcOpcode opcode = BY_ID.get(id);
-        if (opcode == CALL_V2 && formatVersion != PbcModule.FORMAT_V2) {
+        if ((opcode == CALL_V2 || opcode == YIELD_VALUE) && formatVersion != PbcModule.FORMAT_V2) {
             return null;
         }
         return opcode;

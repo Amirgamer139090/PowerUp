@@ -1,10 +1,10 @@
 # Language v2 — Implementation Roadmap
 
-> **Status:** L0 plan with implementation history through L2.8 and the L3.0
-> generator architecture/design milestone. **No dates are estimated.** L3.0 is
-> documentation only; generator implementation has not started. Compiler-wide
-> V2 emission, cross-module loading, and V2 checkpoint restore remain gated
-> follow-up work.
+> **Status:** L0 plan with implementation history through L2.8, L3.0 generator
+> design, and the L3.1 generator frontend/verifier foundation. **No dates are
+> estimated.** L3.1 implements yield syntax/classification and V2 verifier
+> metadata; generator execution, compiler-wide V2 emission, cross-module loading,
+> and V2 checkpoint restore remain gated follow-up work.
 
 ---
 
@@ -192,11 +192,11 @@ L1 Control Flow & Collections (foundation)
 - **Acceptance:** documentation validated and pushed. **No generator source,
   opcode, compiler, VM, module-loader, or checkpoint implementation has started.**
 
-### L3.1–L3.6 — Generator implementation stages — **PLANNED, NOT STARTED**
+### L3.1–L3.6 — Generator implementation stages — **L3.1 COMPLETE; L3.2–L3.6 PLANNED**
 
 | Stage | Scope and dependencies | Expected modules and required specifications | Test strategy, compatibility, and acceptance |
 |---|---|---|---|
-| **L3.1 Frontend and verifier foundation** | Depends on L3.0 and owner approval of the candidate V2 opcode allocation. Add yield AST/parser/static generator analysis and V2 fixture support. | `language/ast/Ast.java`, `Parser.java`, `NameResolver.java`, `CompilerEngine.java`, PBC decoder/verifier; `generators.md` §§2 and 7. | Parser/AST and malformed-PBC tests, derived stack/suspension-map tests, V1 golden compatibility. No normal V2 compiler output yet. |
+| **L3.1 Frontend and verifier foundation — COMPLETE** | Depends on L3.0 and the audited V2 opcode allocation. Implements yield AST/parser/static generator analysis, V2-only `YIELD_VALUE` decoding, derived generator IDs, and stack/control-flow verification. | `language/ast/Ast.java`, `GeneratorAnalysis.java`, `Parser.java`, `Validator.java`, `NameResolver.java`, `CompilerEngine.java`, PBC opcode/verifier/result; focused frontend and malformed-PBC tests. | 22 focused tests and full JDK-only suite pass; V1 golden compatibility retained. Generator compilation fails explicitly; no normal V2 output, generator objects, or suspension. |
 | **L3.2 Generator value and lifecycle** | Depends on L3.1. Add lazy generator values, centralized call adaptation, `next`/`close`, and the six-state machine. | `runtime/IteratorValue.java`, new generator value/driver, `VmBuiltins.java`, `VmExecutionContext.java`; `generators.md` §§2–4. | Lazy call, first/repeated yield, completion/return, close, and reentrancy integration tests. V1 behavior unchanged. |
 | **L3.3 Suspension, exceptions, and GC** | Depends on L3.2. Add private frame-stack detach/attach, pending-finally preservation, and cleanup-aware abandoned-generator teardown. | `VmFrame.java`, `OperandStack.java`, `VmExceptionRegion.java`, `ManagedHeap.java`, generator ownership; `generators.md` §§5–8. | Suspension/finally/close tests, GC cycles and abandonment tests, exact allocation accounting, malformed-state rejection. No leaked frames or charges. |
 | **L3.4 Nested execution and resource limits** | Depends on L3.3. Add nested/recursive resume chains, suspended count/depth limits, scheduler integration, and safe-point checks. | `VmExecutionContext.java`, `runtime/scheduler/`, execution profiles; `generators.md` §9. | Budget, fairness, recursion, nested-depth, memory-exhaustion, and device-safe-point tests. Existing task and capability boundaries remain intact. |
@@ -205,9 +205,9 @@ L1 Control Flow & Collections (foundation)
 
 Generator expressions, `yield from`, send/throw channels, custom guest iterable
 objects, and cross-module generator execution remain later, separately specified
-features. Each implementation stage must include positive, negative, boundary,
-resource-limit, security, and determinism tests; no stage is complete on syntax
-alone.
+features. L3.2–L3.6 have not started. Each implementation stage must include
+positive, negative, boundary, resource-limit, security, and determinism tests;
+no stage is complete on syntax alone.
 
 ### L4 — Object-Oriented Programming
 - **Scope:** `class`, `__init__`, methods, attributes, single inheritance

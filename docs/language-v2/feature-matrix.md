@@ -1,8 +1,9 @@
 # Language v2 — Evidence-Based Feature Matrix
 
-> **Status:** L0 architecture audit. This matrix classifies every language feature by
-> inspecting actual source code and tests — never by reading design documents alone.
-> Audit base: commit `a96c102` on branch `vibe/feat/parser-ast-225498`.
+> **Status:** architecture audit updated through the L3.1 generator frontend and
+> verifier foundation. This matrix classifies every language feature by inspecting
+> actual source code and tests — never by reading design documents alone.
+> Original audit base: commit `a96c102` on branch `vibe/feat/parser-ast-225498`.
 >
 > **Classification labels:**
 > - **IMPLEMENTED** — verified in actual source **and** covered by tests.
@@ -207,17 +208,23 @@ gap is called out explicitly.
   (`buildFreeMetadata`, `buildLocalMetadata`), `runtime/vm/VmClosure.java`,
   `runtime/vm/VmCell.java`, `runtime/vm/VmCaptureEnvironment.java`.
 
-### 2.15 Generators (yield and resumable execution) — **MISSING (language) / SPECIFICATION ONLY (L3.0 design)**
+### 2.15 Generators (yield and resumable execution) — **PARTIAL (frontend + verifier; execution missing)**
 
-- `yield` is lexed but rejected by the parser; there is no generator AST or
-  generator function classification. The existing `YIELD` opcode is scheduler-only
-  and does not provide lazy generator objects or resumable generator frames.
-- L3.0 specifies statement-only `yield`, lazy generator iterator values, a
-  six-state lifecycle, private invocation-frame suspension, and a separate V2-only
-  generator-yield instruction proposal. See [generators.md](generators.md).
-- **Evidence:** `language/Parser.java` (`YIELD` rejected), `runtime/pbc/PbcOpcode.java`
-  (`YIELD`), `runtime/vm/VmExecutionContext.java` (`YIELD`), and the L3.0 source
-  audit in [generators.md](generators.md) §1.
+- L3.1 implements statement `yield` / `yield expression`, immutable `YieldStatement`
+  nodes with source locations, and per-function generator classification through
+  `GeneratorAnalysis`. Nested function bodies are excluded from the enclosing
+  function's classification; module and lambda yield are rejected.
+- V2-only `YIELD_VALUE = 0x92` is decoded and verified with `[value] -> []` stack
+  semantics. `PbcVerificationResult` exposes generator function IDs derived from
+  each function's own verified instructions. V1 decoding rejects `0x92`; scheduler
+  `YIELD = 0x90` is unchanged.
+- Generator source compilation fails explicitly with `GENERATOR_EXECUTION_UNAVAILABLE`.
+  There are no generator objects, lifecycle execution, frame suspension, cleanup,
+  checkpoint restoration, or normal V2 compiler output. See [generators.md](generators.md).
+- **Evidence:** `language/ast/Ast.java`, `language/ast/GeneratorAnalysis.java`,
+  `language/Parser.java`, `language/Validator.java`, `language/NameResolver.java`,
+  `runtime/pbc/PbcOpcode.java`, `runtime/pbc/PbcVerifier.java`,
+  `GeneratorFrontendTest.java`, and `PbcGeneratorVerifierTest.java`.
 
 ### 2.16 Decorators — **MISSING**
 
@@ -309,14 +316,14 @@ gap is called out explicitly.
 
 Features are counted by their **strongest** classification; features that are
 partial on one axis and missing on another are listed once under their dominant
-status, with the split noted. *Updated through L3.0; the Functions row remains PARTIAL because V2 is not yet compiler-emitted, and generators remain specification-only.*
+status, with the split noted. *Updated through L3.1; the Functions row remains PARTIAL because V2 is not yet compiler-emitted, and generators are PARTIAL because only the frontend and verifier foundation are implemented.*
 
 | Classification | Count | Features |
 |---|---|---|
 | IMPLEMENTED | 9 | Conditions; Loops; Recursion; Exceptions (supported subset); Closures; Serialization (format level); **Collections (list + dict)**; **Iteration (list + dict)**; (Variables/scope — see §2.1) |
-| PARTIAL | 8 | Variables/constants; Expressions; Functions; Modules (device namespace only); Async/await (host scheduler only); File I/O (capability-mediated); Standard library; Debugging |
+| PARTIAL | 9 | Variables/constants; Expressions; Functions; Modules (device namespace only); Async/await (host scheduler only); File I/O (capability-mediated); Standard library; Debugging; Generators (frontend + verifier only) |
 | SPECIFICATION ONLY | 1 | User module system (format records exist; no loader) |
-| MISSING | 9 | Slicing (deferred); Classes; Inheritance; Generators (language surface); Decorators; Type annotations; Generics; Pattern matching; Async/await (language surface) |
+| MISSING | 8 | Slicing (deferred); Classes; Inheritance; Decorators; Type annotations; Generics; Pattern matching; Async/await (language surface) |
 
 > The per-feature notes in §2 are authoritative; where a feature spans two
 > classifications, both are stated in its row.

@@ -203,7 +203,7 @@ public final class PbcV2Fixtures {
                     int defaults = signatures.get((int) operand).defaultCount();
                     yield height - defaults + 1;
                 }
-                case POP, STORE_LOCAL, STORE_CELL, STORE_GLOBAL -> height - 1;
+                case POP, STORE_LOCAL, STORE_CELL, STORE_GLOBAL, YIELD_VALUE -> height - 1;
                 case DUP -> height + 1;
                 case ROT -> height;
                 case ADD, SUB, MUL, DIV, FLOOR_DIV, MOD, POW, COMPARE_EQ, COMPARE_NE, COMPARE_LT, COMPARE_LE,

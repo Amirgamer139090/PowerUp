@@ -1,9 +1,9 @@
 # Language v2 — Grammar Roadmap
 
-> **Status:** grammar audit with L2.7/L2.8 runtime-status notes and L3.0
-> generator architecture/design. The parser and normal compiler have not been
-> migrated for advanced V2 argument syntax or generators. Generator semantics
-> are **DESIGN ONLY** in [generators.md](generators.md). Evidence:
+> **Status:** grammar audit with L2.7/L2.8 runtime-status notes, L3.0 generator
+> design, and the L3.1 generator frontend/verifier foundation. Statement `yield`
+> and its AST/classification are implemented; generator execution and normal V2
+> compiler emission remain deferred. See [generators.md](generators.md) and
 > [feature-matrix.md](feature-matrix.md).
 
 ---
@@ -16,8 +16,9 @@ subset**:
 ```
 program     := statement*
 statement   := assignment | expr_stmt | func_def | if_stmt | while_stmt
-             | for_stmt | return_stmt | break_stmt | continue_stmt
+             | for_stmt | return_stmt | yield_stmt | break_stmt | continue_stmt
              | pass_stmt | try_stmt | raise_stmt
+yield_stmt  := "yield" [expr] statement_end
 expr        := or_expr
 or_expr     := and_expr ("or" and_expr)*
 and_expr    := not_expr ("and" not_expr)*
@@ -32,7 +33,7 @@ primary     := NUMBER | STRING | "True"|"False"|"None" | NAME | "(" expr ")"
 ```
 
 **Explicitly rejected by the parser** (tokens exist, grammar does not):
-`class`, `import`/`from`/`as`, `lambda`, `yield`, `global`, `nonlocal`,
+`class`, `import`/`from`/`as`, `global`, `nonlocal`,
 `assert`, `del`, `with`, list/dict literals (`[`/`{`), subscript/slice,
 keyword arguments, `*args`/`**kwargs`, chained comparisons, `is`/`in`,
 augmented assignment, walrus (`:=`), `async`/`await`, decorators (`@`), and
@@ -54,7 +55,7 @@ work is parser + AST + compiler + VM, not lexing.
 | `import` / `from` | `IMPORT` `FROM` `AS` | **no** | **no** | `IMPORT_MODULE` throws |
 | `class` / methods / inheritance | `CLASS` `(` `)` | **no** | **no** | no object model |
 | `lambda` | `LAMBDA` | **yes (L2)** | **yes (L2)** | desugars to synthetic `FunctionDefinition` + `MAKE_FUNCTION` (v1.0) |
-| `yield` / generators | `YIELD` | **no** | **no; statement AST proposed in L3.0** | Scheduler `YIELD` only; separate V2 generator-yield instruction is design-only |
+| `yield` / generators | `YIELD` | **statement form (L3.1)** | **yes; `YieldStatement` + derived function classification** | V2 `YIELD_VALUE` verifier foundation; execution and normal V2 emission deferred |
 | `global` / `nonlocal` | `GLOBAL` `NONLOCAL` | **no** | **no** | scope model exists |
 | `assert` | `ASSERT` | **no** | **no** | — |
 | `del` | `DEL` | **no** | **no** | — |
@@ -89,9 +90,9 @@ support. The order below follows dependency, not syntax convenience.
    V2 emission remain deferred (see [functions.md](functions.md) §6).
 6. **`global` / `nonlocal`** — resolver + compiler store-category changes.
 7. **Modules: `import` / `from`** — module loader + `IMPORT_MODULE` + allow-list.
-8. **Generators (`yield`)** — L3.0 design is complete; implement the staged
-   L3.1–L3.6 runtime and V2 compiler path before async/await. See
-   [generators.md](generators.md).
+8. **Generators (`yield`)** — L3.1 implements the statement frontend and V2
+   verifier foundation; L3.2–L3.6 implement execution and the explicit V2
+   compiler path before async/await. See [generators.md](generators.md).
 9. **Classes & inheritance** — object value kind, `__init__`, method dispatch,
    attribute opcodes. *Depends on:* collections + generator iteration + modules.
 10. **Decorators** — built on functions + classes.

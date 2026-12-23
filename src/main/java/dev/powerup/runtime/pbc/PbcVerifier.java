@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.PriorityQueue;
 import java.util.Set;
+import java.util.TreeSet;
 
 public final class PbcVerifier {
     private static final long NO_NAME = 0xFFFFFFFFL;
@@ -80,6 +81,7 @@ public final class PbcVerifier {
         private final List<FunctionInfo> functions = new ArrayList<>();
         private final List<String> decodedNames = new ArrayList<>();
         private final List<PbcInstruction> instructions = new ArrayList<>();
+        private final Set<Integer> generatorFunctions = new TreeSet<>();
         private final Set<Long> instructionBoundaries = new HashSet<>();
         private final Map<Long, PbcInstruction> instructionByOffset = new HashMap<>();
         private final Map<CaptureKey, PbcModule.FreeVariable> freeByFunctionAndName = new HashMap<>();
@@ -110,6 +112,7 @@ public final class PbcVerifier {
             validateExceptionRecords();
             exceptionStructureValid &= diagnostics.size() == exceptionDiagnosticStart;
             decodeInstructions();
+            deriveGeneratorFunctions();
             validateInstructionReferences();
             exceptionDiagnosticStart = diagnostics.size();
             validateExceptionControlFlow();
@@ -118,7 +121,20 @@ public final class PbcVerifier {
             if (decodeComplete && allFunctionsMetadataValid && allRangesValid && exceptionStructureValid && v2MetadataValid) {
                 verifyControlFlow();
             }
-            return diagnostics.result();
+            PbcVerificationResult result = diagnostics.result();
+            return result.isValid() ? diagnostics.result(generatorFunctions) : result;
+        }
+
+        private void deriveGeneratorFunctions() {
+            if (module.header().formatVersion() != PbcModule.FORMAT_V2
+                    || module.header().languageVersion() != PbcModule.FORMAT_V2) {
+                return;
+            }
+            for (PbcInstruction instruction : instructions) {
+                if (instruction.opcode() == PbcOpcode.YIELD_VALUE && instruction.functionId() > 0) {
+                    generatorFunctions.add(instruction.functionId());
+                }
+            }
         }
 
         private void validateHeaderAndSections() {
@@ -1476,6 +1492,17 @@ public final class PbcVerifier {
                                     "Invalid call descriptor reference", functionId, instruction.offset());
                         }
                     }
+                    case YIELD_VALUE -> {
+                        if (module.header().formatVersion() != PbcModule.FORMAT_V2
+                                || module.header().languageVersion() != PbcModule.FORMAT_V2) {
+                            report(PbcDiagnosticCodes.FEATURE_UNSUPPORTED,
+                                    "YIELD_VALUE requires V2 language semantics", functionId, instruction.offset());
+                        }
+                        if (functionId == 0) {
+                            report(PbcDiagnosticCodes.FUNCTION_METADATA_INVALID,
+                                    "Module function cannot contain YIELD_VALUE", functionId, instruction.offset());
+                        }
+                    }
                     case MAKE_FUNCTION -> {
                         if (operand <= 0 || operand >= functions.size()) {
                             invalidReference(instruction, "Invalid function reference");
@@ -2191,6 +2218,13 @@ public final class PbcVerifier {
                     yield height >= defaults ? height - defaults + 1 : -1;
                 }
                 case POP, STORE_LOCAL, STORE_CELL, STORE_GLOBAL -> decrement(height, 1);
+                case YIELD_VALUE -> {
+                    if (module.header().formatVersion() != PbcModule.FORMAT_V2
+                            || module.header().languageVersion() != PbcModule.FORMAT_V2) {
+                        yield -1;
+                    }
+                    yield decrement(height, 1);
+                }
                 case DUP -> height >= 1 ? increment(height, 1) : -1;
                 case ROT -> height >= 2 && operand >= 2 && operand <= height ? height : -1;
                 case ADD, SUB, MUL, DIV, FLOOR_DIV, MOD, POW, COMPARE_EQ, COMPARE_NE, COMPARE_LT, COMPARE_LE,

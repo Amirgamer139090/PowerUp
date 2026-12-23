@@ -1,11 +1,11 @@
 # Language v2 — Security Model
 
 > **Status:** L0 audit + L2.7 Phase A hardening + L2.8 adversarial validation
-> + L3.0 generator architecture/design. The deterministic, capability-based,
-> default-deny sandbox is **preserved**. V2 metadata and call binding receive
-> pre-execution validation and resource boundaries; unsupported
-> checkpoint/module states fail closed. Generator security requirements are
-> **DESIGN ONLY** in [generators.md](generators.md).
+> + L3.0 generator design + L3.1 frontend/verifier foundation. The deterministic,
+> capability-based, default-deny sandbox is **preserved**. V2 metadata and call
+> binding receive pre-execution validation; unsupported checkpoint/module states
+> fail closed. Generator execution security remains deferred to L3.2–L3.4; see
+> [generators.md](generators.md).
 
 ---
 
@@ -123,23 +123,24 @@ Any new host capability (e.g. a new device API, file access, network) must:
 
 ---
 
-## 5. L3.0 generator security design (not implemented)
+## 5. Generator security design and L3.1 boundary
 
-- Generators remain guest `Value`/`IteratorValue` objects. Suspended frames,
-  captured cells, closures, and module identity stay inside the managed VM
-  boundary; no raw frame or host callable is exposed to guest code.
-- Generator resumes share the owning context's instruction, memory, call-depth,
-  recursion, and capability limits. L3.0 proposes bounded suspended-generator
-  count and nested-depth limits, but does not implement or assign production
-  constants. Recommended starting values are 64/64, subject to device-profile
-  approval; there is no unlimited mode.
+- Future generators will be guest `Value`/`IteratorValue` objects. Suspended
+  frames, captured cells, closures, and module identity must stay inside the
+  managed VM boundary; no raw frame or host callable may be exposed to guest code.
+- Generator resumes will share the owning context's instruction, memory,
+  call-depth, recursion, and capability limits. The owner approved initial
+  suspended-generator and nested-depth limits of 64 each for the later runtime
+  stages; L3.1 does not implement those runtime counters or an unlimited mode.
 - Current `ManagedHeap.sweep()` does not invoke `VmFrame.close()` and operand
   slots are not independent heap records. Abandoned generators require a
   cleanup-aware teardown phase or eager abandonment queue before collection;
   dropping roots alone is not a safe security or accounting strategy.
 - Generator yield is not scheduler cancellation or async task suspension. It
   preserves the existing deterministic budget and capability model.
-- Generator-containing V2 checkpoint states are rejected with
+- Generator-containing V2 checkpoint states remain rejected with
   `CHECKPOINT_NOT_ELIGIBLE`; no suspended frame or generator state is silently
-  omitted. V1 checkpoint behavior is unchanged. See
-  [generators.md](generators.md) §§8–10 for the complete design and open gates.
+  omitted. V1 checkpoint behavior is unchanged. L3.1 adds verifier rejection of
+  V1 `YIELD_VALUE`, module-function yield, and invalid stack/control flow, while
+  the VM explicitly refuses generator execution. See [generators.md](generators.md)
+  §§7–10 for the complete design and open gates.

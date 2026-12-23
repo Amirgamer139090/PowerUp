@@ -197,6 +197,11 @@ final class CompilerEngine {
                         collectExpression(returnStatement.value().orElseThrow());
                     }
                 }
+                case YieldStatement yieldStatement -> {
+                    if (yieldStatement.value().isPresent()) {
+                        collectExpression(yieldStatement.value().orElseThrow());
+                    }
+                }
                 case BreakStatement ignored -> {
                 }
                 case ContinueStatement ignored -> {
@@ -657,6 +662,9 @@ final class CompilerEngine {
                 }
                 emitter.emit(PbcOpcode.RETURN, returnStatement.location());
             }
+            case YieldStatement yieldStatement -> throw error(
+                    CompilationDiagnosticCodes.GENERATOR_EXECUTION_UNAVAILABLE, yieldStatement.location(),
+                    "Generator execution requires the approved V2 compiler path.");
             case BreakStatement breakStatement -> {
                 LoopContext loop = loops.peek();
                 if (loop == null) {

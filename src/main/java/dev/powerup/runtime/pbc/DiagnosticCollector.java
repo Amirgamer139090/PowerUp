@@ -24,8 +24,12 @@ final class DiagnosticCollector {
     }
 
     PbcVerificationResult result() {
+        return result(Set.of());
+    }
+
+    PbcVerificationResult result(Set<Integer> generatorFunctions) {
         List<PbcDiagnostic> ordered = new ArrayList<>(diagnostics);
         ordered.sort(ORDER);
-        return new PbcVerificationResult(ordered);
+        return new PbcVerificationResult(ordered, generatorFunctions);
     }
 }

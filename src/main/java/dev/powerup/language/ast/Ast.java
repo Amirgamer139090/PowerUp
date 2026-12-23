@@ -14,8 +14,8 @@ public final class Ast {
     }
 
     public sealed interface Statement extends Node permits Assignment, SubscriptAssignment, ExpressionStatement,
-            FunctionDefinition, IfStatement, WhileStatement, ForStatement, ReturnStatement, BreakStatement,
-            ContinueStatement, PassStatement, TryStatement, RaiseStatement {
+            FunctionDefinition, IfStatement, WhileStatement, ForStatement, ReturnStatement, YieldStatement,
+            BreakStatement, ContinueStatement, PassStatement, TryStatement, RaiseStatement {
     }
 
     public sealed interface Expression extends Node permits Literal, Name, UnaryExpression, BinaryExpression,
@@ -98,6 +98,14 @@ public final class Ast {
             body = immutableList(body);
             location = required(location);
         }
+
+        public boolean generator() {
+            return GeneratorAnalysis.isGenerator(this);
+        }
+
+        public boolean isGenerator() {
+            return generator();
+        }
     }
 
     public record IfStatement(Expression condition, List<Statement> thenBody, List<ElifBranch> elifBranches,
@@ -140,6 +148,13 @@ public final class Ast {
 
     public record ReturnStatement(Optional<Expression> value, SourceLocation location) implements Statement {
         public ReturnStatement {
+            value = Objects.requireNonNull(value, "value");
+            location = required(location);
+        }
+    }
+
+    public record YieldStatement(Optional<Expression> value, SourceLocation location) implements Statement {
+        public YieldStatement {
             value = Objects.requireNonNull(value, "value");
             location = required(location);
         }

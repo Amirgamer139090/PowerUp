@@ -1,11 +1,13 @@
 # Power Up! Language v2 — Specification Hub
 
 > **Status:** L0 audit, L1–L2 implementation, L2.5/L2.6 design review, L2.7
-> Phase A PBC v2 runtime foundation, L2.8 independent audit/hardening, and L3.0
-> generator architecture/design. The normal compiler still emits PBC v1.0.
-> Verified V2 modules support signatures, defaults, variadics, and `CALL_V2`;
-> source-level advanced binding, cross-module loader execution, V2 checkpoint
-> restore, and generator implementation remain limited as documented in
+> Phase A PBC v2 runtime foundation, L2.8 independent audit/hardening, L3.0
+> generator architecture/design, and the L3.1 generator frontend/verifier
+> foundation. The normal compiler still emits PBC v1.0 and rejects generator
+> execution explicitly. Verified V2 modules support signatures, defaults,
+> variadics, `CALL_V2`, and verified `YIELD_VALUE` metadata; generator objects,
+> suspension, source-level V2 emission, cross-module loader execution, and V2
+> checkpoint restore remain limited as documented in
 > [pbc-v2-design.md](pbc-v2-design.md) §16,
 > [pbc-v2-audit.md](pbc-v2-audit.md), and [generators.md](generators.md).
 
@@ -31,7 +33,7 @@ cite actual source files and tests, not design documents.
 | [feature-matrix.md](feature-matrix.md) | Evidence-based classification of every language feature (IMPLEMENTED / PARTIAL / SPECIFICATION ONLY / MISSING). |
 | [collections.md](collections.md) | Implemented list/dict semantics (L1): construction, indexing, mutation, iteration, errors, limits, and known limitations. |
 | [functions.md](functions.md) | Function semantics (L2) and the L2.7 V2 runtime binder: lambda/first-class functions/closures, plus defaults, keywords, variadics, compatibility limits, and deferred source compiler work. |
-| [generators.md](generators.md) | L3.0 generator architecture and design (DESIGN ONLY): grammar, lazy semantics, lifecycle, frame suspension, iterator protocol, PBC V2 proposal, GC/resources, checkpoints, tests, and implementation gates. |
+| [generators.md](generators.md) | Generator architecture plus the implemented L3.1 yield AST/parser/classification and V2 verifier foundation; lazy execution, lifecycle, suspension, GC/resources, checkpoints, and later implementation gates remain deferred. |
 | [language-design.md](language-design.md) | Language goals, non-goals, syntax philosophy, type semantics, scope, functions, object model direction, collections, exceptions, modules, concurrency, memory, security, compatibility. |
 | [grammar-roadmap.md](grammar-roadmap.md) | Current grammar subset vs. target grammar, and the order in which grammar features should land. |
 | [runtime-architecture.md](runtime-architecture.md) | Audited VM/runtime architecture: value model, frames, closures, exceptions, GC, scheduler, and evolution guidance. |
@@ -40,7 +42,7 @@ cite actual source files and tests, not design documents.
 | [pbc-v2-audit.md](pbc-v2-audit.md) | L2.8 independent adversarial audit — confirmed defects and fixes, verifier/VM/GC/checkpoint evidence, cross-module boundary, and future loader state contract. |
 | [security-model.md](security-model.md) | Audited sandbox, capability, and resource model; boundaries that must be preserved. |
 | [migration-strategy.md](migration-strategy.md) | How language v2 features migrate onto PBC v1.0 / v2 without breaking existing programs. |
-| [roadmap.md](roadmap.md) | Dependency-aware milestone plan (L1–L15, including L2.5/L2.6 design, L2.7 Phase A runtime foundation, and L3.0 generator design) with scope, dependencies, gates, and acceptance criteria. |
+| [roadmap.md](roadmap.md) | Dependency-aware milestone plan (L1–L15, including L2.5/L2.6 design, L2.7 Phase A runtime foundation, L3.0 generator design, and L3.1 frontend/verifier foundation) with scope, dependencies, gates, and acceptance criteria. |
 
 ---
 

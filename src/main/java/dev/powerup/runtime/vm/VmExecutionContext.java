@@ -590,6 +590,8 @@ final class VmExecutionContext {
                 }
                 yieldRequested = true;
             }
+            case YIELD_VALUE -> throw failure(VmExecutionStatus.UNSUPPORTED_FEATURE,
+                    "GENERATOR_EXECUTION_UNAVAILABLE", "Generator suspension is not implemented");
             case SETUP_EXCEPT -> setupException(frame, Math.toIntExact(operand), false);
             case SETUP_FINALLY -> setupException(frame, Math.toIntExact(operand), true);
             case RAISE -> raise(frame);

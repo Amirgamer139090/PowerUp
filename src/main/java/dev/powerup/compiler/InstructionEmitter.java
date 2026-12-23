@@ -533,7 +533,7 @@ final class InstructionEmitter {
         return switch (instruction.opcode()) {
             case LOAD_CONST, LOAD_NONE, LOAD_LOCAL, LOAD_CELL, LOAD_FREE, LOAD_GLOBAL, LOAD_BUILTIN,
                     MAKE_FUNCTION, IMPORT_MODULE -> increment(height, 1);
-            case POP, STORE_LOCAL, STORE_CELL, STORE_GLOBAL -> decrement(height, 1);
+            case POP, STORE_LOCAL, STORE_CELL, STORE_GLOBAL, YIELD_VALUE -> decrement(height, 1);
             case DUP -> height >= 1 ? increment(height, 1) : -1;
             case ROT -> height >= 2 && operand >= 2 && operand <= height ? height : -1;
             case ADD, SUB, MUL, DIV, FLOOR_DIV, MOD, POW, COMPARE_EQ, COMPARE_NE, COMPARE_LT, COMPARE_LE,

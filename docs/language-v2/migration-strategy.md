@@ -1,11 +1,11 @@
 # Language v2 — Migration Strategy
 
-> **Status:** compatibility plan with L2.7 Phase A, L2.8 audit status, and L3.0
-> generator architecture/design. **PBC v1.0 remains readable.** V2 runtime
-> foundations are implemented for verified fixtures and independently hardened;
-> compiler-wide V2 emission and persisted V2 checkpoint migration remain future
-> work, and no user data is silently rewritten. Generator migration is
-> **DESIGN ONLY** in [generators.md](generators.md).
+> **Status:** compatibility plan with L2.7 Phase A, L2.8 audit status, L3.0
+> generator design, and the L3.1 frontend/verifier foundation. **PBC v1.0 remains
+> readable.** V2 runtime foundations and verified `YIELD_VALUE` metadata are
+> implemented for fixtures; generator execution, compiler-wide V2 emission, and
+> persisted V2 checkpoint migration remain future work. No user data is silently
+> rewritten. See [generators.md](generators.md).
 
 ---
 
@@ -49,7 +49,7 @@ Language v2 source
 | `global` / `nonlocal` | v1.0 store categories | Resolver marks scope; compiler emits `STORE_GLOBAL`/`STORE_CELL` appropriately. No format change. |
 | Modules (`import`) | `IMPORT_MODULE` (reserved) + `ModuleRequirement` | Implement loader + allow-list; capability declaration in module requirements. |
 | Classes / objects | v2 opcodes (`BUILD_CLASS`, `LOAD/STORE_ATTR`, `CALL_METHOD`) | Requires object value kind; v2 format addition. |
-| Generators (`yield`) | Separate V2 `YIELD_VALUE` candidate; scheduler `YIELD` unchanged | **L3.0 DESIGN ONLY.** Lazy generator values and suspension require owner-approved opcode/version and runtime work; see [generators.md](generators.md) §7. |
+| Generators (`yield`) | V2 `YIELD_VALUE = 0x92`; scheduler `YIELD` unchanged | **L3.1 frontend/verifier implemented.** V1 rejects the opcode; generator compilation and execution remain explicitly unavailable until L3.2–L3.5. See [generators.md](generators.md) §7. |
 | Type annotations | none (compile-time only) | No bytecode impact; optional checker runs pre-compile. |
 | `async`/`await` | v2 async opcodes | Built on generators + scheduler tasks. |
 | Source maps | v2 optional section | Additive; absent maps are valid. |
@@ -60,10 +60,11 @@ Language v2 source
 
 - The compiler emits **v1.0** for programs using only the current supported
   subset (maximal compatibility).
-- The compiler emits **v2** when a program uses any v2-only feature (classes,
-  generators, async, source maps, new opcodes).
-- A **mixed** program (v1.0 constructs + one v2 construct) compiles to v2; the
-  v2 format must still represent all v1.0 constructs it uses.
+- The compiler emits **v2** for an explicitly enabled V2 feature path. Generator
+  source is currently rejected rather than emitted as V1 or V2; classes, async,
+  source maps, and other future features remain gated by their own milestones.
+- A **mixed** program (v1.0 constructs + one enabled v2 construct) must compile
+  to v2; the v2 format must still represent all v1.0 constructs it uses.
 - Tools may **convert** a v1.0 module to v2 explicitly (re-emit header + added
   sections); conversion never changes program semantics.
 

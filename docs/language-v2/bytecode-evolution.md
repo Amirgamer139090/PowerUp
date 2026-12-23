@@ -1,13 +1,13 @@
 # Language v2 — Bytecode Evolution (PBC v1.0 → v2)
 
 > **Status:** L0 audit + approved L2.5/L2.6 design + L2.7 Phase A runtime
-> foundation + L2.8 independent audit/hardening + L3.0 generator architecture/
-> design. **PBC v1.0 is frozen and remains readable.** The full architecture and
-> implementation boundary are in [pbc-v2-design.md](pbc-v2-design.md) and
-> [pbc-v2-audit.md](pbc-v2-audit.md). V2 decoding/verification/execution is
-> implemented for signatures and `CALL_V2`; the normal compiler still emits v1.0,
-> and no v1.0 opcode or layout is changed. Generator proposals are **DESIGN
-> ONLY** in [generators.md](generators.md).
+> foundation + L2.8 independent audit/hardening + L3.0 generator design + L3.1
+> generator frontend/verifier foundation. **PBC v1.0 is frozen and remains
+> readable.** V2 `YIELD_VALUE = 0x92` decoding, stack verification, and derived
+> generator metadata are implemented; generator execution and compiler-wide V2
+> emission remain deferred. The full architecture and implementation boundary
+> are in [pbc-v2-design.md](pbc-v2-design.md), [pbc-v2-audit.md](pbc-v2-audit.md),
+> and [generators.md](generators.md).
 
 ---
 
@@ -113,10 +113,10 @@ execution rejects unavailable ones as `UNSUPPORTED_OPCODE`/`UNSUPPORTED_FEATURE`
     v1.0; implementing them is a VM fix, not a format change).
   - Objects: `LOAD_ATTR`/`STORE_ATTR` (extend `LOAD_ATTR`), `BUILD_CLASS`,
     `LOAD_METHOD`, `CALL_METHOD`.
-  - Generators: keep scheduler `YIELD` unchanged; L3.0 proposes a separate
-    V2-only `YIELD_VALUE` candidate (`0x92`, owner approval required) with
-    `[value] -> []`, plus `GET_ITER` on generator iterator values. See
-    [generators.md](generators.md) §7.
+  - Generators: scheduler `YIELD` remains unchanged; L3.1 reserves and verifies
+    V2-only `YIELD_VALUE = 0x92` with `[value] -> []`. V1 rejects it, and the VM
+    explicitly reports generator execution as unavailable. `GET_ITER` on generator
+    iterator values remains a later runtime task. See [generators.md](generators.md) §7.
   - Modules: implement `IMPORT_MODULE` with allow-list.
   - New: `BUILD_TUPLE`, `BUILD_SET`, `MATCH_*` (pattern matching), async opcodes.
   - **Function signatures & calls (L2.7 runtime implemented):** dense signature
@@ -149,8 +149,9 @@ execution rejects unavailable ones as `UNSUPPORTED_OPCODE`/`UNSUPPORTED_FEATURE`
   - call descriptor bounds, name references, expansion flags, and exact
     `CALL_V2` stack effects;
   - object/attribute opcode stack-effect rules;
-  - generator suspension-point validity, post-yield stack heights, and cleanup
-    edges (L3.0 design only; derived maps, not a new PBC v1 section);
+  - generator opcode/version and module-boundary checks, post-yield stack heights,
+    and terminal/control-flow validation (L3.1); full suspended cleanup-edge and
+    resume-map validation remains for L3.3 (derived maps, not a new PBC v1 section);
   - source-map offset bounds (if present);
   - module-requirement capability declaration checks.
 - Verification remains a **pure function** of (module, profile) and stays
@@ -160,7 +161,8 @@ execution rejects unavailable ones as `UNSUPPORTED_OPCODE`/`UNSUPPORTED_FEATURE`
 
 - **v1.0 modules** continue to load and execute unchanged on a v2-capable VM
   (backward compatibility).
-- **New features** compile to v2 modules.
+- **Newly enabled V2 features** compile to v2 modules only after their explicit
+  compiler path is approved; generator source is currently rejected.
 - **Conversion** v1.0 → v2 is an explicit tool step (re-emit with v2 header and
   any added sections); it is not automatic.
 - See [migration-strategy.md](migration-strategy.md).
@@ -180,11 +182,12 @@ execution rejects unavailable ones as `UNSUPPORTED_OPCODE`/`UNSUPPORTED_FEATURE`
 - L2.8 added adversarial container, signature, descriptor, call, GC, and
   checkpoint coverage and fixed the confirmed cleanup and diagnostic-precedence
   defects documented in [pbc-v2-audit.md](pbc-v2-audit.md).
-- L3.0 is documentation only. It proposes a separate V2 generator-yield
-  instruction, derived generator identification and suspension stack maps, and
-  explicit V2 checkpoint refusal. No generator opcode, metadata layout, compiler
-  path, or VM behavior is implemented; candidate opcode allocation requires
-  owner approval. See [generators.md](generators.md) §7.
+- L3.0 recorded the generator architecture. L3.1 then implemented the yield
+  frontend and V2 verifier foundation: `YIELD_VALUE = 0x92` is V2-only, generator
+  IDs are derived from verified instructions, malformed stack/control flow is
+  rejected, and V1 behavior is unchanged. Generator objects, suspension, compiler
+  emission, and checkpoint restoration remain unimplemented; the VM rejects
+  `YIELD_VALUE` execution explicitly. See [generators.md](generators.md) §7.
 
 ## 4. Explicit non-goals for L0
 

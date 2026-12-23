@@ -4,6 +4,7 @@ public final class CompilationDiagnosticCodes {
     public static final String VALIDATION_FAILED = "VALIDATION_FAILED";
     public static final String RESOLUTION_FAILED = "RESOLUTION_FAILED";
     public static final String UNSUPPORTED_AST = "UNSUPPORTED_AST";
+    public static final String GENERATOR_EXECUTION_UNAVAILABLE = "GENERATOR_EXECUTION_UNAVAILABLE";
     public static final String INVALID_LITERAL = "INVALID_LITERAL";
     public static final String INVALID_NAME = "INVALID_NAME";
     public static final String INVALID_BINDING = "INVALID_BINDING";

@@ -1,11 +1,13 @@
 # Language v2 — Generators and Resumable Iteration
 
-> **Status: L3.0 architecture and specification only.** This document is a design
-> proposal, not an implementation claim. No generator syntax, opcode, runtime
-> state, checkpoint representation, or compiler output is implemented by L3.0.
-> PBC v1.0 and all existing non-generator behavior remain unchanged. Normal
-> compiler output remains PBC v1.0 until a separately approved V2 compiler path
-> exists.
+> **Status: L3.0 architecture plus the implemented L3.1 frontend/verifier
+> foundation.** Statement `yield`, immutable yield AST nodes, per-function
+> generator classification, V2-only `YIELD_VALUE = 0x92` decoding/verification,
+> and verified generator-function IDs are implemented. Generator objects,
+> lifecycle execution, frame suspension, cleanup, checkpoints, and compiler-wide
+> V2 emission are not implemented. The normal compiler remains PBC v1.0 and
+> rejects generator source explicitly. PBC v1.0 and all existing non-generator
+> behavior remain unchanged.
 
 ---
 
@@ -16,7 +18,7 @@ existing iterator or scheduler APIs already provide generator suspension.
 
 | Area | Verified current behavior | Consequence for generators |
 |---|---|---|
-| Frontend | `language/Lexer.java` recognizes `yield`; `Parser.parseStatement` and `parsePrimary` reject it. There is no yield AST node or generator function classification. | Add a statement AST and static generator analysis before compiler lowering. |
+| Frontend | L3.1 adds `YieldStatement`, statement parsing, source locations, and `GeneratorAnalysis`; nested function bodies are excluded from each function's own classification. | Generator source is validated and classified, but compilation fails explicitly until the V2 execution path exists. |
 | Iterators | `IteratorValue` extends `IterableValue` with host-side `next()` and `hasNext()`. `ValueRuntime.iterator` returns an iterator itself or asks an `IterableValue` for one. Lists, dictionaries, strings, and ranges have concrete iterators. | A generator can implement the existing iterator interface, but its `next()` must drive a guest execution domain. `hasNext()` cannot be an exact lookahead without executing the body. |
 | `for` loops | `GET_ITER` obtains an iterator. `FOR_ITER` calls `next()` and catches only `StopIteration` as normal exhaustion; other failures propagate. | The same `next()`/normal-exhaustion protocol can be shared by collections and generators. Generator failures must not be mistaken for normal completion. |
 | Scheduler yield | PBC `YIELD` (`0x90`) has no operand and no stack effect. In a scheduler-controlled session it sets `yieldRequested`; `runSlice` returns `YIELDED` and resumes at the next instruction. Legacy execution reports `SCHEDULER_UNAVAILABLE`. | This is scheduler suspension, not a generator yield. It must retain its existing meaning. |
@@ -146,22 +148,23 @@ A generator completes when its body returns after required `finally` cleanup:
 
 - `return` and implicit end-of-body completion produce a completion value of
   `None`.
-- `return expression` evaluates the expression and completes with that value.
+- `return expression` is rejected by the L3.1 validator while the owner’s
+  non-`None` completion-value restriction is active; it is a future runtime
+  semantic, not currently accepted generator behavior.
 - Completion releases the invocation frames and transitions to `COMPLETED`.
 - The next `next()` raises normal `StopIteration`; `for` treats that as normal
   loop termination and ignores the completion value.
 - Repeated `next()` calls on a completed generator remain completed and produce
   the same deterministic exhaustion behavior. They never restart the body.
 
-The abstract iterator protocol carries an optional completion value on normal
-`StopIteration`. The recommended guest surface is a dedicated
-`StopIteration.value` property. This requires an explicit exception-payload
-adapter: the current `GuestExceptionValue` contains only type, message, and
-context, and current `LOAD_ATTR` handles module/device attributes only. The API
-must be owner-approved and implemented together with generator completion; it
-must not be simulated through general Java objects or silently discarded. If
-that adapter is not approved, non-`None` generator return values must be deferred
-explicitly rather than given ambiguous semantics.
+The owner has initially restricted generator return values to `None`; L3.1
+enforces this with `GENERATOR_RETURN_VALUE_UNSUPPORTED`. The abstract
+iterator protocol may carry an optional completion value on normal
+`StopIteration`, but the guest surface is deferred until a dedicated
+`StopIteration.value` adapter is separately approved. The current
+`GuestExceptionValue` contains only type, message, and context, and current
+`LOAD_ATTR` handles module/device attributes only. Non-`None` generator return
+values must not be silently discarded or simulated through general Java objects.
 
 A generator body that explicitly raises `StopIteration` is **not** normal
 generator completion. At the generator boundary it is converted to
@@ -377,55 +380,53 @@ context-dependent flag.
 
 ### 7.2 Recommended new V2 instruction
 
-The recommended design is a **V2-only generator-yield instruction**, referred to
-here as `YIELD_VALUE`:
+L3.1 reserves the owner-approved **V2-only generator-yield instruction**:
 
 ```text
-opcode: candidate 0x92 (DESIGN ONLY; owner approval required)
+opcode: YIELD_VALUE = 0x92
 operand: none
 format: recognized only when formatVersion = 0x0200
 stack: [value] -> []
 ```
 
-Source validation for the candidate number: `PbcOpcode.java` currently assigns
-`0x90` to `YIELD` and `0x91` to `HALT`; no `0x92` assignment exists in the current
-enum or the audited PBC documentation. This is evidence that the candidate is
-unused **in the current source**, not an approved global allocation. The numeric
-ID and a V2 minor-version change require owner approval and golden tests. If the
-owner does not approve them, the ID remains unresolved and no implementation may
-begin.
+The collision audit found no existing assignment for `0x92`; `0x90` remains
+scheduler `YIELD`, `0x91` remains `HALT`, and V1 decoding rejects `0x92` as an
+unknown/reserved opcode. L3.1 implements decoding, stack verification, and
+derived generator metadata only. The VM explicitly reports generator execution
+as unavailable; it does not suspend or resume frames.
 
-The instruction pops the yielded value and transfers it to the active generator
-caller. Its normal resume fallthrough has stack height `inputHeight - 1`.
-Compiler lowering is:
+The future runtime instruction will pop the yielded value and transfer it to the
+active generator caller. Its verified normal resume fallthrough has stack height
+`inputHeight - 1`; L3.1 checks that stack contract without executing it. The
+future V2 compiler lowering will be:
 
 ```text
 yield expression  => evaluate expression; YIELD_VALUE
 yield             => LOAD_NONE; YIELD_VALUE
 ```
 
-There is no trailing `POP`: the instruction itself consumes the value. This keeps
-the verifier's ordinary control-flow heights and the suspended-frame height
-consistent.
+There is no trailing `POP`: the instruction itself consumes the value. L3.1 does
+not emit this lowering; the normal compiler rejects generator source explicitly.
+The verifier checks the ordinary control-flow heights needed by a later suspended
+frame implementation.
 
 ### 7.3 Function metadata and feature flags
 
 No new function-record flag, reserved field, or signature-section layout is
-required. The recommended generator marker is derived from the **verified
-presence of `YIELD_VALUE` in a non-module function's own instruction range**. The
-compiler and VM must derive the same boolean from verified metadata; neither may
-trust a source name or an unverified flag.
+required. The generator marker is derived from the **verified presence of
+`YIELD_VALUE` in a non-module function's own instruction range**. L3.1 exposes
+that marker in `PbcVerificationResult`; the future compiler and VM must use the
+same verified derivation and must not trust a source name or an unverified flag.
 
 This avoids changing the approved function record or signature schema. A function
 with no generator instruction remains an ordinary function even if it calls one.
 A module function can never contain `YIELD_VALUE`.
 
-The existing low feature bit `0x08` may be defined in V2 as the suspension feature
-covering both `YIELD` and `YIELD_VALUE`, with corresponding header and per-function
-`resourceFlags` validation. V1's interpretation remains exactly unchanged. This
-is a versioned V2 rule, not reuse of a reserved bit. If the owner requires bit
-`0x08` to remain scheduler-only even in V2, a separate approved V2 feature-bit
-allocation is required instead.
+L3.1 leaves feature bit `0x08` scheduler-only and does not allocate a new
+on-disk generator flag. Generator identity is returned as verified metadata by
+`PbcVerificationResult`, derived from each function's own decoded instructions.
+A future feature-bit allocation requires a separate owner decision; reserved or
+existing flag meanings are not repurposed silently.
 
 An explicit generator signature flag was considered and rejected as unnecessary:
 it would duplicate the verified instruction-derived marker and increase migration
@@ -434,7 +435,7 @@ signature-schema revision; reserved function fields must never be reused.
 
 ### 7.4 Verification and suspension maps
 
-The verifier must:
+The verifier requirements are:
 
 - reject `YIELD_VALUE` in V1 and in the module function;
 - validate its fixed width, stack input, post-pop height, maximum stack, and all
@@ -445,6 +446,11 @@ The verifier must:
 - require a valid terminal return/raise path; a yield is not a terminal
   instruction;
 - reject malformed generator metadata before any frame can execute.
+
+L3.1 implements the opcode/version, module-boundary, stack-effect, terminal, and
+ordinary CFG checks and returns verified generator IDs. Full suspended cleanup-path
+and persistent resume-map validation belongs to L3.3; no frame is executed by this
+milestone.
 
 No new PBC stack-map section is needed initially. The verifier's derived
 per-instruction height map and exception records are sufficient for in-memory
@@ -553,13 +559,12 @@ capabilities, and budgets.
 - Scheduled tasks retain deterministic round-robin fairness because instruction
   charges and quantum checks remain in the existing scheduler loop.
 
-Recommended new profile limits are `maxSuspendedGenerators` and
-`maxGeneratorDepth`. A reasonable initial starting point is 64 for each, derived
-from the existing task and call-depth bounds, subject to device-profile review.
+The owner approved initial limits of 64 suspended generators and 64 nested
+generator levels (`maxSuspendedGenerators` and `maxGeneratorDepth`). They are
+constraints for the later runtime stages, not constants implemented by L3.1.
 The total suspended frame bytes remain constrained by `maxMemoryBytes`; active
-frame depth continues to use `maxCallDepth`. These values are design recommendations,
-not implemented constants. Allocation and resume paths must enforce them before
-creating objects or attaching frames.
+frame depth continues to use `maxCallDepth`. Allocation and resume paths must
+enforce the limits before creating objects or attaching frames.
 
 Async/await may later build on generator suspension, but it must retain a separate
 task model and must not confuse a yielded iterator value with a scheduled task
@@ -569,7 +574,7 @@ suspension.
 
 ## 10. Checkpoints and compatibility
 
-V2 checkpoint restoration is unsupported and remains so in L3.0. Any
+V2 checkpoint restoration remains unsupported after L3.1. Any
 generator-containing V2 execution state must be rejected with
 `CHECKPOINT_NOT_ELIGIBLE` during encoding and before graph decoding during
 restoration. Rejection must not advance, close, or partially mutate the running
@@ -614,11 +619,13 @@ ownership after abandoned-generator collection, not merely object reachability.
 
 ## 12. Implementation roadmap
 
-All stages after L3.0 require owner approval and are **not started**.
+L3.1 is complete for frontend and verifier foundations. L3.2–L3.6 remain
+**planned and not started**; no generator execution or compiler-wide V2 path is
+implemented.
 
 | Milestone | Scope and dependencies | Required evidence / acceptance |
 |---|---|---|
-| L3.1 Frontend and verifier foundation | Depends on L3.0 and approved V2 opcode allocation. Add yield AST/parser/static analysis, V2 fixtures, generator-yield decoding, stack and suspension verification. | Parser/AST and malformed-PBC tests; V1 golden tests unchanged; no normal V2 compiler output yet. |
+| L3.1 Frontend and verifier foundation | **Complete:** yield AST/parser/static analysis, V2-only `YIELD_VALUE` decoding, derived generator IDs, stack/control-flow verification, and adversarial fixtures. | 22 focused tests plus the full JDK-only suite; V1 golden tests unchanged; generator compilation fails explicitly and no normal V2 output is emitted. |
 | L3.2 Generator value and lifecycle | Depends on L3.1. Add iterator value, lazy call adapter, `next`/`close`, six-state machine, basic frame creation and terminal cleanup. | Lazy/first-yield/completion/return/reentrancy tests through source-to-VM integration where the V2 compiler path is enabled. |
 | L3.3 Suspension, exceptions, and GC | Depends on L3.2. Add private frame-stack detach/attach, pending-finally preservation, cleanup-aware abandoned-generator teardown, and accounting tests. | Suspension/finally/close/GC/adversarial tests prove no leaked frames or charges. |
 | L3.4 Nested execution and resource limits | Depends on L3.3. Add nested/recursive resume chains, suspended count/depth limits, scheduler integration, and device-safe-point checks. | Budget, fairness, recursion, nesting, and resource-exhaustion tests pass. |
@@ -631,24 +638,24 @@ features.
 
 ---
 
-## 13. Risks and unresolved owner decisions
+## 13. Owner decisions and remaining gates
 
-1. **Opcode allocation:** approve or reject candidate `YIELD_VALUE = 0x92` and the
-   associated V2 minor-version rule. No number is approved by this document.
-2. **Return-value surface:** approve a dedicated `StopIteration.value` payload
-   adapter, or explicitly defer non-`None` generator return values. The current
-   exception object model cannot provide that property for free.
-3. **Abandoned-generator cleanup:** approve cleanup-aware GC teardown and the
-   resource-only abandonment policy, or require scheduled guest cleanup instead.
-   Current sweep behavior is insufficient without one of these mechanisms.
-4. **Profile limits:** confirm `maxSuspendedGenerators` and `maxGeneratorDepth`
-   values for each device profile; 64/64 is only a recommended starting point.
-5. **Close API:** confirm the proposed `close(iterator)` builtin versus a later
-   method-based surface. The lifecycle semantics do not depend on the spelling.
-6. **`hasNext()` contract:** confirm the conservative state-query behavior or
-   remove/deprecate it for generators. `for` must never depend on lookahead.
-7. **Context and module isolation:** generators are initially same-context only.
-   Cross-context or cross-module resume requires a future loader and explicit
-   state/capability design.
+L3.1 applies these approved constraints:
 
-These are design gates, not permissions to implement around them silently.
+1. `YIELD_VALUE = 0x92` is reserved for V2 after the collision audit; scheduler
+   `YIELD = 0x90` is unchanged.
+2. Generator return values are initially restricted to `None`; a future
+   `StopIteration.value` surface needs separate approval.
+3. Abandoned-generator GC cleanup must never execute guest code.
+4. The initial suspended-generator and nested-depth limits are 64 each, to be
+   enforced when the runtime stages arrive.
+5. `close(iterator)` is the initial builtin API; `hasNext()` must not execute a
+   generator speculatively.
+6. Generators remain restricted to their current execution context until a
+   module loader exists.
+
+Remaining implementation gates are the L3.2 lifecycle, L3.3 suspension/GC,
+L3.4 resource integration, L3.5 explicit V2 compiler path, and optional L3.6
+checkpoint extension. A future feature-bit allocation, non-`None` completion
+payload, cross-module execution, or checkpoint restoration requires a separate
+owner decision; none is inferred from this frontend milestone.
