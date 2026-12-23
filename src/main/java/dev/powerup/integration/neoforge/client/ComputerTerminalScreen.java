@@ -25,6 +25,7 @@ import net.minecraft.network.chat.Component;
 import org.lwjgl.glfw.GLFW;
 
 public final class ComputerTerminalScreen extends Screen {
+    static final int HEADER_HEIGHT = 62;
     private static final int OUTPUT_TOP = 104;
     private static final int OUTPUT_LINE_HEIGHT = 12;
     private static final int MAX_HISTORY = 32;
@@ -243,7 +244,7 @@ public final class ComputerTerminalScreen extends Screen {
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         graphics.fill(0, 0, width, height, 0xFF10151B);
-        graphics.fill(0, 0, width, 54, 0xFF1B222B);
+        graphics.fill(0, 0, width, HEADER_HEIGHT, 0xFF1B222B);
         graphics.drawString(font, "POWER UP! COMPUTER", 8, 8, 0xFFE4EBF2);
         drawFit(graphics, sync.deviceId(), 8, 23, width - 82, 0xFF9AAABD);
         if (sourceMode) {

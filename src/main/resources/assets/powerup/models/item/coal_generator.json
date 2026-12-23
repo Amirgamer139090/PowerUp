@@ -1,6 +1,3 @@
 {
-  "parent": "minecraft:block/cube_all",
-  "textures": {
-    "all": "minecraft:block/furnace_front"
-  }
+  "parent": "powerup:block/coal_generator"
 }

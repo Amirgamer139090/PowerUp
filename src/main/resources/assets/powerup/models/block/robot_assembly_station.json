@@ -1,6 +1,6 @@
 {
   "parent": "minecraft:block/cube_all",
   "textures": {
-    "all": "minecraft:block/crafting_table"
+    "all": "powerup:block/robot_assembly_station"
   }
 }

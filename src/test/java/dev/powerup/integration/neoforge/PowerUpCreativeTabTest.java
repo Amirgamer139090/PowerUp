@@ -59,6 +59,22 @@ class PowerUpCreativeTabTest {
     }
 
     @Test
+    void everyCreativeTabEntryHasAnEnglishName() throws Exception {
+        String json;
+        try (InputStream input = PowerUpCreativeTabTest.class.getResourceAsStream("/assets/powerup/lang/en_us.json")) {
+            assertNotNull(input);
+            json = new String(input.readAllBytes(), StandardCharsets.UTF_8);
+        }
+        for (Identifier entry : PowerUpCreativeTab.entryIds()) {
+            String path = entry.getPath();
+            boolean hasBlockName = json.contains("\"block.powerup." + path + "\"");
+            boolean hasItemName = json.contains("\"item.powerup." + path + "\"");
+            assertTrue(hasBlockName || hasItemName,
+                    "Missing English translation for creative tab entry powerup:" + path);
+        }
+    }
+
+    @Test
     void englishTabNameIsPresent() throws Exception {
         try (InputStream input = PowerUpCreativeTabTest.class.getResourceAsStream("/assets/powerup/lang/en_us.json")) {
             assertNotNull(input);

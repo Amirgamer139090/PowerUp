@@ -1,9 +1,32 @@
 # Manual testing checklist (Power Up! 0.1.0-alpha.1)
 
 For the project owner. Automated suites cover the runtime, networking, energy
-transfer, persistence, and world integration on a headless server; everything
-below needs a graphical client (Minecraft 1.21.11 + NeoForge 21.11.48,
-Java 21) and has **not** been verified automatically.
+transfer, persistence, world integration, and resource integrity on a headless
+server; everything below needs a graphical client (Minecraft 1.21.11 +
+NeoForge 21.11.48, Java 21) and has **not** been verified automatically.
+
+## Visual and rendering checks (M40)
+
+Automated tests verify texture files, model references, translations, and
+layout geometry, but **actual rendering must be confirmed in a graphical
+client**:
+
+- [ ] Every block and item in the Power Up! creative tab shows the original
+  Power Up! texture (no missing-texture checkerboard, no vanilla look-alikes).
+- [ ] Blocks look correct in the world and as items (block item models parent
+  the block models, so inventory and world appearances match).
+- [ ] Computer terminal: the header panel fully contains the Energy/CPU/RAM
+  line (M40 fix — it previously overflowed the header by 6 pixels).
+- [ ] Terminal at a narrow window size: long device IDs, diagnostics, and
+  output lines truncate instead of drawing outside panels.
+- [ ] Terminal error, success, and output lines are visually distinct.
+- [ ] Source editor: syntax colors match the language actually supported; no
+  misleading highlighting.
+- [ ] Blueprint editor: node category colors, pin directions, selected and
+  hovered states, and valid/invalid wire colors are all distinguishable.
+- [ ] Blueprint editor at a small window size: inspector buttons and the
+  search field remain usable.
+- [ ] GUI resizing does not hide critical content in any screen.
 
 ## Computer and terminal
 
@@ -20,6 +43,10 @@ Java 21) and has **not** been verified automatically.
   battery charges and the computer receives power.
 - [ ] Break the generator; confirm the battery discharges into the computer.
 - [ ] Confirm energy indicators on devices update in-world.
+- [ ] Place a solar panel in daylight and at night; confirm day/night output
+  differences are visible in-world.
+- [ ] Place a hydroelectric generator next to flowing water (not just a source
+  block); confirm it produces energy (M38 fix).
 
 ## Robot assembly station (player interaction)
 
