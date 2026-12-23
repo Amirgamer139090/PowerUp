@@ -10,9 +10,9 @@
 > support signatures, defaults, variadics, `CALL_V2`, lazy generator objects,
 > managed OOP values, suspension/resumption, iteration, `close`, GC ownership,
 > scheduler integration, resource limits, and user-defined modules with
-> import/export declarations and cross-module execution. Cross-module
-> inheritance, V2 checkpoint restore with loaded modules, and unrelated
-> compiler-wide V2 migration remain limited as documented in
+> import/export declarations, re-exports, cross-module inheritance, and
+> cross-module execution. V2 checkpoint restore with loaded modules and
+> unrelated compiler-wide V2 migration remain limited as documented in
 > [pbc-v2-design.md](pbc-v2-design.md) §16, [pbc-v2-audit.md](pbc-v2-audit.md),
 > [generators.md](generators.md), [oop-pbc-v2.md](oop-pbc-v2.md), and
 > [modules.md](modules.md).

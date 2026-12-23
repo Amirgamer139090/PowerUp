@@ -281,11 +281,13 @@ on syntax alone.
   modules; `from math import add` works; private symbols raise
   `ATTRIBUTE_ERROR`; circular imports raise `IMPORT_ERROR`; missing
   modules raise `IMPORT_ERROR`; cross-module closures and generators
-  preserve defining-module identity.
-- **Deferred:** cross-module inheritance (class base references across
-  modules), wildcard imports, module unloading/hot-reload, V2 checkpoint
-  restore with loaded modules, package manager (L11). See
-  [modules.md](modules.md) §8.
+  preserve defining-module identity; cross-module inheritance works
+  (`class Dog(Animal)` where `Animal` is imported from another module);
+  re-exports work (`from A import foo` + `export foo` in B, then
+  `from B import foo` in C).
+- **Deferred:** wildcard imports, module unloading/hot-reload, V2
+  checkpoint restore with loaded modules, package manager (L11).
+  See [modules.md](modules.md) §8.
 
 ### L6 — Type Annotations and Type Analysis
 - **Scope:** annotation syntax (`->`, parameter types), optional static checker.

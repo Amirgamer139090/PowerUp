@@ -64,6 +64,7 @@ final class CompilerEngine {
     private final List<String> moduleRequirements = new ArrayList<>();
     private final Map<String, Integer> moduleRequirementIndexes = new HashMap<>();
     private final Set<String> exportedNames = new HashSet<>();
+    private final Map<String, String> importedNameToModule = new HashMap<>();
     private boolean keywordCalls;
     private boolean hasImports;
     private FunctionPlan modulePlan;
@@ -231,6 +232,7 @@ final class CompilerEngine {
                     for (FromImportStatement.ImportName imported : fromImportStatement.names()) {
                         tables.addName(imported.name().name(), imported.name().location());
                         tables.addName(imported.bindingName(), imported.location());
+                        importedNameToModule.put(imported.bindingName(), fromImportStatement.moduleName());
                     }
                 }
                 case ExportStatement exportStatement -> {
@@ -1479,9 +1481,17 @@ final class CompilerEngine {
         List<PbcModule.MemberRecord> members = new ArrayList<>();
         if (oop) {
             for (ClassPlan classPlan : classPlans) {
+                BaseClassRef baseRef = baseClassRef(classPlan);
+                long encodedBaseId = baseRef.crossModule()
+                        ? baseRef.moduleRequirementIndex()
+                        : baseRef.localClassId();
+                long encodedReserved = baseRef.crossModule()
+                        ? baseRef.classNameIndex() + 1
+                        : 0;
                 classes.add(new PbcModule.ClassRecord(tables.nameIndex(classPlan.definition.name().name()),
-                        baseClassId(classPlan), classPlan.function.functionId, classPlan.firstMemberIndex,
-                        classPlan.memberCount, classPlan.fieldCount, classPlan.classAttributeCount, 0));
+                        encodedBaseId, classPlan.function.functionId, classPlan.firstMemberIndex,
+                        classPlan.memberCount, classPlan.fieldCount, classPlan.classAttributeCount,
+                        encodedReserved));
                 int fieldSlot = 0;
                 int attributeSlot = 0;
                 for (ClassItem item : classPlan.definition.items()) {
@@ -1582,9 +1592,24 @@ final class CompilerEngine {
                 requirements, exceptionRecords, stream, totalInstructions);
     }
 
-    private long baseClassId(ClassPlan classPlan) throws CompilationException {
+    private record BaseClassRef(boolean crossModule, long localClassId, int moduleRequirementIndex,
+                                int classNameIndex) {
+        static BaseClassRef none() {
+            return new BaseClassRef(false, PbcModule.NO_CLASS, -1, -1);
+        }
+
+        static BaseClassRef local(long classId) {
+            return new BaseClassRef(false, classId, -1, -1);
+        }
+
+        static BaseClassRef crossModule(int requirementIndex, int nameIndex) {
+            return new BaseClassRef(true, PbcModule.NO_CLASS, requirementIndex, nameIndex);
+        }
+    }
+
+    private BaseClassRef baseClassRef(ClassPlan classPlan) throws CompilationException {
         if (classPlan.definition.base().isEmpty()) {
-            return PbcModule.NO_CLASS;
+            return BaseClassRef.none();
         }
         Expression base = classPlan.definition.base().orElseThrow();
         if (!(base instanceof Name name)) {
@@ -1594,11 +1619,24 @@ final class CompilerEngine {
         BindingReference reference = referencesByNode.get(name);
         ClassDefinition baseDefinition = reference == null ? null : classesBySymbolId.get(reference.symbolId());
         ClassPlan basePlan = classPlan(baseDefinition);
-        if (basePlan == null || basePlan.classId >= classPlan.classId) {
-            throw error(CompilationDiagnosticCodes.INVALID_BINDING, name.location(),
-                    "Class base must be an earlier class definition.");
+        if (basePlan != null) {
+            if (basePlan.classId >= classPlan.classId) {
+                throw error(CompilationDiagnosticCodes.INVALID_BINDING, name.location(),
+                        "Class base must be an earlier class definition.");
+            }
+            return BaseClassRef.local(basePlan.classId);
         }
-        return basePlan.classId;
+        String sourceModule = importedNameToModule.get(name.name());
+        if (sourceModule != null) {
+            Integer reqIndex = moduleRequirementIndexes.get(sourceModule);
+            if (reqIndex == null) {
+                throw error(CompilationDiagnosticCodes.INVALID_BINDING, name.location(),
+                        "Imported base class module is not registered.");
+            }
+            return BaseClassRef.crossModule(reqIndex, tables.nameIndex(name.name()));
+        }
+        throw error(CompilationDiagnosticCodes.INVALID_BINDING, name.location(),
+                "Class base must be a locally defined or imported class.");
     }
 
     private int visibility(Visibility visibility) {

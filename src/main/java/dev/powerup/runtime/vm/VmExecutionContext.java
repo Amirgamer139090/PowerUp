@@ -1869,15 +1869,21 @@ final class VmExecutionContext {
         }
         Value baseValue = frame.stack().pop();
         VmClassValue base = null;
-        if (record.baseClassId() == PbcModule.NO_CLASS) {
+        boolean crossModuleBase = record.reserved() > 0;
+        if (record.baseClassId() == PbcModule.NO_CLASS && !crossModuleBase) {
             if (baseValue.kind() != ValueKind.NONE) {
                 throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR", "A class without a base requires None");
             }
         } else {
             if (!(baseValue instanceof VmClassValue candidate)
-                    || candidate.classId() != record.baseClassId() || candidate.moduleView() != view
                     || candidate.state() != VmClassValue.State.READY) {
-                throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR", "Class base is not a ready class in this module");
+                throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR", "Class base is not a ready class");
+            }
+            if (!crossModuleBase) {
+                if (candidate.classId() != record.baseClassId() || candidate.moduleView() != view) {
+                    throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR",
+                            "Class base is not a ready class in this module");
+                }
             }
             base = candidate;
         }

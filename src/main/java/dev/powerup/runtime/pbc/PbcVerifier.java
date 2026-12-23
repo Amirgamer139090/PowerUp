@@ -763,15 +763,21 @@ public final class PbcVerifier {
                     continue;
                 }
                 long functionId = classRecord.classFunctionId();
-                boolean valid = classRecord.reserved() == 0 && indexValid(classRecord.nameIndex(), module.names().size())
+                boolean crossModuleBase = classRecord.reserved() > 0;
+                boolean validBase = crossModuleBase
+                        ? classRecord.baseClassId() >= 0
+                                && classRecord.baseClassId() < module.moduleRequirements().size()
+                                && indexValid(classRecord.reserved() - 1, module.names().size())
+                        : classRecord.baseClassId() == PbcModule.NO_CLASS
+                                || classRecord.baseClassId() <= Integer.MAX_VALUE;
+                boolean valid = indexValid(classRecord.nameIndex(), module.names().size())
                         && functionId > 0 && functionId < module.functions().size()
                         && classRecord.firstMemberIndex() == expectedMember
                         && classRecord.memberCount() >= 0
                         && classRecord.firstMemberIndex() + classRecord.memberCount() <= module.members().size()
                         && classRecord.fieldCount() >= 0 && classRecord.fieldCount() <= limits.maxSlots()
                         && classRecord.classAttributeCount() >= 0 && classRecord.classAttributeCount() <= limits.maxSlots()
-                        && (classRecord.baseClassId() == PbcModule.NO_CLASS
-                        || classRecord.baseClassId() <= Integer.MAX_VALUE);
+                        && validBase;
                 if (!valid) {
                     invalidateOop(PbcDiagnosticCodes.SECTION_INVALID, "Invalid class record or member range", classId,
                             classRecord.classFunctionId());
@@ -787,6 +793,9 @@ public final class PbcVerifier {
                 int depth = 1;
                 int fields = 0;
                 if (classRecord.baseClassId() == PbcModule.NO_CLASS) {
+                    fields = Math.toIntExact(classRecord.fieldCount());
+                } else if (crossModuleBase) {
+                    depth = 1;
                     fields = Math.toIntExact(classRecord.fieldCount());
                 } else {
                     int base = boundedInt(classRecord.baseClassId());
@@ -990,7 +999,7 @@ public final class PbcVerifier {
                         return true;
                     }
                 }
-                if (classRecord.baseClassId() == PbcModule.NO_CLASS) {
+                if (classRecord.baseClassId() == PbcModule.NO_CLASS || classRecord.reserved() > 0) {
                     break;
                 }
                 current = boundedInt(classRecord.baseClassId());
@@ -1027,7 +1036,8 @@ public final class PbcVerifier {
         private void validateInheritedFieldNames() {
             for (int classId = 0; classId < module.classes().size(); classId++) {
                 PbcModule.ClassRecord classRecord = module.classes().get(classId);
-                if (classRecord == null || classRecord.baseClassId() == PbcModule.NO_CLASS) {
+                if (classRecord == null || classRecord.baseClassId() == PbcModule.NO_CLASS
+                        || classRecord.reserved() > 0) {
                     continue;
                 }
                 int base = boundedInt(classRecord.baseClassId());
@@ -1068,7 +1078,7 @@ public final class PbcVerifier {
                         names.add(decodedName(member.nameIndex()));
                     }
                 }
-                if (classRecord.baseClassId() == PbcModule.NO_CLASS) {
+                if (classRecord.baseClassId() == PbcModule.NO_CLASS || classRecord.reserved() > 0) {
                     return;
                 }
                 current = boundedInt(classRecord.baseClassId());

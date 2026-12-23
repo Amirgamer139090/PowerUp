@@ -1,10 +1,11 @@
 # Language v2 — Module System (Stage 5)
 
 > **Status:** Implemented and tested. User-defined modules with import/export
-> declarations, a module loader/registry, per-module execution state, and
-> cross-module execution of functions, closures, classes, objects, and
-> generators. Cross-module inheritance (class base references across module
-> boundaries) is deferred — see §8.
+> declarations, re-exports, a module loader/registry, per-module execution
+> state, and cross-module execution of functions, closures, classes, objects,
+> generators, and inheritance. Cross-module inheritance (class base references
+> across module boundaries) is implemented via PBC `ClassRecord.reserved`
+> encoding — see §3.3.
 
 ---
 
@@ -106,6 +107,24 @@ Exports are encoded as a flag on `GlobalSlot` records:
 
 This is backward compatible: V1 modules never set bit 1, and the verifier
 accepts flags 0–3.
+
+### 3.3 Cross-module inheritance encoding
+
+Cross-module inheritance is encoded in `ClassRecord` using the `reserved`
+field (previously always 0):
+
+| `reserved` | `baseClassId` | Meaning |
+|------------|---------------|---------|
+| 0 | `NO_CLASS` (0xFFFFFFFF) | No base class |
+| 0 | local class index | Local base class (existing behavior) |
+| > 0 | module requirement index | Cross-module base. The base class name is at names-table index `reserved - 1`, and the defining module is at module-requirements index `baseClassId`. |
+
+This is byte-for-byte compatible: existing modules always have `reserved = 0`.
+
+At runtime, the base class expression (an imported name) is evaluated to a
+`VmClassValue` before `BUILD_CLASS` executes. The VM accepts any ready
+`VmClassValue` as the base for cross-module classes, and the MRO is computed
+at runtime from the actual class object graph.
 
 ### 3.3 Compatibility
 
@@ -256,7 +275,7 @@ No host exceptions escape to guest code.
 
 ## 7. Test Coverage
 
-`ModuleStage5Test` covers:
+**`ModuleStage5Test`** (14 tests):
 - Simple import + cross-module function call
 - From-import (named symbol)
 - Aliased import (`import X as Y`)
@@ -271,24 +290,41 @@ No host exceptions escape to guest code.
 - Deep import chains (3+ levels)
 - Cross-module generators
 
+**`ReExportStage5Test`** (8 tests):
+- Simple re-export of functions
+- Aliased re-export
+- Multi-hop re-export chains (A→B→C→main)
+- Re-export of classes
+- Private symbol re-export rejection
+- Missing symbol re-export rejection
+- Circular re-export detection
+- Module initialization exactly once
+
+**`CrossModuleInheritanceTest`** (6 tests):
+- Cross-module inheritance and polymorphic dispatch
+- Cross-module `super()` and constructor chaining
+- Multi-level inheritance spanning multiple modules (A→B→C)
+- Cross-module properties and visibility
+- Invalid base class produces guest error
+- Cross-module static methods and bound methods
+
 Plus parser tests for import/from/export syntax.
 
 ---
 
 ## 8. Deferred Limitations
 
-1. **Cross-module inheritance**: A class in module A cannot inherit from a
-   class in module B. The PBC format uses local class IDs for base class
-   references; cross-module class references require a format extension
-   (e.g., class reference by module+name). This is deferred to a future
-   stage.
-2. **Wildcard imports**: `from module import *` is parsed but rejected at
+1. **Wildcard imports**: `from module import *` is parsed but rejected at
    compilation time.
-3. **Module unloading/replacement**: Modules are loaded once per VM session
+2. **Module unloading/replacement**: Modules are loaded once per VM session
    and never unloaded. Live objects keep module state alive via GC roots.
    Hot-reload is deferred.
-4. **Package manager**: Package installation and resolution UI are deferred
+3. **Package manager**: Package installation and resolution UI are deferred
    (L11 in the roadmap).
-5. **V2 checkpoint restore with modules**: Checkpoint restoration for
+4. **V2 checkpoint restore with modules**: Checkpoint restoration for
    sessions that have loaded imported modules is not yet supported. The
    checkpoint format does not yet serialize the module registry.
+5. **Static MRO verification across modules**: The PBC verifier cannot
+   statically compute the full MRO for cross-module inheritance (the base
+   class is in another module). MRO is computed at runtime instead. This is
+   a safe design choice — runtime verification ensures correctness.
