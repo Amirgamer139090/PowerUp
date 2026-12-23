@@ -7,6 +7,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -16,7 +17,10 @@ final class InstructionEmitter {
     private final List<Instruction> instructions = new ArrayList<>();
     private final Map<Label, Integer> labels = new HashMap<>();
     private final List<ExceptionRegion> exceptionRegions = new ArrayList<>();
+    private final Map<Instruction, Integer> defaultCounts = new IdentityHashMap<>();
+    private final Map<Instruction, Integer> callSlots = new IdentityHashMap<>();
     private int nextLabel;
+    private int entryStackHeight;
 
     InstructionEmitter(PbcLimits limits) {
         this.limits = limits;
@@ -24,6 +28,13 @@ final class InstructionEmitter {
 
     Label label() {
         return new Label(nextLabel++);
+    }
+
+    void entryStackHeight(int height) {
+        if (height < 0 || height > limits.maxStack()) {
+            throw new IllegalArgumentException("Invalid entry stack height");
+        }
+        entryStackHeight = height;
     }
 
     void mark(Label label) throws CompilationException {
@@ -55,6 +66,30 @@ final class InstructionEmitter {
                     CompilationDiagnosticCodes.COMPILATION_LIMIT, "Instruction operand is outside its unsigned range."));
         }
         instructions.add(new Instruction(opcode, operand, null, location, -1));
+    }
+
+    void emitMakeFunction(long functionId, int defaultCount, SourceLocation location) throws CompilationException {
+        if (defaultCount < 0) {
+            throw new IllegalArgumentException("defaultCount must be non-negative");
+        }
+        emit(PbcOpcode.MAKE_FUNCTION, functionId, location);
+        defaultCounts.put(instructions.get(instructions.size() - 1), defaultCount);
+    }
+
+    void emitMakeMethod(long memberId, int defaultCount, SourceLocation location) throws CompilationException {
+        if (defaultCount < 0) {
+            throw new IllegalArgumentException("defaultCount must be non-negative");
+        }
+        emit(PbcOpcode.MAKE_METHOD, memberId, location);
+        defaultCounts.put(instructions.get(instructions.size() - 1), defaultCount);
+    }
+
+    void emitCallV2(long descriptorIndex, int slots, SourceLocation location) throws CompilationException {
+        if (slots < 0) {
+            throw new IllegalArgumentException("slots must be non-negative");
+        }
+        emit(PbcOpcode.CALL_V2, descriptorIndex, location);
+        callSlots.put(instructions.get(instructions.size() - 1), slots);
     }
 
     void jump(PbcOpcode opcode, Label target) throws CompilationException {
@@ -315,9 +350,9 @@ final class InstructionEmitter {
         Arrays.fill(heights, -1);
         Arrays.fill(entries, -1);
         ArrayDeque<Integer> work = new ArrayDeque<>();
-        heights[0] = 0;
+        heights[0] = entryStackHeight;
         work.add(0);
-        int maximum = 0;
+        int maximum = entryStackHeight;
         while (!work.isEmpty()) {
             int index = work.removeFirst();
             int height = heights[index];
@@ -478,9 +513,9 @@ final class InstructionEmitter {
         int[] heights = new int[code.size()];
         Arrays.fill(heights, -1);
         ArrayDeque<Integer> work = new ArrayDeque<>();
-        heights[0] = 0;
+        heights[0] = entryStackHeight;
         work.add(0);
-        int maximum = 0;
+        int maximum = entryStackHeight;
         while (!work.isEmpty()) {
             int index = work.removeFirst();
             Instruction instruction = code.get(index);
@@ -545,8 +580,19 @@ final class InstructionEmitter {
         long operand = instruction.operand();
         return switch (instruction.opcode()) {
             case LOAD_CONST, LOAD_NONE, LOAD_LOCAL, LOAD_CELL, LOAD_FREE, LOAD_GLOBAL, LOAD_BUILTIN,
-                    MAKE_FUNCTION, IMPORT_MODULE -> increment(height, 1);
-            case POP, STORE_LOCAL, STORE_CELL, STORE_GLOBAL, YIELD_VALUE -> decrement(height, 1);
+                    IMPORT_MODULE, LOAD_CLASS, LOAD_SUPER -> increment(height, 1);
+            case POP, STORE_LOCAL, STORE_CELL, STORE_GLOBAL, YIELD_VALUE, STORE_CLASS_MEMBER -> decrement(height, 1);
+            case BUILD_CLASS -> decrement(height, 1);
+            case MAKE_FUNCTION -> {
+                int defaults = defaultCounts.getOrDefault(instruction, 0);
+                yield height >= defaults ? height - defaults + 1 : -1;
+            }
+            case MAKE_METHOD -> {
+                int defaults = defaultCounts.getOrDefault(instruction, 0);
+                yield height >= defaults ? height - defaults + 1 : -1;
+            }
+            case STORE_OBJECT_ATTR -> height >= 2 ? height - 2 : -1;
+            case LOAD_OBJECT_ATTR -> height;
             case DUP -> height >= 1 ? increment(height, 1) : -1;
             case ROT -> height >= 2 && operand >= 2 && operand <= height ? height : -1;
             case ADD, SUB, MUL, DIV, FLOOR_DIV, MOD, POW, COMPARE_EQ, COMPARE_NE, COMPARE_LT, COMPARE_LE,
@@ -561,7 +607,10 @@ final class InstructionEmitter {
             case BUILD_SLICE -> height >= 3 ? height - 2 : -1;
             case FOR_ITER -> height >= 1 ? increment(height, 1) : -1;
             case CALL -> height >= operand + 1 ? (int) (height - operand) : -1;
-            case CALL_V2 -> -1;
+            case CALL_V2 -> {
+                int slots = callSlots.getOrDefault(instruction, 0);
+                yield height >= slots + 1 ? height - slots : -1;
+            }
             case RETURN -> height == 1 ? 0 : -1;
             case RAISE -> height >= 1 ? decrement(height, 1) : -1;
             case HALT -> height == 0 ? 0 : -1;

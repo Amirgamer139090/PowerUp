@@ -10,5 +10,9 @@ public enum ValueKind {
     DICT,
     RANGE,
     ITERATOR,
+    CLASS,
+    OBJECT,
+    BOUND_METHOD,
+    SUPER_PROXY,
     REFERENCE
 }

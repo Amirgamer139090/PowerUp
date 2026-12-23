@@ -156,11 +156,20 @@ public final class PbcEncoder {
             result.add(new Payload(5, 1, module.exceptionRecords().size(), exceptions()));
             result.add(new Payload(6, 1, module.instructionCount(), module.instructionStream()));
 
+            boolean oop = module.header().languageVersion() == PbcModule.LANGUAGE_OOP;
+            PbcModule.Section oopSection = null;
+            for (PbcModule.Section section : module.sections()) {
+                if (section.id() == PbcModule.SECTION_OOP && section.flags() == 1) {
+                    oopSection = section;
+                }
+            }
+            boolean typedOop = oop && (oopSection != null || !module.classes().isEmpty() || !module.members().isEmpty());
             Map<Integer, byte[]> optional = module.optionalSectionPayloads();
             Set<Integer> expectedOptional = new HashSet<>();
             for (PbcModule.Section section : module.sections()) {
                 int id = section.id();
-                if (id >= 7 && id != PbcModule.SECTION_SIGNATURES && id != PbcModule.SECTION_CALL_DESCRIPTORS) {
+                if (id >= 7 && id != PbcModule.SECTION_SIGNATURES && id != PbcModule.SECTION_CALL_DESCRIPTORS
+                        && !(typedOop && id == PbcModule.SECTION_OOP)) {
                     expectedOptional.add(id);
                     if (section.flags() != 2 || section.elementCount() != 0) {
                         throw new PbcCodecSupport.CodecException(PbcDiagnosticCodes.SECTION_INVALID,
@@ -175,9 +184,13 @@ public final class PbcEncoder {
 
             addV2Payload(result, PbcModule.SECTION_SIGNATURES, module.signatures().size(), signatures());
             addV2Payload(result, PbcModule.SECTION_CALL_DESCRIPTORS, module.callDescriptors().size(), callDescriptors());
+            if (typedOop) {
+                addV2Payload(result, PbcModule.SECTION_OOP, module.classes().size(), oopMetadata());
+            }
             for (PbcModule.Section section : module.sections()) {
                 int id = section.id();
-                if (id >= 7 && id != PbcModule.SECTION_SIGNATURES && id != PbcModule.SECTION_CALL_DESCRIPTORS) {
+                if (id >= 7 && id != PbcModule.SECTION_SIGNATURES && id != PbcModule.SECTION_CALL_DESCRIPTORS
+                        && !(typedOop && id == PbcModule.SECTION_OOP)) {
                     byte[] bytes = optional.get(id);
                     if (bytes == null || section.length() != bytes.length) {
                         throw new PbcCodecSupport.CodecException(PbcDiagnosticCodes.SECTION_INVALID,
@@ -195,7 +208,7 @@ public final class PbcEncoder {
                             "PBC section exceeds the configured limit", -1);
                 }
                 sectionBytes = PbcCodecSupport.add(sectionBytes, payload.bytes.length, "PBC section size overflow");
-                if (payload.id >= 0x0102) {
+                if (payload.id >= 0x0103 || payload.id == PbcModule.SECTION_OOP && !typedOop) {
                     optionalExtensions++;
                 }
             }
@@ -221,6 +234,38 @@ public final class PbcEncoder {
                         "V2 section metadata does not match its payload", section == null ? -1 : section.offset());
             }
             result.add(new Payload(id, 1, count, bytes));
+        }
+
+        private byte[] oopMetadata() throws PbcCodecSupport.CodecException {
+            long size = 12L;
+            size = PbcCodecSupport.add(size, PbcCodecSupport.multiply(module.classes().size(), 32,
+                    "OOP class section size overflow"), "OOP class section size overflow");
+            size = PbcCodecSupport.add(size, PbcCodecSupport.multiply(module.members().size(), 24,
+                    "OOP member section size overflow"), "OOP member section size overflow");
+            PbcCodecSupport.Writer output = new PbcCodecSupport.Writer(PbcCodecSupport.checkedSize(size,
+                    "OOP metadata section is too large"));
+            output.u32(module.classes().size());
+            output.u32(module.members().size());
+            output.u32(0);
+            for (PbcModule.ClassRecord classRecord : module.classes()) {
+                output.u32(classRecord.nameIndex());
+                output.u32(classRecord.baseClassId());
+                output.u32(classRecord.classFunctionId());
+                output.u32(classRecord.firstMemberIndex());
+                output.u32(classRecord.memberCount());
+                output.u32(classRecord.fieldCount());
+                output.u32(classRecord.classAttributeCount());
+                output.u32(classRecord.reserved());
+            }
+            for (PbcModule.MemberRecord member : module.members()) {
+                output.u32(member.nameIndex());
+                output.u32(member.visibility());
+                output.u32(member.kind());
+                output.u32(member.functionId());
+                output.u32(member.slotIndex());
+                output.u32(member.reserved());
+            }
+            return output.toByteArray();
         }
 
         private byte[] signatures() throws PbcCodecSupport.CodecException {

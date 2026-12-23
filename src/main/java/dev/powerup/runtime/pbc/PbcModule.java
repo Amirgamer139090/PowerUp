@@ -11,11 +11,23 @@ public record PbcModule(Header header, long fileSize, List<Section> sections, Li
                         List<Text> names, List<Function> functions, List<ModuleRequirement> moduleRequirements,
                         List<ExceptionRecord> exceptionRecords, byte[] instructionStream, long instructionCount,
                         Map<Integer, byte[]> optionalSectionPayloads, List<FunctionSignature> signatures,
-                        List<CallDescriptor> callDescriptors) {
+                        List<CallDescriptor> callDescriptors, List<ClassRecord> classes,
+                        List<MemberRecord> members) {
     public static final int FORMAT_V1 = 0x0100;
     public static final int FORMAT_V2 = 0x0200;
+    public static final int LANGUAGE_OOP = 0x0201;
     public static final int SECTION_SIGNATURES = 0x0100;
     public static final int SECTION_CALL_DESCRIPTORS = 0x0101;
+    public static final int SECTION_OOP = 0x0102;
+    public static final long NO_CLASS = 0xFFFFFFFFL;
+    public static final long NO_FUNCTION = 0xFFFFFFFFL;
+    public static final long NO_SLOT = 0xFFFFFFFFL;
+    public static final int MEMBER_FIELD = 0;
+    public static final int MEMBER_CLASS_ATTRIBUTE = 1;
+    public static final int MEMBER_INSTANCE_METHOD = 2;
+    public static final int MEMBER_STATIC_METHOD = 3;
+    public static final int MEMBER_PROPERTY_GETTER = 4;
+    public static final int MEMBER_PROPERTY_SETTER = 5;
     public static final int SIGNATURE_EXTENDED = 0x0001;
     public static final int PARAM_POSITIONAL_ONLY = 0x0001;
     public static final int PARAM_HAS_DEFAULT = 0x0002;
@@ -37,6 +49,18 @@ public record PbcModule(Header header, long fileSize, List<Section> sections, Li
         optionalSectionPayloads = immutableOptionalSections(optionalSectionPayloads);
         signatures = List.copyOf(Objects.requireNonNull(signatures, "signatures"));
         callDescriptors = List.copyOf(Objects.requireNonNull(callDescriptors, "callDescriptors"));
+        classes = List.copyOf(Objects.requireNonNull(classes, "classes"));
+        members = List.copyOf(Objects.requireNonNull(members, "members"));
+    }
+
+    public PbcModule(Header header, long fileSize, List<Section> sections, List<Constant> constants,
+                     List<Text> names, List<Function> functions, List<ModuleRequirement> moduleRequirements,
+                     List<ExceptionRecord> exceptionRecords, byte[] instructionStream, long instructionCount,
+                     Map<Integer, byte[]> optionalSectionPayloads, List<FunctionSignature> signatures,
+                     List<CallDescriptor> callDescriptors) {
+        this(header, fileSize, sections, constants, names, functions, moduleRequirements, exceptionRecords,
+                instructionStream, instructionCount, optionalSectionPayloads, signatures, callDescriptors,
+                List.of(), List.of());
     }
 
     public PbcModule(Header header, long fileSize, List<Section> sections, List<Constant> constants,
@@ -44,7 +68,8 @@ public record PbcModule(Header header, long fileSize, List<Section> sections, Li
                      List<ExceptionRecord> exceptionRecords, byte[] instructionStream, long instructionCount,
                      Map<Integer, byte[]> optionalSectionPayloads) {
         this(header, fileSize, sections, constants, names, functions, moduleRequirements, exceptionRecords,
-                instructionStream, instructionCount, optionalSectionPayloads, List.of(), List.of());
+                instructionStream, instructionCount, optionalSectionPayloads, List.of(), List.of(),
+                List.of(), List.of());
     }
 
     public PbcModule(Header header, long fileSize, List<Section> sections, List<Constant> constants,
@@ -52,14 +77,14 @@ public record PbcModule(Header header, long fileSize, List<Section> sections, Li
                      List<ExceptionRecord> exceptionRecords, byte[] instructionStream, long instructionCount,
                      List<FunctionSignature> signatures, List<CallDescriptor> callDescriptors) {
         this(header, fileSize, sections, constants, names, functions, moduleRequirements, exceptionRecords,
-                instructionStream, instructionCount, Map.of(), signatures, callDescriptors);
+                instructionStream, instructionCount, Map.of(), signatures, callDescriptors, List.of(), List.of());
     }
 
     public PbcModule(Header header, long fileSize, List<Section> sections, List<Constant> constants,
                      List<Text> names, List<Function> functions, List<ModuleRequirement> moduleRequirements,
                      List<ExceptionRecord> exceptionRecords, byte[] instructionStream, long instructionCount) {
         this(header, fileSize, sections, constants, names, functions, moduleRequirements, exceptionRecords,
-                instructionStream, instructionCount, Map.of(), List.of(), List.of());
+                instructionStream, instructionCount, Map.of(), List.of(), List.of(), List.of(), List.of());
     }
 
     public boolean isV2() {
@@ -246,5 +271,13 @@ public record PbcModule(Header header, long fileSize, List<Section> sections, Li
     public record ExceptionRecord(int functionId, int kind, long protectedStart, long protectedLength,
                                   long handlerOffset, long cleanupOffset, long exceptionNameIndex,
                                   long reserved) {
+    }
+
+    public record ClassRecord(long nameIndex, long baseClassId, long classFunctionId, long firstMemberIndex,
+                              long memberCount, long fieldCount, long classAttributeCount, long reserved) {
+    }
+
+    public record MemberRecord(long nameIndex, int visibility, int kind, long functionId, long slotIndex,
+                               long reserved) {
     }
 }

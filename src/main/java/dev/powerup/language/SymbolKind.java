@@ -6,5 +6,9 @@ public enum SymbolKind {
     FUNCTION,
     FOR_TARGET,
     MODULE_GLOBAL,
-    BUILTIN
+    BUILTIN,
+    CLASS,
+    FIELD,
+    CLASS_ATTRIBUTE,
+    METHOD
 }

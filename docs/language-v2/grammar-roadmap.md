@@ -1,11 +1,11 @@
 # Language v2 — Grammar Roadmap
 
-> **Status:** grammar audit with L2.7/L2.8 runtime-status notes, L3.0 generator
-> design, L3.1 frontend/verifier foundation, and the Stage 3 source-to-VM path.
-> The Stage 4 OOP grammar is **design only**; see [oop.md](oop.md).
-> Statement `yield` and its AST/classification are implemented; generator-
-> containing source modules compile to V2 and execute, while ordinary modules
-> remain V1. See [generators.md](generators.md) and [feature-matrix.md](feature-matrix.md).
+> **Status:** grammar audit updated through the Stage 4 OOP implementation and
+> advanced function source binding. Classes/single inheritance, generators, and
+> defaults/keywords/variadics are implemented for their documented subsets;
+> ordinary modules remain V1 while features requiring V2 select it per module.
+> See [generators.md](generators.md), [oop.md](oop.md), and
+> [feature-matrix.md](feature-matrix.md).
 
 ---
 
@@ -16,9 +16,13 @@ subset**:
 
 ```
 program     := statement*
-statement   := assignment | expr_stmt | func_def | if_stmt | while_stmt
-             | for_stmt | return_stmt | yield_stmt | break_stmt | continue_stmt
+statement   := assignment | attribute_assignment | subscript_assignment | expr_stmt
+             | func_def | class_def | if_stmt | while_stmt | for_stmt
+             | return_stmt | yield_stmt | break_stmt | continue_stmt
              | pass_stmt | try_stmt | raise_stmt
+class_def   := "class" NAME ["(" expr ")"] ":" INDENT class_item+ DEDENT
+class_item  := field_decl | class_attr | method_decl | "pass" statement_end
+func_def    := "def" NAME "(" [params] ")" ":" suite
 yield_stmt  := "yield" [expr] statement_end
 expr        := or_expr
 or_expr     := and_expr ("or" and_expr)*
@@ -29,16 +33,18 @@ additive    := multiplicative (("+"|"-") multiplicative)*
 multiplicative := unary (("*"|"/"|"//"|"%") unary)*
 unary       := ("+"|"-") unary | power              # unary + rejected by compiler
 power       := postfix ("**" unary)?
-postfix     := primary ("." NAME | "(" args ")")*
+postfix     := primary ("." NAME | "(" args ")" | "[" expr "]")*
 primary     := NUMBER | STRING | "True"|"False"|"None" | NAME | "(" expr ")"
+             | "[" [expr ("," expr)*] "]" | "{" [dict_entries] "}" | lambda_expr
+args        := [argument ("," argument)*]  # documented expansion ordering applies
+params      := parameter ("," parameter)*  # /, bare *, *args, and **kwargs rules apply
 ```
 
 **Explicitly rejected by the parser** (tokens exist, grammar does not):
-`class`, `import`/`from`/`as`, `global`, `nonlocal`,
-`assert`, `del`, `with`, list/dict literals (`[`/`{`), subscript/slice,
-keyword arguments, `*args`/`**kwargs`, chained comparisons, `is`/`in`,
-augmented assignment, walrus (`:=`), `async`/`await`, decorators (`@`), and
-type annotations (`->`).
+`import`/`from`/`as`, `global`, `nonlocal`, `assert`, `del`, `with`, slicing,
+chained comparisons, `is`/`in`, augmented assignment, walrus (`:=`), `async`/`await`,
+decorators (`@`), and type annotations (`->`). Advanced argument ordering and
+invalid class/member declarations are rejected with deterministic diagnostics.
 
 ---
 
@@ -54,7 +60,8 @@ work is parser + AST + compiler + VM, not lexing.
 | List/dict literals, subscript read/write | `[` `]` `{` `}` `:` | **yes (L1)** | **yes (L1)** | `BUILD_LIST`/`BUILD_DICT`/`GET_ITEM`/`SET_ITEM` implemented (L1) |
 | Slicing | `[` `]` `:` | **no** | **no** | `GET_SLICE`/`BUILD_SLICE` defined, semantics "planned" — deferred |
 | `import` / `from` | `IMPORT` `FROM` `AS` | **no** | **no** | `IMPORT_MODULE` throws |
-| `class` / methods / inheritance | `CLASS` `(` `)` | **no** | **proposed in [oop.md](oop.md) §4; not implemented** | no object model; PBC proposal in [oop-pbc-v2.md](oop-pbc-v2.md) |
+| `class` / methods / single inheritance | `CLASS` `(` `)` | **yes (Stage 4)** | **yes (Stage 4)** | managed object model and PBC V2 OOP path implemented; multiple inheritance deferred |
+| Defaults / keywords / variadics | `=` `/` `*` `**` | **yes (Stage 4)** | **yes (Stage 4)** | V2 signatures, `CALL_V2`, centralized binder implemented |
 | `lambda` | `LAMBDA` | **yes (L2)** | **yes (L2)** | desugars to synthetic `FunctionDefinition` + `MAKE_FUNCTION` (v1.0) |
 | `yield` / generators | `YIELD` | **statement form (L3.1)** | **yes; `YieldStatement` + derived function classification** | V2 `YIELD_VALUE` source lowering and verified runtime implemented for generator-containing modules; ordinary source remains V1 |
 | `global` / `nonlocal` | `GLOBAL` `NONLOCAL` | **no** | **no** | scope model exists |
@@ -85,21 +92,21 @@ support. The order below follows dependency, not syntax convenience.
 3. **Augmented assignment & unary `+`** — small desugaring/compiler fixes;
    removes parser/compiler mismatches.
 4. **Bitwise operators & `is`/`in`** — `IS`/`IS_NOT` opcodes already execute;
-   add bitwise opcodes + `VmOperators` support.
-5. **Functions: defaults, keyword args, `*args`/`**kwargs`** — the V2 runtime
-   representation is implemented (L2.7), but parser/AST/compiler lowering and
-   V2 emission remain deferred (see [functions.md](functions.md) §6).
+   add parser support, bitwise opcodes + `VmOperators` support, and membership
+   semantics.
+5. **Functions: defaults, keyword args, `*args`/`**kwargs` — DONE (Stage 4).**
+   Source lowering and V2 emission are implemented for the documented subset
+   (see [functions.md](functions.md) §6).
 6. **`global` / `nonlocal`** — resolver + compiler store-category changes.
 7. **Modules: `import` / `from`** — module loader + `IMPORT_MODULE` + allow-list.
 8. **Generators (`yield`)** — L3.1 implements the statement frontend and V2
    verifier foundation; the Stage 3 runtime and source-to-VM V2 path execute
    generator-containing source modules. Checkpoint, cross-module, and stronger
    static-proof work remains before async/await. See [generators.md](generators.md).
-9. **Classes & inheritance — DESIGN ONLY.** The proposed grammar, object
-   model, and implementation phases are in [oop.md](oop.md) and
-   [oop-test-matrix.md](oop-test-matrix.md). *Depends on:* collections +
-   generator iteration + the approved PBC/runtime design; modules remain a
-   separate later milestone.
+9. **Classes & single inheritance — DONE (Stage 4, approved subset).** The
+   grammar, object model, PBC V2 path, and tests are in [oop.md](oop.md) and
+   [oop-test-matrix.md](oop-test-matrix.md). Multiple inheritance/C3, dynamic
+   attributes, and cross-module OOP remain deferred.
 10. **Decorators** — built on functions + classes.
 11. **Type annotations** — parser + optional checker; independent of runtime.
 12. **`async`/`await`, `with`, `assert`, `del`, pattern matching** — later

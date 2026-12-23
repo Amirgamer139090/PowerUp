@@ -5,5 +5,6 @@ public enum AccessCategory {
     CELL,
     FREE,
     GLOBAL,
-    BUILTIN
+    BUILTIN,
+    CLASS_MEMBER
 }

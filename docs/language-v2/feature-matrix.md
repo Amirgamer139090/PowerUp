@@ -1,9 +1,10 @@
 # Language v2 — Evidence-Based Feature Matrix
 
-> **Status:** architecture audit updated through the Stage 3 generator runtime
-> foundation and source-to-VM V2 compiler path for generator-containing modules.
-> The Stage 4 OOP package is **SPECIFICATION ONLY** and has no production source
-> implementation.
+> **Status:** architecture audit updated through the Stage 4 OOP source
+> implementation. Classes and single inheritance are implemented for the
+> approved subset; advanced function source binding now selects V2 per module.
+> Deferred module, checkpoint, multiple-inheritance, and dynamic-attribute
+> capabilities remain explicitly classified below.
 > This matrix classifies every language feature by inspecting actual source code
 > and tests — never by reading design documents alone.
 > Original audit base: commit `a96c102` on branch `vibe/feat/parser-ast-225498`.
@@ -31,12 +32,10 @@ gap is called out explicitly.
 
 ### 2.1 Variables and constants — **PARTIAL**
 
-- **Assignment (identifier targets only).** `Parser.parseIdentifierStatement()`
-  accepts `name = expr`; any other assignment target (attribute, subscript,
-  tuple) is rejected (`"Only plain identifier assignment is supported."`,
-  `"Assignment targets must be identifiers."`). Augmented assignment
-  (`+=`, `-=`, …) and walrus (`:=`) are lexed but rejected
-  (`Parser.isAssignmentOperator`).
+- **Assignment.** Identifier, attribute, and subscript assignment targets are
+  implemented. Attribute writes use verified OOP metadata when classes are in
+  the module; augmented assignment (`+=`, `-=`, …) and walrus (`:=`) remain
+  rejected (`Parser.isAssignmentOperator`).
 - **Mutability.** Variables are mutable; there is no `const`/`let` distinction
   and no `del` (lexed, rejected by parser).
 - **Scope.** Full lexical scope model via `NameResolver` (`ScopeKind.BUILTIN`,
@@ -77,27 +76,19 @@ gap is called out explicitly.
 - **Evidence:** `language/Parser.java`, `compiler/CompilerEngine.java`,
   `language/Validator.java`.
 
-### 2.5 Functions — **PARTIAL (positional source + V2 runtime binding)**
+### 2.5 Functions — **IMPLEMENTED (approved source and binding subset)**
 
-- `def name(params):` with **positional parameters only**; `return [expr]`.
-  Functions are first-class values (`MAKE_FUNCTION` → `VmClosure`) and callable
-  (`CALL`) — verified by dedicated tests.
-- **Lambda expressions** (`lambda params: expr`) are **implemented (L2)**:
-  desugared into a synthetic `FunctionDefinition` and compiled through the
-  existing function pipeline. See [functions.md](functions.md).
-- **V2 runtime binding (L2.7):** verified V2 modules support default parameter
-  values, keyword arguments, `*args`, and `**kwargs` through dense signatures,
-  `CALL_V2`, closure default arrays, and the centralized binder. The normal
-  compiler still emits PBC v1.0 and does not lower the advanced source syntax;
-  therefore the source-level feature remains **PARTIAL**, not IMPLEMENTED.
-  See [functions.md](functions.md) §6, [pbc-v2-design.md](pbc-v2-design.md) §16,
-  and [pbc-v2-audit.md](pbc-v2-audit.md).
-- **Evidence:** `language/Parser.java` (`parseFunctionDefinition`,
-  `parseLambda`), `language/ast/Ast.java` (`FunctionDefinition`,
-  `LambdaExpression`), `compiler/CompilerEngine.java`,
-  `runtime/vm/VmExecutionContext.java` (`call`, `invokeClosure`),
-  `runtime/vm/VmArgumentBinder.java`, `runtime/vm/VmClosure.java`,
-  `FunctionSemanticsTest.java`, `PbcV2RuntimeTest.java`.
+- `def name(params):`, first-class functions, lambdas, closures, and recursion
+  are implemented. The source compiler supports defaults, named arguments,
+  `/`, bare `*`, `*args`, `**kwargs`, and list/dict call expansion.
+- Advanced source forms select PBC V2 for the containing module through dense
+  signatures, `CALL_V2`, closure default arrays, and the centralized binder.
+  Ordinary programs remain V1; see [functions.md](functions.md) §6 for exact
+  evaluation order and restrictions.
+- **Evidence:** `language/Parser.java`, `language/ast/Ast.java`,
+  `compiler/CompilerEngine.java`, `runtime/vm/VmArgumentBinder.java`,
+  `runtime/vm/VmClosure.java`, `FunctionSemanticsTest.java`,
+  `PbcV2RuntimeTest.java`, and `OopStage4Test.java`.
 
 ### 2.6 Recursion — **IMPLEMENTED**
 
@@ -190,21 +181,23 @@ gap is called out explicitly.
   `runtime/device/DeviceVmBridge.java`, `runtime/pbc/PbcModule.java`
   (`ModuleRequirement`).
 
-### 2.12 Classes (constructors, methods, attributes) — **SPECIFICATION ONLY**
+### 2.12 Classes (constructors, methods, attributes) — **IMPLEMENTED (approved subset)**
 
-- `class` is lexed but rejected by the parser. There is no `ClassDefinition`
-  AST node, no object value kind, no method dispatch, and no attribute
-  storage on user objects. `LOAD_ATTR` only resolves module/device attributes.
-- The Stage 4 language/runtime/PBC design is documented in [oop.md](oop.md),
-  [oop-runtime.md](oop-runtime.md), and [oop-pbc-v2.md](oop-pbc-v2.md). It is
-  not implemented and no OOP tests exist yet.
-- **Evidence:** `language/TokenType.java` (`CLASS`), `language/Parser.java`
-  (`parseStatement` rejects `CLASS`), `runtime/ValueKind.java`.
+- Class declarations, declared fields, class attributes, instance/static
+  methods, properties, explicit read-only `self`, construction, and guest
+  attribute access are implemented through the canonical AST → PBC V2 → VM
+  pipeline. Multiple inheritance, dynamic attributes, and OOP checkpoint
+  restoration remain deferred.
+- **Evidence:** `language/ast/Ast.java`, `runtime/vm/VmClassValue.java`,
+  `VmObjectValue.java`, `VmBoundMethodValue.java`, `VmSuperProxyValue.java`,
+  `OopStage4Test.java`; see [oop.md](oop.md).
 
-### 2.13 Inheritance — **SPECIFICATION ONLY**
+### 2.13 Inheritance — **IMPLEMENTED (single inheritance only)**
 
-- No implementation of any kind. The proposed single-inheritance MRO and
-  multiple-inheritance deferral are design-only; see [oop.md](oop.md) §6.4.
+- Deterministic linear MRO, overriding, polymorphic dispatch, constructor
+  chaining, and restricted `super()` proxies are implemented. Multiple
+  inheritance/C3 and cross-module inheritance remain deferred; see
+  [oop.md](oop.md) §6.4.
 
 ### 2.14 Closures (lexical capture) — **IMPLEMENTED**
 
@@ -238,10 +231,10 @@ gap is called out explicitly.
   shares the instruction budget across yields, integrates with scheduler pauses,
   and performs resource-only GC cleanup without running guest `finally` code.
 - **Limitations:** generator-containing source modules compile to V2 and execute
-  through the full source-to-VM path, but compiler-wide V2 output for other
-  features, V2 checkpoint restoration, cross-module execution, and static proof
-  of every non-`None` generator return remain pending. See
-  [generators.md](generators.md).
+  through the full source-to-VM path. Advanced function and OOP source paths are
+  also implemented; unrelated compiler-wide V2 output, V2 checkpoint restoration,
+  cross-module execution, and static proof of every non-`None` generator return
+  remain pending. See [generators.md](generators.md).
 - **Evidence:** `language/ast/Ast.java`, `language/ast/GeneratorAnalysis.java`,
   `language/Parser.java`, `language/Validator.java`, `language/NameResolver.java`,
   `runtime/pbc/PbcOpcode.java`, `runtime/pbc/PbcVerifier.java`,
@@ -338,20 +331,20 @@ gap is called out explicitly.
 
 ## 3. Summary counts
 
-Features are counted by their **strongest** classification; features that are
-partial on one axis and missing on another are listed once under their dominant
-status, with the split noted. *Updated through the Stage 3 source-to-VM generator path and the Stage 4 OOP design package. The Functions row remains PARTIAL because advanced V2 source syntax is not compiler-emitted, generators are PARTIAL because checkpoints, cross-module execution, and stronger static proofs remain gated, and Classes/Inheritance are SPECIFICATION ONLY because Stage 4 has no production implementation.*
+Features are counted by their **dominant** classification; split capabilities
+are noted in the per-feature rows. *Updated through the Stage 4 OOP source
+implementation and advanced function source binding.*
 
 | Classification | Count | Features |
 |---|---|---|
-| IMPLEMENTED | 9 | Conditions; Loops; Recursion; Exceptions (supported subset); Closures; Serialization (format level); **Collections (list + dict)**; **Iteration (list + dict)**; (Variables/scope — see §2.1) |
-| PARTIAL | 9 | Variables/constants; Expressions; Functions; Modules (device namespace only); Async/await (host scheduler only); File I/O (capability-mediated); Standard library; Debugging; Generators (source-to-VM implemented; checkpoint/cross-module/static proofs pending) |
-| SPECIFICATION ONLY | 3 | User module system (format records exist; no loader); Classes (Stage 4 design only); Inheritance (Stage 4 design only) |
-| MISSING | 6 | Slicing (deferred); Decorators; Type annotations; Generics; Pattern matching; Async/await (language surface) |
+| IMPLEMENTED | 10 | Conditions; Loops; Functions (approved subset); Recursion; Exceptions (supported subset); Closures; Classes (approved subset); Single inheritance; Collections (list + dict); Serialization (format level) |
+| PARTIAL | 9 | Variables/constants; Expressions; Iteration (generators remain partial); Modules (device namespace only); Async/await (host scheduler only); File I/O; Standard library; Debugging; Generators |
+| SPECIFICATION ONLY | 1 | User module system (format records exist; no loader) |
+| MISSING | 6 | Slicing; Decorators; Type annotations; Generics; Pattern matching; Async/await language surface |
 
-> The per-feature notes in §2 are authoritative; where a feature spans two
-> classifications, both are stated in its row. Stage 4 OOP remains SPECIFICATION
-> ONLY until source-level implementation and integration tests exist.
+> The per-feature notes in §2 are authoritative. Classes and single inheritance
+> are implemented only for the approved Stage 4 subset; deferred capabilities
+> are not implied by the counts.
 
 ---
 
@@ -363,9 +356,10 @@ status, with the split noted. *Updated through the Stage 3 source-to-VM generato
    dictionaries reachable from source. `APPEND_LIST`, `REMOVE_ITEM`,
    `GET_SLICE`, and `BUILD_SLICE` remain defined-but-unimplemented (deferred;
    see [collections.md](collections.md) §8).
-2. **The parser is a deliberately small subset.** Many tokens exist in the lexer
-   (class, import, lambda, yield, global, nonlocal, assert, del, with, @, ->)
-   but the parser rejects them. The token set is ahead of the grammar.
+2. **The parser is a deliberately small subset.** Classes, lambdas, generators,
+   and advanced function binding are implemented; many other tokens (imports,
+   global/nonlocal, assert, del, with, decorators, and annotations) remain
+   rejected. The token set is ahead of the grammar.
 3. **The pipeline is linear and single.** Lexer → Parser → AST → Validator →
    NameResolver → Compiler → PBC → Verifier → VM → Scheduler. There is no
    semantic-analysis, type-analysis, IR, or optimization stage yet — and none

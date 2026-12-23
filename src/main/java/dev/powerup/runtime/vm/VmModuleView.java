@@ -46,7 +46,7 @@ final class VmModuleView {
             List<VmInstruction> instructions = new ArrayList<>();
             int offset = start;
             while (offset < end) {
-                PbcOpcode opcode = PbcOpcode.byId(code[offset] & 0xFF, module.header().formatVersion());
+                PbcOpcode opcode = PbcOpcode.byId(code[offset] & 0xFF, module.header().formatVersion(), module.header().languageVersion());
                 if (opcode == null) {
                     throw new IllegalArgumentException("Unknown opcode in verified module");
                 }
@@ -104,6 +104,46 @@ final class VmModuleView {
 
     PbcModule.CallDescriptor callDescriptor(int index) {
         return module.callDescriptors().get(index);
+    }
+
+    PbcModule.ClassRecord classRecord(int classId) {
+        if (classId < 0 || classId >= module.classes().size()) {
+            return null;
+        }
+        return module.classes().get(classId);
+    }
+
+    PbcModule.ClassRecord classForFunction(int functionId) {
+        for (PbcModule.ClassRecord classRecord : module.classes()) {
+            if (classRecord.classFunctionId() == functionId) {
+                return classRecord;
+            }
+        }
+        return null;
+    }
+
+    int classIdForFunction(int functionId) {
+        for (int index = 0; index < module.classes().size(); index++) {
+            if (module.classes().get(index).classFunctionId() == functionId) {
+                return index;
+            }
+        }
+        return -1;
+    }
+
+    PbcModule.MemberRecord member(int memberId) {
+        if (memberId < 0 || memberId >= module.members().size()) {
+            return null;
+        }
+        return module.members().get(memberId);
+    }
+
+    List<PbcModule.ClassRecord> classes() {
+        return module.classes();
+    }
+
+    List<PbcModule.MemberRecord> members() {
+        return module.members();
     }
 
     List<VmFunction> functions() {

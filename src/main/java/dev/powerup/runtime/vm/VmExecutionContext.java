@@ -28,8 +28,10 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -50,6 +52,7 @@ final class VmExecutionContext {
     private final VmBuiltins builtins;
     private final VmArgumentBinder argumentBinder;
     private final VmGeneratorRuntime generators = new VmGeneratorRuntime(this);
+    private final Set<VmObjectValue> pendingObjects = Collections.newSetFromMap(new IdentityHashMap<>());
     private final ArrayDeque<VmFrame> callStack = new ArrayDeque<>();
     private final Map<Integer, Integer> activeCalls = new HashMap<>();
     private final Map<String, VmBuiltin> builtinCache = new LinkedHashMap<>();
@@ -553,7 +556,14 @@ final class VmExecutionContext {
             case LOAD_GLOBAL -> stack.push(loadGlobal(Math.toIntExact(operand)));
             case STORE_GLOBAL -> storeGlobal(Math.toIntExact(operand), stack.pop());
             case LOAD_BUILTIN -> stack.push(loadBuiltin(Math.toIntExact(operand)));
-            case ADD, SUB, MUL, DIV, FLOOR_DIV, MOD, POW, COMPARE_EQ, COMPARE_NE, COMPARE_LT, COMPARE_LE,
+            case COMPARE_EQ, COMPARE_NE -> {
+                Value right = stack.pop();
+                Value left = stack.pop();
+                if (!invokeEqualityIfNeeded(frame, left, right, opcode == PbcOpcode.COMPARE_NE)) {
+                    stack.push(operators.apply(opcode, left, right));
+                }
+            }
+            case ADD, SUB, MUL, DIV, FLOOR_DIV, MOD, POW, COMPARE_LT, COMPARE_LE,
                     COMPARE_GT, COMPARE_GE, IS, IS_NOT -> {
                 Value right = stack.pop();
                 Value left = stack.pop();
@@ -639,66 +649,16 @@ final class VmExecutionContext {
             case MAKE_FUNCTION -> makeClosure(Math.toIntExact(operand), frame);
             case CALL -> call(frame, Math.toIntExact(operand));
             case CALL_V2 -> callV2(frame, operand);
+            case BUILD_CLASS -> buildClass(frame, Math.toIntExact(operand));
+            case LOAD_CLASS -> stack.push(loadClass(frame));
+            case MAKE_METHOD -> makeMethod(frame, Math.toIntExact(operand));
+            case STORE_CLASS_MEMBER -> storeClassMember(frame, Math.toIntExact(operand));
+            case LOAD_SUPER -> stack.push(loadSuper(frame));
+            case LOAD_OBJECT_ATTR -> loadObjectAttribute(frame, Math.toIntExact(operand));
+            case STORE_OBJECT_ATTR -> storeObjectAttribute(frame, Math.toIntExact(operand));
             case RETURN -> returnFromFrame(frame);
             case HALT -> halt(frame);
-            case LOAD_ATTR -> {
-                Value object = stack.pop();
-                if (object instanceof VmModuleValue moduleValue) {
-                    if (deviceBridge == null) {
-                        throw failure(VmExecutionStatus.UNSUPPORTED_FEATURE,
-                                "ATTRIBUTE_CAPABILITY_UNAVAILABLE",
-                                "No device capability adapter is available for attributes");
-                    }
-                    String attributeName = moduleView.name(operand);
-                    String modulePath = moduleValue.modulePath();
-                    if (modulePath.equals("powerup")) {
-                        String submodule = "powerup." + attributeName;
-                        if (deviceBridge.isKnownModule(submodule)) {
-                            accounting.checkAllocation(VmModuleValue.BYTES);
-                            ObjectIdentity identity = identities.next(ValueKind.REFERENCE);
-                            accounting.objectAllocated(VmModuleValue.BYTES);
-                            VmModuleValue submoduleValue = null;
-                            try {
-                                submoduleValue = new VmModuleValue(submodule, identity);
-                                heap.registerAllocated(submoduleValue, VmModuleValue.BYTES, true, null);
-                                stack.push(submoduleValue);
-                            } catch (RuntimeException | Error error) {
-                                if (submoduleValue != null) {
-                                    heap.unregister(submoduleValue);
-                                }
-                                accounting.objectReleased(VmModuleValue.BYTES);
-                                throw error;
-                            }
-                        } else {
-                            throw failure(VmExecutionStatus.FAILED, "NAME_ERROR",
-                                    "Unknown module attribute: " + attributeName);
-                        }
-                    } else if (deviceBridge.isKnownFunction(modulePath, attributeName)) {
-                        accounting.checkAllocation(VmDeviceFunctionValue.BYTES);
-                        ObjectIdentity identity = identities.next(ValueKind.REFERENCE);
-                        accounting.objectAllocated(VmDeviceFunctionValue.BYTES);
-                        VmDeviceFunctionValue functionValue = null;
-                        try {
-                            functionValue = new VmDeviceFunctionValue(modulePath, attributeName, identity);
-                            heap.registerAllocated(functionValue, VmDeviceFunctionValue.BYTES, true, null);
-                            stack.push(functionValue);
-                        } catch (RuntimeException | Error error) {
-                            if (functionValue != null) {
-                                heap.unregister(functionValue);
-                            }
-                            accounting.objectReleased(VmDeviceFunctionValue.BYTES);
-                            throw error;
-                        }
-                    } else {
-                        throw failure(VmExecutionStatus.FAILED, "NAME_ERROR",
-                                "Unknown function '" + attributeName + "' on module '" + modulePath + "'");
-                    }
-                } else {
-                    throw failure(VmExecutionStatus.UNSUPPORTED_FEATURE,
-                            "ATTRIBUTE_CAPABILITY_UNAVAILABLE",
-                            "No device capability adapter is available for attributes");
-                }
-            }
+            case LOAD_ATTR -> loadDeviceAttribute(frame, Math.toIntExact(operand));
             case IMPORT_MODULE -> throw failure(VmExecutionStatus.UNSUPPORTED_FEATURE,
                     "MODULE_IMPORT_UNAVAILABLE", "Module imports require a capability layer");
             case YIELD -> {
@@ -1066,6 +1026,7 @@ final class VmExecutionContext {
             case "OVERFLOW_ERROR" -> GuestExceptionType.OVERFLOW_ERROR;
             case "INDEX_ERROR" -> GuestExceptionType.INDEX_ERROR;
             case "KEY_ERROR" -> GuestExceptionType.KEY_ERROR;
+            case "ATTRIBUTE_ERROR" -> GuestExceptionType.ATTRIBUTE_ERROR;
             case "IMPORT_ERROR" -> GuestExceptionType.IMPORT_ERROR;
             case "PERMISSION_ERROR" -> GuestExceptionType.PERMISSION_ERROR;
             case "RECURSION_ERROR" -> GuestExceptionType.RECURSION_ERROR;
@@ -1263,14 +1224,18 @@ final class VmExecutionContext {
         for (int index = 0; index < defaultCount; index++) {
             defaults[index] = stackValues.get(firstDefault + index);
         }
-        long closureBytes = VmClosure.BYTES + (long) defaultCount * ResourceAccounting.REFERENCE_BYTES;
+        VmClassValue classContext = frame.classContext();
+        long closureBytes = VmClosure.BYTES + (long) (defaultCount + (classContext == null ? 0 : 1))
+                * ResourceAccounting.REFERENCE_BYTES;
         accounting.checkAllocation(closureBytes);
         ObjectIdentity identity = identities.next(ValueKind.REFERENCE);
         accounting.objectAllocated(closureBytes);
         VmClosure closure = null;
         try {
-            closure = new VmClosure(functionId, function.name(), identity,
-                    captureEnvironment(functionId, frame.ownEnvironment()), definingModule, List.of(defaults));
+            VmCaptureEnvironment environment = definingModule.classForFunction(functionId) != null
+                    ? frame.ownEnvironment() : captureEnvironment(functionId, frame.ownEnvironment());
+            closure = new VmClosure(functionId, function.name(), identity, environment, definingModule,
+                    List.of(defaults), classContext, false);
             heap.registerAllocated(closure, closureBytes, true, closure::collectReferences);
             stack.replaceDefaultsWithValue(defaultCount, closure);
         } catch (RuntimeException | Error error) {
@@ -1375,7 +1340,7 @@ final class VmExecutionContext {
                 while (current != declaring && current > 0) {
                     result.computeIfAbsent(current, ignored -> new HashSet<>())
                             .add(new CaptureKey(declaring, (int) free.cellSlot()));
-                    current = moduleView.function(current).metadata().parentFunctionId();
+                    current = captureParent(moduleView, current);
                 }
                 if (current != declaring) {
                     throw new IllegalArgumentException("Invalid capture declaring function");
@@ -1391,9 +1356,29 @@ final class VmExecutionContext {
             if (current <= 0 || current >= moduleView.functions().size()) {
                 return -1;
             }
-            current = moduleView.function(current).metadata().parentFunctionId();
+            current = captureParent(moduleView, current);
         }
         return current;
+    }
+
+    private static int captureParent(VmModuleView moduleView, int functionId) {
+        if (functionId <= 0 || functionId >= moduleView.functions().size()) {
+            return -1;
+        }
+        int parent = moduleView.function(functionId).metadata().parentFunctionId();
+        if (parent > 0 && parent < moduleView.functions().size() && isClassFunction(moduleView, parent)) {
+            return moduleView.function(parent).metadata().parentFunctionId();
+        }
+        return parent;
+    }
+
+    private static boolean isClassFunction(VmModuleView moduleView, int functionId) {
+        for (PbcModule.ClassRecord classRecord : moduleView.module().classes()) {
+            if (classRecord != null && classRecord.classFunctionId() == functionId) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void call(VmFrame caller, int argumentCount) {
@@ -1509,8 +1494,16 @@ final class VmExecutionContext {
             if (result != null) {
                 caller.stack().push(result);
             }
+        } else if (callable instanceof VmBoundMethodValue boundMethod) {
+            List<Value> positional = new ArrayList<>(arguments.positional().size() + 1);
+            positional.add(boundMethod.receiver());
+            positional.addAll(arguments.positional());
+            invokeClosure(boundMethod.closure(), VmCallArguments.of(positional, arguments.keywords()), false, caller,
+                    null, false);
+        } else if (callable instanceof VmClassValue classValue) {
+            invokeConstructor(caller, classValue, arguments);
         } else if (callable instanceof VmClosure closure) {
-            invokeClosure(closure, arguments, false, caller);
+            invokeClosure(closure, arguments, false, caller, null, false);
         } else if (callable instanceof VmDeviceFunctionValue functionValue) {
             if (deviceBridge == null) {
                 throw failure(VmExecutionStatus.UNSUPPORTED_FEATURE,
@@ -1551,6 +1544,11 @@ final class VmExecutionContext {
     }
 
     private void invokeClosure(VmClosure closure, VmCallArguments arguments, boolean requested, VmFrame caller) {
+        invokeClosure(closure, arguments, requested, caller, null, false);
+    }
+
+    private void invokeClosure(VmClosure closure, VmCallArguments arguments, boolean requested, VmFrame caller,
+                               VmObjectValue constructingObject, boolean discardResult) {
         VmModuleView definingModule = closure.moduleView();
         if (definingModule != moduleView) {
             throw failure(VmExecutionStatus.UNSUPPORTED_FEATURE, "MODULE_IMPORT_UNAVAILABLE",
@@ -1572,8 +1570,18 @@ final class VmExecutionContext {
             throw failure(VmExecutionStatus.FAILED, "RECURSION_ERROR",
                     "Function recursion limit is exhausted");
         }
-        List<Value> bound = argumentBinder.bind(closure, arguments);
-        if (function.generator()) {
+        PbcModule.ClassRecord classRecord = definingModule.classForFunction(function.id());
+        List<Value> bound;
+        if (classRecord != null) {
+            if (!arguments.keywords().isEmpty() || arguments.positional().size() != 1) {
+                throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR",
+                        "Class-body invocation requires exactly one base value");
+            }
+            bound = arguments.positional();
+        } else {
+            bound = argumentBinder.bind(closure, arguments);
+        }
+        if (classRecord == null && function.generator()) {
             VmGenerator generator = generators.create(closure, bound);
             if (requested) {
                 requestedResult = generator;
@@ -1588,9 +1596,19 @@ final class VmExecutionContext {
         }
         VmFrame frame = createFrame(function, definingModule, closure.environment());
         try {
-            for (int index = 0; index < bound.size(); index++) {
-                frame.bindParameter(index, bound.get(index), bound.size());
+            if (classRecord != null) {
+                frame.stack().push(bound.get(0));
+            } else {
+                for (int index = 0; index < bound.size(); index++) {
+                    frame.bindParameter(index, bound.get(index), bound.size());
+                }
             }
+            frame.classContext(closure.classContext(), closure.directMethod());
+            frame.constructingObject(constructingObject);
+            if (constructingObject == null && caller != null) {
+                frame.constructionContext(caller.constructionContext());
+            }
+            frame.discardResult(discardResult);
         } catch (RuntimeException | Error error) {
             frame.close();
             throw error;
@@ -1600,6 +1618,587 @@ final class VmExecutionContext {
         if (requested) {
             requestedFrame = frame;
         }
+    }
+
+    private void loadDeviceAttribute(VmFrame frame, int nameIndex) {
+        Value object = frame.stack().pop();
+        if (!(object instanceof VmModuleValue moduleValue)) {
+            throw failure(VmExecutionStatus.UNSUPPORTED_FEATURE, "ATTRIBUTE_CAPABILITY_UNAVAILABLE",
+                    "No device capability adapter is available for attributes");
+        }
+        if (deviceBridge == null) {
+            throw failure(VmExecutionStatus.UNSUPPORTED_FEATURE, "ATTRIBUTE_CAPABILITY_UNAVAILABLE",
+                    "No device capability adapter is available for attributes");
+        }
+        String attributeName = moduleView.name(nameIndex);
+        String modulePath = moduleValue.modulePath();
+        if (modulePath.equals("powerup")) {
+            String submodule = "powerup." + attributeName;
+            if (!deviceBridge.isKnownModule(submodule)) {
+                throw failure(VmExecutionStatus.FAILED, "NAME_ERROR", "Unknown module attribute: " + attributeName);
+            }
+            accounting.checkAllocation(VmModuleValue.BYTES);
+            ObjectIdentity identity = identities.next(ValueKind.REFERENCE);
+            accounting.objectAllocated(VmModuleValue.BYTES);
+            VmModuleValue submoduleValue = null;
+            try {
+                submoduleValue = new VmModuleValue(submodule, identity);
+                heap.registerAllocated(submoduleValue, VmModuleValue.BYTES, true, null);
+                frame.stack().push(submoduleValue);
+            } catch (RuntimeException | Error error) {
+                if (submoduleValue != null) {
+                    heap.unregister(submoduleValue);
+                }
+                accounting.objectReleased(VmModuleValue.BYTES);
+                throw error;
+            }
+        } else if (deviceBridge.isKnownFunction(modulePath, attributeName)) {
+            accounting.checkAllocation(VmDeviceFunctionValue.BYTES);
+            ObjectIdentity identity = identities.next(ValueKind.REFERENCE);
+            accounting.objectAllocated(VmDeviceFunctionValue.BYTES);
+            VmDeviceFunctionValue functionValue = null;
+            try {
+                functionValue = new VmDeviceFunctionValue(modulePath, attributeName, identity);
+                heap.registerAllocated(functionValue, VmDeviceFunctionValue.BYTES, true, null);
+                frame.stack().push(functionValue);
+            } catch (RuntimeException | Error error) {
+                if (functionValue != null) {
+                    heap.unregister(functionValue);
+                }
+                accounting.objectReleased(VmDeviceFunctionValue.BYTES);
+                throw error;
+            }
+        } else {
+            throw failure(VmExecutionStatus.FAILED, "NAME_ERROR",
+                    "Unknown function '" + attributeName + "' on module '" + modulePath + "'");
+        }
+    }
+
+    void frameClosed(VmFrame frame) {
+        if (frame.constructingObject() != null) {
+            VmObjectValue object = frame.constructingObject();
+            object.fail();
+            pendingObjects.remove(object);
+        }
+        if (frame.classObject() != null && frame.classObject().state() == VmClassValue.State.BUILDING) {
+            frame.classObject().fail();
+        }
+    }
+
+    private void buildClass(VmFrame frame, int classId) {
+        PbcModule.ClassRecord record = moduleView.classRecord(classId);
+        if (record == null || moduleView.classForFunction(frame.function().id()) != record
+                || frame.classObject() != null) {
+            throw failure(VmExecutionStatus.FAILED, "REFERENCE_INVALID", "Class frame does not match its class record");
+        }
+        Value baseValue = frame.stack().pop();
+        VmClassValue base = null;
+        if (record.baseClassId() == PbcModule.NO_CLASS) {
+            if (baseValue.kind() != ValueKind.NONE) {
+                throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR", "A class without a base requires None");
+            }
+        } else {
+            if (!(baseValue instanceof VmClassValue candidate)
+                    || candidate.classId() != record.baseClassId() || candidate.moduleView() != moduleView
+                    || candidate.state() != VmClassValue.State.READY) {
+                throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR", "Class base is not a ready class in this module");
+            }
+            base = candidate;
+        }
+        int depth = base == null ? 1 : base.mro().size() + 1;
+        if (depth > profile.verificationProfile().limits().maxFunctionParentDepth()) {
+            throw failure(VmExecutionStatus.FAILED, "RECURSION_ERROR", "Inheritance depth limit is exhausted");
+        }
+        long fieldCount = (base == null ? 0 : base.fields().size()) + record.fieldCount();
+        if (fieldCount > profile.verificationProfile().limits().maxSlots()) {
+            throw failure(VmExecutionStatus.FAILED, "MEMORY_LIMIT_EXCEEDED", "Instance field layout exceeds the slot limit");
+        }
+        ObjectIdentity identity = identities.next(ValueKind.CLASS);
+        VmClassValue classValue = new VmClassValue(identity, moduleView, classId, record, base);
+        long bytes = classValue.resourceBytes();
+        accounting.checkAllocation(bytes);
+        accounting.objectAllocated(bytes);
+        boolean registered = false;
+        try {
+            int fieldSlot = base == null ? 0 : base.fields().size();
+            for (long index = record.firstMemberIndex(); index < record.firstMemberIndex() + record.memberCount(); index++) {
+                PbcModule.MemberRecord member = moduleView.member(Math.toIntExact(index));
+                if (member != null && member.kind() == PbcModule.MEMBER_FIELD) {
+                    classValue.addField(moduleView.name(member.nameIndex()), member.visibility(), fieldSlot++);
+                }
+            }
+            if (fieldSlot != fieldCount) {
+                throw failure(VmExecutionStatus.FAILED, "REFERENCE_INVALID", "Class field layout is inconsistent");
+            }
+            heap.registerAllocated(classValue, bytes, true, classValue::collectReferences);
+            registered = true;
+            frame.classObject(classValue);
+        } catch (RuntimeException | Error error) {
+            if (registered) {
+                heap.unregister(classValue);
+            }
+            classValue.fail();
+            accounting.objectReleased(bytes);
+            throw error;
+        }
+    }
+
+    private VmClassValue loadClass(VmFrame frame) {
+        if (frame.classObject() == null) {
+            throw failure(VmExecutionStatus.FAILED, "RUNTIME_ERROR", "Class object has not been initialized");
+        }
+        return frame.classObject();
+    }
+
+    private void makeMethod(VmFrame frame, int memberId) {
+        VmClassValue owner = frame.classObject();
+        PbcModule.MemberRecord member = moduleView.member(memberId);
+        if (owner == null || member == null || !memberBelongs(owner.record(), memberId)
+                || member.kind() < PbcModule.MEMBER_INSTANCE_METHOD
+                || member.kind() > PbcModule.MEMBER_PROPERTY_SETTER
+                || member.functionId() < 0 || member.functionId() >= moduleView.functions().size()) {
+            throw failure(VmExecutionStatus.FAILED, "REFERENCE_INVALID", "Method member identifier is invalid");
+        }
+        int functionId = Math.toIntExact(member.functionId());
+        int defaultCount = moduleView.signature(functionId).defaultCount();
+        if (defaultCount > frame.stack().size()) {
+            throw failure(VmExecutionStatus.FAILED, "STACK_UNDERFLOW", "Operand stack underflow");
+        }
+        List<Value> stackValues = frame.stack().values();
+        Value[] defaults = new Value[defaultCount];
+        int firstDefault = stackValues.size() - defaultCount;
+        for (int index = 0; index < defaultCount; index++) {
+            defaults[index] = stackValues.get(firstDefault + index);
+        }
+        VmFunction function = moduleView.function(functionId);
+        VmCaptureEnvironment environment = captureEnvironment(functionId, frame.parentEnvironment());
+        long bytes = VmClosure.BYTES + (long) (defaultCount + 1) * ResourceAccounting.REFERENCE_BYTES;
+        accounting.checkAllocation(bytes);
+        ObjectIdentity identity = identities.next(ValueKind.REFERENCE);
+        accounting.objectAllocated(bytes);
+        VmClosure closure = null;
+        boolean registered = false;
+        try {
+            closure = new VmClosure(functionId, function.name(), identity, environment, moduleView,
+                    List.of(defaults), owner, member.kind() != PbcModule.MEMBER_STATIC_METHOD);
+            heap.registerAllocated(closure, bytes, true, closure::collectReferences);
+            registered = true;
+            frame.stack().replaceDefaultsWithValue(defaultCount, closure);
+        } catch (RuntimeException | Error error) {
+            if (registered) {
+                heap.unregister(closure);
+            }
+            accounting.objectReleased(bytes);
+            throw error;
+        }
+    }
+
+    private void storeClassMember(VmFrame frame, int memberId) {
+        VmClassValue owner = frame.classObject();
+        PbcModule.MemberRecord member = moduleView.member(memberId);
+        if (owner == null || member == null || !memberBelongs(owner.record(), memberId)
+                || owner.state() != VmClassValue.State.BUILDING) {
+            throw failure(VmExecutionStatus.FAILED, "REFERENCE_INVALID", "Class member store is not active");
+        }
+        Value value = frame.stack().pop();
+        String name = moduleView.name(member.nameIndex());
+        switch (member.kind()) {
+            case PbcModule.MEMBER_CLASS_ATTRIBUTE -> {
+                if (owner.classAttributes().containsKey(name)) {
+                    throw failure(VmExecutionStatus.FAILED, "NAME_ERROR", "Duplicate class attribute: " + name);
+                }
+                owner.classAttributes().put(name, value);
+            }
+            case PbcModule.MEMBER_INSTANCE_METHOD, PbcModule.MEMBER_STATIC_METHOD,
+                    PbcModule.MEMBER_PROPERTY_GETTER, PbcModule.MEMBER_PROPERTY_SETTER -> {
+                if (!(value instanceof VmClosure closure) || closure.classContext() != owner) {
+                    throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR", "Class member requires its own method closure");
+                }
+                Map<String, VmClosure> target = switch (member.kind()) {
+                    case PbcModule.MEMBER_INSTANCE_METHOD -> owner.instanceMethods();
+                    case PbcModule.MEMBER_STATIC_METHOD -> owner.staticMethods();
+                    case PbcModule.MEMBER_PROPERTY_GETTER -> owner.propertyGetters();
+                    case PbcModule.MEMBER_PROPERTY_SETTER -> owner.propertySetters();
+                    default -> throw new IllegalStateException();
+                };
+                if (target.containsKey(name)) {
+                    throw failure(VmExecutionStatus.FAILED, "NAME_ERROR", "Duplicate class member: " + name);
+                }
+                target.put(name, closure);
+            }
+            default -> throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR", "Fields do not have class-body stores");
+        }
+    }
+
+    private VmSuperProxyValue loadSuper(VmFrame frame) {
+        if (!frame.directMethod() || frame.classContext() == null || frame.localCount() == 0
+                || !frame.localInitialized(0) || !(frame.local(0) instanceof VmObjectValue receiver)) {
+            throw failure(VmExecutionStatus.FAILED, "RUNTIME_ERROR", "super() requires a direct instance method receiver");
+        }
+        long bytes = VmSuperProxyValue.BYTES + 2 * ResourceAccounting.REFERENCE_BYTES;
+        accounting.checkAllocation(bytes);
+        ObjectIdentity identity = identities.next(ValueKind.SUPER_PROXY);
+        accounting.objectAllocated(bytes);
+        VmSuperProxyValue proxy = null;
+        boolean registered = false;
+        try {
+            proxy = new VmSuperProxyValue(identity, receiver, frame.classContext());
+            heap.registerAllocated(proxy, bytes, true, proxy::collectReferences);
+            registered = true;
+            return proxy;
+        } catch (RuntimeException | Error error) {
+            if (registered) {
+                heap.unregister(proxy);
+            }
+            accounting.objectReleased(bytes);
+            throw error;
+        }
+    }
+
+    private void loadObjectAttribute(VmFrame frame, int nameIndex) {
+        Value receiver = frame.stack().pop();
+        String name = moduleView.name(nameIndex);
+        if (receiver instanceof VmObjectValue object) {
+            requireObjectUsable(frame, object);
+            ResolvedMember member = resolveMember(object.classValue(), name, false, object.classValue(), false);
+            checkVisibility(frame, member, object.classValue());
+            switch (member.kind()) {
+                case PbcModule.MEMBER_FIELD -> {
+                    if (!object.fieldInitialized(member.field().slot())) {
+                        throw failure(VmExecutionStatus.FAILED, "ATTRIBUTE_ERROR", "Field is not initialized: " + name);
+                    }
+                    frame.stack().push(object.field(member.field().slot()));
+                }
+                case PbcModule.MEMBER_CLASS_ATTRIBUTE -> frame.stack().push(member.value());
+                case PbcModule.MEMBER_STATIC_METHOD -> frame.stack().push(member.closure());
+                case PbcModule.MEMBER_INSTANCE_METHOD -> frame.stack().push(boundMethod(member.closure(), object, member.owner()));
+                case PbcModule.MEMBER_PROPERTY_GETTER -> {
+                    VmBoundMethodValue bound = boundMethod(member.closure(), object, member.owner());
+                    invokeClosure(bound.closure(), withReceiver(bound.receiver(), VmCallArguments.positional(List.of())),
+                            false, frame, null, false);
+                }
+                default -> throw failure(VmExecutionStatus.FAILED, "ATTRIBUTE_ERROR", "Property has no getter: " + name);
+            }
+            return;
+        }
+        if (receiver instanceof VmClassValue classValue) {
+            if (classValue.state() != VmClassValue.State.READY && frame.classObject() != classValue) {
+                throw failure(VmExecutionStatus.FAILED, "RUNTIME_ERROR", "Class is not ready for attribute access");
+            }
+            ResolvedMember member = resolveMember(classValue, name, false, classValue, true);
+            checkVisibility(frame, member, classValue);
+            switch (member.kind()) {
+                case PbcModule.MEMBER_CLASS_ATTRIBUTE -> frame.stack().push(member.value());
+                case PbcModule.MEMBER_STATIC_METHOD, PbcModule.MEMBER_INSTANCE_METHOD ->
+                        frame.stack().push(member.closure());
+                default -> throw failure(VmExecutionStatus.FAILED, "ATTRIBUTE_ERROR",
+                        "Attribute is not accessible on a class object: " + name);
+            }
+            return;
+        }
+        if (receiver instanceof VmSuperProxyValue proxy) {
+            requireObjectUsable(frame, proxy.receiver());
+            int start = proxy.receiver().classValue().mro().indexOf(proxy.definingClass());
+            if (start < 0 || start + 1 >= proxy.receiver().classValue().mro().size()) {
+                throw failure(VmExecutionStatus.FAILED, "ATTRIBUTE_ERROR", "super() has no base implementation");
+            }
+            VmClassValue startClass = proxy.receiver().classValue().mro().get(start + 1);
+            ResolvedMember member = resolveMember(startClass, name, false, proxy.receiver().classValue(), false);
+            checkVisibility(frame, member, proxy.receiver().classValue());
+            switch (member.kind()) {
+                case PbcModule.MEMBER_CLASS_ATTRIBUTE -> frame.stack().push(member.value());
+                case PbcModule.MEMBER_STATIC_METHOD -> frame.stack().push(member.closure());
+                case PbcModule.MEMBER_INSTANCE_METHOD ->
+                        frame.stack().push(boundMethod(member.closure(), proxy.receiver(), member.owner()));
+                case PbcModule.MEMBER_PROPERTY_GETTER -> {
+                    VmBoundMethodValue bound = boundMethod(member.closure(), proxy.receiver(), member.owner());
+                    invokeClosure(bound.closure(), withReceiver(bound.receiver(), VmCallArguments.positional(List.of())),
+                            false, frame, null, false);
+                }
+                default -> throw failure(VmExecutionStatus.FAILED, "ATTRIBUTE_ERROR",
+                        "Attribute is not accessible through super(): " + name);
+            }
+            return;
+        }
+        if (receiver instanceof VmModuleValue) {
+            frame.stack().push(receiver);
+            loadDeviceAttribute(frame, nameIndex);
+            return;
+        }
+        throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR", "Value does not support object attributes");
+    }
+
+    private void storeObjectAttribute(VmFrame frame, int nameIndex) {
+        Value value = frame.stack().pop();
+        Value receiver = frame.stack().pop();
+        String name = moduleView.name(nameIndex);
+        if (receiver instanceof VmSuperProxyValue) {
+            throw failure(VmExecutionStatus.FAILED, "PERMISSION_ERROR", "super() proxies do not support attribute writes");
+        }
+        if (receiver instanceof VmObjectValue object) {
+            requireObjectUsable(frame, object);
+            ResolvedMember member = resolveMember(object.classValue(), name, true, object.classValue(), false);
+            checkVisibility(frame, member, object.classValue());
+            switch (member.kind()) {
+                case PbcModule.MEMBER_FIELD -> object.setField(member.field().slot(), value);
+                case PbcModule.MEMBER_CLASS_ATTRIBUTE -> member.owner().classAttributes().put(name, value);
+                case PbcModule.MEMBER_PROPERTY_SETTER -> {
+                    VmBoundMethodValue bound = boundMethod(member.closure(), object, member.owner());
+                    invokeClosure(bound.closure(), withReceiver(bound.receiver(),
+                            VmCallArguments.positional(List.of(value))), false, frame, null, true);
+                }
+                default -> throw failure(VmExecutionStatus.FAILED, "ATTRIBUTE_ERROR",
+                        "Attribute is not writable: " + name);
+            }
+            return;
+        }
+        if (receiver instanceof VmClassValue classValue) {
+            if (classValue.state() != VmClassValue.State.READY && frame.classObject() != classValue) {
+                throw failure(VmExecutionStatus.FAILED, "RUNTIME_ERROR", "Class is not ready for attribute writes");
+            }
+            ResolvedMember member = resolveMember(classValue, name, true, classValue, true);
+            checkVisibility(frame, member, classValue);
+            if (member.kind() != PbcModule.MEMBER_CLASS_ATTRIBUTE) {
+                throw failure(VmExecutionStatus.FAILED, "ATTRIBUTE_ERROR", "Class attribute is not writable: " + name);
+            }
+            member.owner().classAttributes().put(name, value);
+            return;
+        }
+        throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR", "Value does not support object attribute writes");
+    }
+
+    private boolean invokeEqualityIfNeeded(VmFrame caller, Value left, Value right, boolean negate) {
+        if (!(left instanceof VmObjectValue object)) {
+            return false;
+        }
+        ResolvedMember equality = findEquality(object.classValue());
+        if (equality == null) {
+            return false;
+        }
+        VmBoundMethodValue bound = boundMethod(equality.closure(), object, equality.owner());
+        int depth = callStack.size();
+        invokeClosure(bound.closure(), withReceiver(object, VmCallArguments.positional(List.of(right))),
+                false, caller, null, false);
+        if (callStack.size() <= depth) {
+            throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR", "__eq__ must be an ordinary method");
+        }
+        callStack.peek().equalityCheck(true, negate);
+        return true;
+    }
+
+    private ResolvedMember findEquality(VmClassValue classValue) {
+        for (VmClassValue owner : classValue.mro()) {
+            VmClosure closure = owner.instanceMethods().get("__eq__");
+            if (closure != null) {
+                return new ResolvedMember(owner, PbcModule.MEMBER_INSTANCE_METHOD,
+                        findMemberVisibility(owner, "__eq__", PbcModule.MEMBER_INSTANCE_METHOD), closure, null, null);
+            }
+            if (owner.staticMethods().containsKey("__eq__") || owner.classAttributes().containsKey("__eq__")) {
+                throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR", "__eq__ must be an instance method");
+            }
+        }
+        return null;
+    }
+
+    private void invokeConstructor(VmFrame caller, VmClassValue classValue, VmCallArguments arguments) {
+        if (classValue.moduleView() != moduleView || classValue.state() != VmClassValue.State.READY) {
+            throw failure(VmExecutionStatus.FAILED, "RUNTIME_ERROR", "Class is not ready for construction");
+        }
+        long maximum = Math.min(profile.maxCallArguments(), profile.verificationProfile().limits().maxCallArguments());
+        if (arguments.totalCount() + 1 > maximum) {
+            throw failure(VmExecutionStatus.FAILED, "ARGUMENT_LIMIT_EXCEEDED",
+                    "Call argument count exceeds the execution limit");
+        }
+        ResolvedMember constructor = findConstructor(classValue);
+        boolean hasConstructor = constructor != null;
+        if (!hasConstructor && !classValue.fields().isEmpty()) {
+            throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR", "Class with fields requires an __init__ method");
+        }
+        VmObjectValue object = allocateObject(classValue);
+        if (!hasConstructor) {
+            if (!object.completeConstruction()) {
+                object.fail();
+                pendingObjects.remove(object);
+                throw failure(VmExecutionStatus.FAILED, "RUNTIME_ERROR", "Object construction did not initialize all fields");
+            }
+            pendingObjects.remove(object);
+            caller.stack().push(object);
+            return;
+        }
+        try {
+            invokeClosure(constructor.closure(), withReceiver(object,
+                    VmCallArguments.of(arguments.positional(), arguments.keywords())), false, caller, object, false);
+        } catch (RuntimeException | Error error) {
+            object.fail();
+            pendingObjects.remove(object);
+            throw error;
+        }
+    }
+
+    private VmObjectValue allocateObject(VmClassValue classValue) {
+        VmObjectValue object = new VmObjectValue(identities.next(ValueKind.OBJECT), classValue,
+                classValue.fields().size());
+        long bytes = object.resourceBytes();
+        accounting.checkAllocation(bytes);
+        accounting.objectAllocated(bytes);
+        boolean registered = false;
+        try {
+            heap.registerAllocated(object, bytes, true, object::collectReferences);
+            registered = true;
+            pendingObjects.add(object);
+            return object;
+        } catch (RuntimeException | Error error) {
+            if (registered) {
+                heap.unregister(object);
+                pendingObjects.remove(object);
+            }
+            object.fail();
+            accounting.objectReleased(bytes);
+            throw error;
+        }
+    }
+
+    private VmBoundMethodValue boundMethod(VmClosure closure, VmObjectValue receiver, VmClassValue lookupStart) {
+        long bytes = VmBoundMethodValue.BYTES + 3 * ResourceAccounting.REFERENCE_BYTES;
+        accounting.checkAllocation(bytes);
+        ObjectIdentity identity = identities.next(ValueKind.BOUND_METHOD);
+        accounting.objectAllocated(bytes);
+        VmBoundMethodValue result = null;
+        boolean registered = false;
+        try {
+            result = new VmBoundMethodValue(identity, closure, receiver, lookupStart);
+            heap.registerAllocated(result, bytes, true, result::collectReferences);
+            registered = true;
+            return result;
+        } catch (RuntimeException | Error error) {
+            if (registered) {
+                heap.unregister(result);
+            }
+            accounting.objectReleased(bytes);
+            throw error;
+        }
+    }
+
+    private VmCallArguments withReceiver(Value receiver, VmCallArguments arguments) {
+        List<Value> positional = new ArrayList<>(arguments.positional().size() + 1);
+        positional.add(receiver);
+        positional.addAll(arguments.positional());
+        return VmCallArguments.of(positional, arguments.keywords());
+    }
+
+    private void requireObjectUsable(VmFrame frame, VmObjectValue object) {
+        if (object.state() == VmObjectValue.State.FAILED
+                || object.state() == VmObjectValue.State.CONSTRUCTING && frame.constructionContext() != object) {
+            throw failure(VmExecutionStatus.FAILED, "RUNTIME_ERROR", "Object is not ready for use");
+        }
+    }
+
+    private ResolvedMember findConstructor(VmClassValue classValue) {
+        for (VmClassValue owner : classValue.mro()) {
+            VmClosure closure = owner.instanceMethods().get("__init__");
+            if (closure != null) {
+                return new ResolvedMember(owner, PbcModule.MEMBER_INSTANCE_METHOD,
+                        findMemberVisibility(owner, "__init__", PbcModule.MEMBER_INSTANCE_METHOD), closure, null, null);
+            }
+            if (owner.staticMethods().containsKey("__init__")
+                    || owner.classAttributes().containsKey("__init__")) {
+                throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR", "__init__ must be an instance method");
+            }
+        }
+        return null;
+    }
+
+    private ResolvedMember resolveMember(VmClassValue start, String name, boolean setter,
+                                         VmClassValue receiverClass, boolean classReceiver) {
+        for (VmClassValue owner : start.mro()) {
+            if (!classReceiver) {
+                VmClassValue.Field field = findField(owner, name);
+                if (field != null) {
+                    return new ResolvedMember(owner, PbcModule.MEMBER_FIELD, field.visibility(), null, null, field);
+                }
+            }
+            Value classAttribute = owner.classAttributes().get(name);
+            if (classAttribute != null) {
+                int visibility = findMemberVisibility(owner, name, PbcModule.MEMBER_CLASS_ATTRIBUTE);
+                return new ResolvedMember(owner, PbcModule.MEMBER_CLASS_ATTRIBUTE, visibility, null, classAttribute, null);
+            }
+            if (setter) {
+                VmClosure setterClosure = owner.propertySetters().get(name);
+                if (setterClosure != null) {
+                    return new ResolvedMember(owner, PbcModule.MEMBER_PROPERTY_SETTER,
+                            findMemberVisibility(owner, name, PbcModule.MEMBER_PROPERTY_SETTER), setterClosure, null, null);
+                }
+            } else {
+                VmClosure getter = owner.propertyGetters().get(name);
+                if (getter != null) {
+                    return new ResolvedMember(owner, PbcModule.MEMBER_PROPERTY_GETTER,
+                            findMemberVisibility(owner, name, PbcModule.MEMBER_PROPERTY_GETTER), getter, null, null);
+                }
+            }
+            VmClosure instance = owner.instanceMethods().get(name);
+            if (instance != null) {
+                return new ResolvedMember(owner, PbcModule.MEMBER_INSTANCE_METHOD,
+                        findMemberVisibility(owner, name, PbcModule.MEMBER_INSTANCE_METHOD), instance, null, null);
+            }
+            VmClosure staticMethod = owner.staticMethods().get(name);
+            if (staticMethod != null) {
+                return new ResolvedMember(owner, PbcModule.MEMBER_STATIC_METHOD,
+                        findMemberVisibility(owner, name, PbcModule.MEMBER_STATIC_METHOD), staticMethod, null, null);
+            }
+            if (setter) {
+                VmClosure propertySetter = owner.propertySetters().get(name);
+                if (propertySetter != null) {
+                    return new ResolvedMember(owner, PbcModule.MEMBER_PROPERTY_SETTER,
+                            findMemberVisibility(owner, name, PbcModule.MEMBER_PROPERTY_SETTER), propertySetter, null, null);
+                }
+            }
+        }
+        throw failure(VmExecutionStatus.FAILED, "ATTRIBUTE_ERROR", "Unknown attribute: " + name);
+    }
+
+    private VmClassValue.Field findField(VmClassValue owner, String name) {
+        for (VmClassValue.Field field : owner.fields()) {
+            if (field.owner() == owner && field.name().equals(name)) {
+                return field;
+            }
+        }
+        return null;
+    }
+
+    private int findMemberVisibility(VmClassValue owner, String name, int kind) {
+        for (long index = owner.record().firstMemberIndex(); index < owner.record().firstMemberIndex()
+                + owner.record().memberCount(); index++) {
+            PbcModule.MemberRecord member = moduleView.member(Math.toIntExact(index));
+            if (member != null && member.kind() == kind && moduleView.name(member.nameIndex()).equals(name)) {
+                return member.visibility();
+            }
+        }
+        return 0;
+    }
+
+    private void checkVisibility(VmFrame frame, ResolvedMember member, VmClassValue receiverClass) {
+        if (member.visibility() == 0) {
+            return;
+        }
+        VmClassValue lexical = frame.classContext();
+        if (lexical == null) {
+            throw failure(VmExecutionStatus.FAILED, "PERMISSION_ERROR", "Private or protected member is not accessible");
+        }
+        if (member.visibility() == 2 && lexical != member.owner()) {
+            throw failure(VmExecutionStatus.FAILED, "PERMISSION_ERROR", "Private member is not accessible");
+        }
+        if (member.visibility() == 1 && (!lexical.isSubclassOf(member.owner()) || !receiverClass.isSubclassOf(member.owner()))) {
+            throw failure(VmExecutionStatus.FAILED, "PERMISSION_ERROR", "Protected member is not accessible");
+        }
+    }
+
+    private boolean memberBelongs(PbcModule.ClassRecord classRecord, int memberId) {
+        return memberId >= classRecord.firstMemberIndex()
+                && memberId < classRecord.firstMemberIndex() + classRecord.memberCount();
+    }
+
+    private record ResolvedMember(VmClassValue owner, int kind, int visibility, VmClosure closure,
+                                  Value value, VmClassValue.Field field) {
     }
 
     private void returnFromFrame(VmFrame frame) {
@@ -1613,6 +2212,7 @@ final class VmExecutionContext {
             return;
         }
         generators.validateReturn(frame, result);
+        validateSpecialReturn(frame, result);
         while (true) {
             ArrayList<VmExceptionRegion> regions = new ArrayList<>(frame.exceptionRegions());
             boolean changed = false;
@@ -1638,6 +2238,27 @@ final class VmExecutionContext {
         }
     }
 
+    private void validateSpecialReturn(VmFrame frame, Value result) {
+        if (frame.classObject() != null && result != frame.classObject()) {
+            throw failure(VmExecutionStatus.FAILED, "RUNTIME_ERROR", "Class body must return its class object");
+        }
+        if (frame.constructingObject() != null) {
+            if (result.kind() != ValueKind.NONE) {
+                throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR", "__init__ must return None");
+            }
+            if (!frame.constructingObject().allFieldsInitialized()) {
+                throw failure(VmExecutionStatus.FAILED, "RUNTIME_ERROR",
+                        "Constructor completed with uninitialized fields");
+            }
+        }
+        if (frame.discardResult() && result.kind() != ValueKind.NONE) {
+            throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR", "Property setter must return None");
+        }
+        if (frame.equalityCheck() && !(result instanceof dev.powerup.runtime.BooleanValue)) {
+            throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR", "__eq__ must return a Boolean");
+        }
+    }
+
     private void completeReturn(VmFrame frame, Value result) {
         if (cancellationException != null) {
             dispatchException(cancellationException, origin(frame));
@@ -1649,6 +2270,23 @@ final class VmExecutionContext {
         if (callStack.peek() != frame) {
             throw failure(VmExecutionStatus.INTERNAL_ERROR, "INTERNAL_ERROR", "Return frame is not active");
         }
+        if (frame.classObject() != null) {
+            frame.classObject().markReady();
+        }
+        if (frame.constructingObject() != null) {
+            VmObjectValue object = frame.constructingObject();
+            if (!object.completeConstruction()) {
+                throw failure(VmExecutionStatus.FAILED, "RUNTIME_ERROR",
+                        "Constructor completed with uninitialized fields");
+            }
+            pendingObjects.remove(object);
+            frame.constructingObject(null);
+            result = object;
+        }
+        if (frame.equalityCheck() && frame.equalityNegate()) {
+            result = runtime.bool(!((dev.powerup.runtime.BooleanValue) result).value());
+        }
+        boolean discard = frame.discardResult();
         callStack.pop();
         deactivateFrame(frame);
         frame.close();
@@ -1657,7 +2295,9 @@ final class VmExecutionContext {
             requestedFrame = null;
             requestedFunctionCompleted = true;
         } else if (!callStack.isEmpty()) {
-            callStack.peek().stack().push(result);
+            if (!discard) {
+                callStack.peek().stack().push(result);
+            }
         } else {
             requestedResult = result;
         }
@@ -1914,6 +2554,9 @@ final class VmExecutionContext {
             }
         }
         generators.collectRoots(sink);
+        for (VmObjectValue object : pendingObjects) {
+            sink.accept(object);
+        }
     }
 
     private VmExecutionResult runtimeFailure(RuntimeError error) {

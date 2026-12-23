@@ -97,9 +97,10 @@ public final class Parser {
             case WHILE -> parseWhile();
             case FOR -> parseFor();
             case DEF -> parseFunctionDefinition();
+            case CLASS -> parseClassDefinition();
             case TRY -> parseTry();
             case RAISE -> parseRaise();
-            case CLASS, IMPORT, FROM, AS, EXCEPT, FINALLY, WITH, GLOBAL,
+            case IMPORT, FROM, AS, EXCEPT, FINALLY, WITH, GLOBAL,
                     NONLOCAL, ASSERT, DEL, IN, IS, AT ->
                     throw unsupported(token, "Unsupported syntax '" + token.lexeme() + "'.");
             default -> throw unexpected(token);
@@ -130,7 +131,13 @@ public final class Parser {
                 expectStatementEnd();
                 return new SubscriptAssignment(subscript, value, expression.location());
             }
-            throw unsupported(peek(), "Assignment targets must be identifiers or subscripts.");
+            if (expression instanceof AttributeAccess attribute) {
+                advance();
+                Expression value = parseExpression();
+                expectStatementEnd();
+                return new AttributeAssignment(attribute, value, expression.location());
+            }
+            throw unsupported(peek(), "Assignment targets must be identifiers, subscripts, or attributes.");
         }
         if (isAssignmentOperator(peek().type())) {
             throw unsupported(peek(), "Assignment targets must be identifiers.");
@@ -281,25 +288,240 @@ public final class Parser {
         return new RaiseStatement(value, raiseToken.location());
     }
 
-    private Statement parseFunctionDefinition() {
+    private ClassDefinition parseClassDefinition() {
+        Token classToken = advance();
+        Name name = parseName();
+        Optional<Expression> base = Optional.empty();
+        if (match(TokenType.LPAREN)) {
+            if (check(TokenType.RPAREN)) {
+                throw fail(peek(), "INVALID_BASE", "Class base expression must not be empty.");
+            }
+            base = Optional.of(parseExpression());
+            if (match(TokenType.COMMA)) {
+                throw unsupported(peek(), "Multiple inheritance is not supported.");
+            }
+            expect(TokenType.RPAREN, "EXPECTED_CLOSING_PARENTHESIS", "Expected ')' after the class base.");
+        }
+        expect(TokenType.COLON, "EXPECTED_COLON", "Expected ':' after the class header.");
+        expect(TokenType.NEWLINE, "EXPECTED_NEWLINE", "Expected a newline after ':'.");
+        if (!match(TokenType.INDENT)) {
+            throw fail(peek(), "UNEXPECTED_INDENT", "Expected an indented class body.");
+        }
+        List<ClassItem> items = new ArrayList<>();
+        while (!check(TokenType.DEDENT) && !check(TokenType.EOF)) {
+            if (match(TokenType.NEWLINE)) {
+                continue;
+            }
+            if (check(TokenType.INDENT)) {
+                throw fail(peek(), "UNEXPECTED_INDENT", "Unexpected indentation in class body.");
+            }
+            items.add(parseClassItem());
+        }
+        if (items.isEmpty()) {
+            report(peek(), "EXPECTED_STATEMENT", "Expected at least one class item.");
+        }
+        if (match(TokenType.DEDENT)) {
+            return new ClassDefinition(name, base, items, classToken.location());
+        }
+        if (check(TokenType.EOF)) {
+            report(peek(), "EXPECTED_DEDENT", "Expected the end of the class body.");
+        } else {
+            report(peek(), "EXPECTED_DEDENT", "Expected the end of the class body.");
+            synchronize();
+        }
+        return new ClassDefinition(name, base, items, classToken.location());
+    }
+
+    private ClassItem parseClassItem() {
+        Visibility visibility = Visibility.PUBLIC;
+        if (check(TokenType.IDENTIFIER) && isVisibility(peek().lexeme())) {
+            if (peek(1).type() == TokenType.ASSIGN) {
+                throw unsupported(peek(), "Visibility modifier words are reserved as class member names.");
+            }
+            visibility = visibility(advance().lexeme());
+        }
+        if (check(TokenType.PASS)) {
+            Token pass = advance();
+            expectStatementEnd();
+            return new ClassPass(pass.location());
+        }
+        if (check(TokenType.IDENTIFIER) && peek().lexeme().equals("field")) {
+            Token field = advance();
+            Name fieldName = parseName();
+            if (!atStatementEnd()) {
+                throw unsupported(peek(), "Instance fields do not have initializers.");
+            }
+            expectStatementEnd();
+            return new FieldDeclaration(fieldName, visibility, field.location());
+        }
+        if (check(TokenType.IDENTIFIER) && (peek().lexeme().equals("static")
+                || peek().lexeme().equals("property"))) {
+            Token modifier = advance();
+            boolean property = modifier.lexeme().equals("property");
+            if (!check(TokenType.DEF)) {
+                throw fail(peek(), "EXPECTED_DEF", "Expected 'def' after '" + modifier.lexeme() + "'.");
+            }
+            FunctionDefinition function = parseFunctionDefinition();
+            MethodKind kind = MethodKind.STATIC;
+            if (property) {
+                if (function.parameters().size() == 1) {
+                    kind = MethodKind.PROPERTY_GETTER;
+                } else if (function.parameters().size() == 2) {
+                    kind = MethodKind.PROPERTY_SETTER;
+                } else {
+                    throw unsupported(modifier, "Property accessors require self or self and value parameters.");
+                }
+            }
+            return new MethodDefinition(function, visibility, kind, modifier.location());
+        }
+        if (check(TokenType.DEF)) {
+            FunctionDefinition function = parseFunctionDefinition();
+            return new MethodDefinition(function, visibility, MethodKind.INSTANCE, function.location());
+        }
+        if (check(TokenType.IDENTIFIER)) {
+            if (isReservedClassMemberName(peek().lexeme())) {
+                throw unsupported(peek(), "Modifier words are reserved as class member names.");
+            }
+            Name attribute = parseName();
+            expect(TokenType.ASSIGN, "EXPECTED_ASSIGN", "Expected '=' after the class attribute name.");
+            Expression value = parseExpression();
+            expectStatementEnd();
+            return new ClassAttribute(attribute, visibility, value, attribute.location());
+        }
+        throw unsupported(peek(), "Unsupported statement in class body.");
+    }
+
+    private boolean isVisibility(String value) {
+        return value.equals("public") || value.equals("protected") || value.equals("private");
+    }
+
+    private Visibility visibility(String value) {
+        return switch (value) {
+            case "public" -> Visibility.PUBLIC;
+            case "protected" -> Visibility.PROTECTED;
+            case "private" -> Visibility.PRIVATE;
+            default -> throw new IllegalArgumentException("Unknown visibility");
+        };
+    }
+
+    private boolean isReservedClassMemberName(String value) {
+        return isVisibility(value) || value.equals("field") || value.equals("static") || value.equals("property");
+    }
+
+    private FunctionDefinition parseFunctionDefinition() {
         Token defToken = advance();
         Name name = parseName();
         expect(TokenType.LPAREN, "EXPECTED_TOKEN", "Expected '(' after the function name.");
         List<Name> parameters = new ArrayList<>();
+        List<Optional<Expression>> defaults = new ArrayList<>();
+        List<ParameterKind> kinds = new ArrayList<>();
         Set<String> parameterNames = new HashSet<>();
+        boolean defaultSeen = false;
+        boolean anyDefault = false;
+        boolean keywordOnly = false;
+        boolean variadicPositionalSeen = false;
+        boolean variadicKeywordSeen = false;
         if (!check(TokenType.RPAREN)) {
             while (true) {
                 if (check(TokenType.EOF)) {
                     throw fail(peek(), "EXPECTED_CLOSING_PARENTHESIS", "Expected ')' after function parameters.");
                 }
-                if (!check(TokenType.IDENTIFIER)) {
-                    throw fail(peek(), "INVALID_PARAMETER", "Function parameters must be identifiers.");
+                if (match(TokenType.STAR_STAR)) {
+                    if (variadicKeywordSeen) {
+                        throw fail(peek(), "INVALID_PARAMETER", "Duplicate **kwargs parameter.");
+                    }
+                    Name parameter = parseName();
+                    if (!parameterNames.add(parameter.name())) {
+                        throw fail(peek(), "INVALID_PARAMETER",
+                                "Duplicate function parameter '" + parameter.name() + "'.");
+                    }
+                    if (match(TokenType.ASSIGN)) {
+                        throw fail(peek(), "INVALID_PARAMETER", "Variadic parameters cannot have defaults.");
+                    }
+                    parameters.add(parameter);
+                    defaults.add(Optional.empty());
+                    kinds.add(ParameterKind.VARIADIC_KEYWORD);
+                    variadicKeywordSeen = true;
+                    keywordOnly = true;
+                    if (!match(TokenType.COMMA)) {
+                        break;
+                    }
+                    throw fail(peek(), "INVALID_PARAMETER", "No parameters may follow **kwargs.");
                 }
-                Name parameter = parseName();
-                if (!parameterNames.add(parameter.name())) {
-                    throw fail(peek(), "INVALID_PARAMETER", "Duplicate function parameter '" + parameter.name() + "'.");
+                if (match(TokenType.STAR)) {
+                    if (keywordOnly || variadicPositionalSeen || variadicKeywordSeen) {
+                        throw fail(peek(), "INVALID_PARAMETER", "Invalid * parameter ordering.");
+                    }
+                    if (match(TokenType.COMMA)) {
+                        keywordOnly = true;
+                        if (check(TokenType.RPAREN)) {
+                            throw fail(peek(), "INVALID_PARAMETER", "Bare * must be followed by a parameter.");
+                        }
+                        continue;
+                    }
+                    Name parameter = parseName();
+                    if (!parameterNames.add(parameter.name())) {
+                        throw fail(peek(), "INVALID_PARAMETER",
+                                "Duplicate function parameter '" + parameter.name() + "'.");
+                    }
+                    if (match(TokenType.ASSIGN)) {
+                        throw fail(peek(), "INVALID_PARAMETER", "Variadic parameters cannot have defaults.");
+                    }
+                    parameters.add(parameter);
+                    defaults.add(Optional.empty());
+                    kinds.add(ParameterKind.VARIADIC_POSITIONAL);
+                    variadicPositionalSeen = true;
+                    keywordOnly = true;
+                } else if (match(TokenType.SLASH)) {
+                    if (keywordOnly || variadicPositionalSeen || variadicKeywordSeen || parameters.isEmpty()) {
+                        throw fail(peek(), "INVALID_PARAMETER", "Invalid positional-only marker.");
+                    }
+                    boolean marked = false;
+                    for (int index = 0; index < kinds.size(); index++) {
+                        if (kinds.get(index) == ParameterKind.POSITIONAL_OR_KEYWORD) {
+                            kinds.set(index, ParameterKind.POSITIONAL_ONLY);
+                            marked = true;
+                        }
+                    }
+                    if (!marked) {
+                        throw fail(peek(), "INVALID_PARAMETER", "Invalid positional-only marker.");
+                    }
+                    if (check(TokenType.RPAREN)) {
+                        break;
+                    }
+                    if (!match(TokenType.COMMA)) {
+                        throw fail(peek(), "INVALID_PARAMETER", "Invalid positional-only marker.");
+                    }
+                    continue;
+                } else {
+                    if (variadicKeywordSeen) {
+                        throw fail(peek(), "INVALID_PARAMETER", "No parameters may follow **kwargs.");
+                    }
+                    if (!check(TokenType.IDENTIFIER)) {
+                        throw fail(peek(), "INVALID_PARAMETER", "Function parameters must be identifiers.");
+                    }
+                    Name parameter = parseName();
+                    if (!parameterNames.add(parameter.name())) {
+                        throw fail(peek(), "INVALID_PARAMETER",
+                                "Duplicate function parameter '" + parameter.name() + "'.");
+                    }
+                    ParameterKind kind = keywordOnly ? ParameterKind.KEYWORD_ONLY
+                            : ParameterKind.POSITIONAL_OR_KEYWORD;
+                    Optional<Expression> defaultValue = Optional.empty();
+                    if (match(TokenType.ASSIGN)) {
+                        defaultValue = Optional.of(parseExpression());
+                        anyDefault = true;
+                        if (!keywordOnly) {
+                            defaultSeen = true;
+                        }
+                    } else if (!keywordOnly && defaultSeen) {
+                        throw fail(peek(), "INVALID_PARAMETER",
+                                "Required parameters cannot follow default parameters.");
+                    }
+                    parameters.add(parameter);
+                    defaults.add(defaultValue);
+                    kinds.add(kind);
                 }
-                parameters.add(parameter);
                 if (!match(TokenType.COMMA)) {
                     break;
                 }
@@ -310,7 +532,8 @@ public final class Parser {
         }
         expect(TokenType.RPAREN, "EXPECTED_CLOSING_PARENTHESIS", "Expected ')' after function parameters.");
         List<Statement> body = parseSuite();
-        return new FunctionDefinition(name, parameters, body, defToken.location());
+        return new FunctionDefinition(name, parameters, body, defToken.location(), anyDefault ? defaults : List.of(),
+                kinds);
     }
 
     private List<Statement> parseSuite() {
@@ -452,6 +675,17 @@ public final class Parser {
 
     private Expression parsePostfix() {
         Expression expression = parsePrimary();
+        if (expression instanceof Name name && name.name().equals("super")) {
+            if (!check(TokenType.LPAREN)) {
+                throw unsupported(peek(), "super must be called as super().");
+            }
+            Token superToken = advance();
+            if (!check(TokenType.RPAREN)) {
+                throw unsupported(peek(), "super() does not accept arguments.");
+            }
+            advance();
+            expression = new SuperExpression(superToken.location());
+        }
         while (true) {
             if (match(TokenType.DOT)) {
                 Token attribute = expect(TokenType.IDENTIFIER, "EXPECTED_ATTRIBUTE",
@@ -459,8 +693,9 @@ public final class Parser {
                 expression = new AttributeAccess(expression, new Name(attribute.lexeme(), attribute.location()),
                         expression.location());
             } else if (match(TokenType.LPAREN)) {
-                List<Expression> arguments = parseArguments();
-                expression = new FunctionCall(expression, arguments, expression.location());
+                ParsedArguments arguments = parseArguments();
+                expression = new FunctionCall(expression, arguments.positional(), arguments.keywords(),
+                        arguments.positionalExpansion(), arguments.keywordExpansion(), expression.location());
             } else if (match(TokenType.LBRACKET)) {
                 Expression index = parseExpression();
                 expect(TokenType.RBRACKET, "EXPECTED_CLOSING_BRACKET", "Expected ']' after the index.");
@@ -471,20 +706,46 @@ public final class Parser {
         }
     }
 
-    private List<Expression> parseArguments() {
-        List<Expression> arguments = new ArrayList<>();
+    private ParsedArguments parseArguments() {
+        List<Expression> positional = new ArrayList<>();
+        List<KeywordArgument> keywords = new ArrayList<>();
+        Optional<Expression> positionalExpansion = Optional.empty();
+        Optional<Expression> keywordExpansion = Optional.empty();
+        Set<String> keywordNames = new HashSet<>();
         if (match(TokenType.RPAREN)) {
-            return arguments;
+            return new ParsedArguments(positional, keywords, positionalExpansion, keywordExpansion);
         }
+        boolean keywordSeen = false;
         while (true) {
-            if (check(TokenType.STAR) || check(TokenType.STAR_STAR)) {
-                throw unsupported(peek(), "Variadic arguments are not supported.");
+            if (keywordExpansion.isPresent()) {
+                throw fail(peek(), "INVALID_ARGUMENT_ORDER", "No arguments may follow **kwargs.");
             }
-            Expression argument = parseExpression();
-            if (check(TokenType.ASSIGN)) {
-                throw unsupported(peek(), "Keyword arguments are not supported.");
+            if (check(TokenType.STAR_STAR)) {
+                advance();
+                keywordExpansion = Optional.of(parseExpression());
+                keywordSeen = true;
+            } else if (check(TokenType.STAR)) {
+                if (keywordSeen || positionalExpansion.isPresent()) {
+                    throw fail(peek(), "INVALID_ARGUMENT_ORDER", "Invalid * argument ordering.");
+                }
+                advance();
+                positionalExpansion = Optional.of(parseExpression());
+            } else if (check(TokenType.IDENTIFIER) && peek(1).type() == TokenType.ASSIGN) {
+                Name name = parseName();
+                advance();
+                Expression value = parseExpression();
+                if (!keywordNames.add(name.name())) {
+                    throw fail(peek(), "DUPLICATE_KEYWORD", "Duplicate keyword argument '" + name.name() + "'.");
+                }
+                keywords.add(new KeywordArgument(name, value, name.location()));
+                keywordSeen = true;
+            } else {
+                if (keywordSeen || positionalExpansion.isPresent()) {
+                    throw fail(peek(), "INVALID_ARGUMENT_ORDER",
+                            "Positional arguments cannot follow keyword or * arguments.");
+                }
+                positional.add(parseExpression());
             }
-            arguments.add(argument);
             if (match(TokenType.COMMA)) {
                 if (check(TokenType.RPAREN)) {
                     throw fail(peek(), "EXPECTED_EXPRESSION", "Expected an argument after ','.");
@@ -492,8 +753,13 @@ public final class Parser {
                 continue;
             }
             expect(TokenType.RPAREN, "EXPECTED_CLOSING_PARENTHESIS", "Expected ')' after function arguments.");
-            return arguments;
+            return new ParsedArguments(positional, keywords, positionalExpansion, keywordExpansion);
         }
+    }
+
+    private record ParsedArguments(List<Expression> positional, List<KeywordArgument> keywords,
+                                   Optional<Expression> positionalExpansion,
+                                   Optional<Expression> keywordExpansion) {
     }
 
     private Expression parsePrimary() {

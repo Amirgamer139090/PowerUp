@@ -1,10 +1,9 @@
 # Language v2 — Language Design
 
-> **Status:** L0 design contract. Based on the source audit in
-> [feature-matrix.md](feature-matrix.md). The Stage 4 OOP design is recorded in
-> [oop.md](oop.md) and is **documentation only**, not implemented. Where a
-> decision is not yet settled, alternatives and a recommendation are recorded
-> instead of a false certainty.
+> **Status:** L0 design contract updated through the Stage 4 implementation.
+> Based on the source audit in [feature-matrix.md](feature-matrix.md). The OOP
+> design in [oop.md](oop.md) is implemented for the approved subset; deferred
+> decisions and alternatives remain explicit rather than asserted as complete.
 
 ---
 
@@ -88,27 +87,26 @@ more complete language, runtime, and toolchain. Goals:
   variable (all closures observe it); each call gets an independent cell.
   Assignments inside a nested function hoist a local that shadows the enclosing
   variable (no `nonlocal`; read-then-write raises `UnboundLocalError`).
-- **V2 runtime binding (L2.7):** verified V2 modules support default parameter
-  values, keyword arguments, `*args`, and `**kwargs` through dense signatures,
-  `CALL_V2`, and the centralized binder. The normal compiler still emits v1.0
-  for this advanced argument syntax and does not lower it; see
-  [functions.md](functions.md) §6 for semantics and limitations.
+- **Advanced source binding:** defaults, named arguments, positional-only and
+  keyword-only markers, `*args`, `**kwargs`, and call expansion are implemented.
+  They lower to dense V2 signatures and `CALL_V2` through the centralized
+  binder; modules using only the original subset remain V1. See
+  [functions.md](functions.md) §6 for exact semantics.
 
-## 7. Object model direction
+## 7. Object model
 
-- **Current state:** no classes. `class` is lexed but rejected; there is no
-  object value kind.
-- **Stage 4 proposal (DESIGN ONLY):** [oop.md](oop.md) specifies a nominal,
-  class-based model with `__init__`, declared instance fields, class attributes,
-  methods/static methods/properties, explicit read-only `self`, single
-  inheritance with a linear MRO, and restricted `super` proxies. Multiple
-  inheritance/C3 and dynamic attributes are deferred.
+- **Implemented:** [oop.md](oop.md) defines the nominal class-based model with
+  `__init__`, declared instance fields, class attributes, methods/static
+  methods/properties, explicit read-only `self`, single inheritance with a
+  linear MRO, and restricted `super` proxies. Multiple inheritance/C3 and
+  dynamic attributes are deferred.
 - **Runtime/PBC:** [oop-runtime.md](oop-runtime.md) and
-  [oop-pbc-v2.md](oop-pbc-v2.md) preserve the stack VM, centralized binder,
-  managed GC, capability layer, and V1 compatibility. Existing `LOAD_ATTR`
-  remains module/device-specific; new OOP operations are proposals only.
-- **Recommendation:** review and approve the design before implementation; do
-  not mark classes or inheritance implemented from documentation alone.
+  [oop-pbc-v2.md](oop-pbc-v2.md) describe the implemented managed object values,
+  class frames, centralized binder, GC roots, capability checks, and V2 OOP
+  metadata/opcodes. Existing `LOAD_ATTR` remains module/device-specific.
+- **Compatibility:** PBC v1.0 remains byte-for-byte compatible for ordinary
+  programs. OOP requires the approved V2 language minor; user-module loading,
+  cross-module OOP, and OOP checkpoint restoration remain separate future work.
 
 ## 8. Collection semantics
 

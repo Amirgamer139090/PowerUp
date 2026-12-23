@@ -1,18 +1,17 @@
 # Language v2 — Stage 4 Object-Oriented Programming Design
 
-> **STATUS: DESIGN ONLY — NOT IMPLEMENTED.** This document specifies the proposed
-> Stage 4 object-oriented language semantics. It does not add classes, objects,
-> opcodes, compiler output, VM behavior, or gameplay behavior. The audited
-> baseline is commit `d719a2e45edab437fdee73c9988cdcaf2133af59639d19af21da15bf02d43e79`
-> on `vibe/feat/parser-ast-225498`.
+> **STATUS: IMPLEMENTED FOR THE APPROVED STAGE 4 SCOPE.** The design baseline was
+> commit `d719a2e45edab437fdee73c9988cdcaf2133af59639d19af21da15bf02d43e79` on
+> `vibe/feat/parser-ast-225498`. The source frontend, compiler, PBC V2 OOP
+> metadata/opcodes, verifier, VM object model, inheritance, constructors,
+> properties, closures, generators, and focused tests are now present.
 >
-> The recommended design requires owner approval before implementation. In
-> particular, the PBC language-minor and section/opcode allocations in
-> [oop-pbc-v2.md](oop-pbc-v2.md) are proposals, not format changes. PBC v1.0
-> remains frozen and readable. See [oop-runtime.md](oop-runtime.md) for the VM,
-> GC, scheduler, checkpoint, and security design, and
-> [oop-test-matrix.md](oop-test-matrix.md) for validation and implementation
-> phases.
+> Multiple inheritance/C3, dynamic attributes, user-module loading, cross-module
+> OOP execution, and OOP object-graph checkpoint restoration remain deferred.
+> V2 checkpoint attempts fail explicitly with `CHECKPOINT_NOT_ELIGIBLE`; PBC v1.0
+> remains frozen and readable. See [oop-runtime.md](oop-runtime.md) for runtime
+> ownership and [oop-test-matrix.md](oop-test-matrix.md) for validation evidence
+> and remaining validation gates.
 
 ---
 
@@ -636,11 +635,11 @@ wait retain their existing task state and capability behavior.
 
 - [oop-runtime.md](oop-runtime.md): frame/call design, GC roots, resource
   accounting, scheduler/checkpoint behavior, and security invariants.
-- [oop-pbc-v2.md](oop-pbc-v2.md): proposed V2 language minor, section schema,
-  opcode candidates, verifier rules, and compatibility matrix.
+- [oop-pbc-v2.md](oop-pbc-v2.md): implemented V2 language minor, section schema,
+  opcode allocations, verifier rules, and compatibility matrix.
 - [oop-test-matrix.md](oop-test-matrix.md): adversarial tests, acceptance
   criteria, implementation phases, and owner decisions.
 
-No production implementation is authorized by this document. Implementation
-starts only after owner review and explicit approval of the design and PBC
-allocation.
+The approved design and PBC allocation have been implemented for the Stage 4
+scope. Deferred features remain listed explicitly rather than being inferred
+from this design document.

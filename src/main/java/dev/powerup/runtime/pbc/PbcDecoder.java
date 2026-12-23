@@ -34,6 +34,7 @@ public final class PbcDecoder {
         private final byte[] input;
         private final PbcVerificationProfile profile;
         private int formatVersion;
+        private int languageVersion;
 
         private Decoder(byte[] input, PbcVerificationProfile profile) {
             this.input = input;
@@ -53,7 +54,7 @@ public final class PbcDecoder {
                 fail(PbcDiagnosticCodes.MAGIC_INVALID, "Invalid PBC magic", 0);
             }
             formatVersion = header.u16(PbcDiagnosticCodes.HEADER_INVALID);
-            int languageVersion = header.u16(PbcDiagnosticCodes.HEADER_INVALID);
+            languageVersion = header.u16(PbcDiagnosticCodes.HEADER_INVALID);
             int compilerVersion = header.u16(PbcDiagnosticCodes.HEADER_INVALID);
             int reserved16 = header.u16(PbcDiagnosticCodes.HEADER_INVALID);
             long featureFlags = header.u32(PbcDiagnosticCodes.HEADER_INVALID);
@@ -63,11 +64,13 @@ public final class PbcDecoder {
             long reserved32a = header.u32(PbcDiagnosticCodes.HEADER_INVALID);
             long reserved32b = header.u32(PbcDiagnosticCodes.HEADER_INVALID);
             boolean v2 = formatVersion == PbcModule.FORMAT_V2;
+            boolean oop = v2 && languageVersion == PbcModule.LANGUAGE_OOP;
             if (formatVersion != PbcModule.FORMAT_V1 && !v2) {
                 fail(PbcDiagnosticCodes.VERSION_UNSUPPORTED, "Unsupported PBC format version", 4);
             }
             if (formatVersion == PbcModule.FORMAT_V1 && languageVersion != PbcModule.FORMAT_V1
-                    || v2 && languageVersion != PbcModule.FORMAT_V1 && languageVersion != PbcModule.FORMAT_V2) {
+                    || v2 && languageVersion != PbcModule.FORMAT_V1 && languageVersion != PbcModule.FORMAT_V2
+                    && !oop) {
                 fail(PbcDiagnosticCodes.VERSION_UNSUPPORTED, "Unsupported PBC language version", 6);
             }
             if (compilerVersion <= 0 || reserved16 != 0 || reserved32a != 0 || reserved32b != 0
@@ -109,6 +112,10 @@ public final class PbcDecoder {
                 if (v2 && (id == PbcModule.SECTION_SIGNATURES || id == PbcModule.SECTION_CALL_DESCRIPTORS)) {
                     if (flags != 1) {
                         fail(PbcDiagnosticCodes.SECTION_INVALID, "Required V2 section is not mandatory", header.position() - 20);
+                    }
+                } else if (id == PbcModule.SECTION_OOP && oop && flags == 1) {
+                    if (count > profile.limits().maxFunctions()) {
+                        fail(PbcDiagnosticCodes.COUNT_LIMIT, "Too many OOP class records", header.position() - 20);
                     }
                 } else if (id >= 0x0100) {
                     optionalExtensions++;
@@ -178,6 +185,8 @@ public final class PbcDecoder {
             List<PbcModule.ExceptionRecord> exceptions = new ArrayList<>();
             List<PbcModule.FunctionSignature> signatures = new ArrayList<>();
             List<PbcModule.CallDescriptor> callDescriptors = new ArrayList<>();
+            List<PbcModule.ClassRecord> classes = new ArrayList<>();
+            List<PbcModule.MemberRecord> members = new ArrayList<>();
             byte[] instructions = new byte[0];
             long instructionCount = 0;
             Map<Integer, byte[]> optional = new LinkedHashMap<>();
@@ -209,11 +218,21 @@ public final class PbcDecoder {
                             optional.put(section.id(), payload.bytes((int) section.length(), PbcDiagnosticCodes.TRUNCATED));
                         }
                     }
+                    case PbcModule.SECTION_OOP -> {
+                        if (oop && section.flags() == 1) {
+                            OopMetadata metadata = oopMetadata(payload, section.elementCount());
+                            classes = metadata.classes();
+                            members = metadata.members();
+                        } else {
+                            optional.put(section.id(), payload.bytes((int) section.length(), PbcDiagnosticCodes.TRUNCATED));
+                        }
+                    }
                     default -> optional.put(section.id(), payload.bytes((int) section.length(),
                             PbcDiagnosticCodes.TRUNCATED));
                 }
                 boolean knownV2Metadata = v2 && (section.id() == PbcModule.SECTION_SIGNATURES
-                        || section.id() == PbcModule.SECTION_CALL_DESCRIPTORS);
+                        || section.id() == PbcModule.SECTION_CALL_DESCRIPTORS
+                        || section.id() == PbcModule.SECTION_OOP && oop && section.flags() == 1);
                 if (payload.remaining() != 0 && (section.id() <= 6 && section.id() != 6 || knownV2Metadata)) {
                     fail(PbcDiagnosticCodes.DECODE_INVALID, "Trailing bytes in PBC section", payload.position());
                 }
@@ -221,7 +240,7 @@ public final class PbcDecoder {
             PbcModule.Header headerRecord = new PbcModule.Header(formatVersion, languageVersion, compilerVersion,
                     reserved16, featureFlags, headerSize, sectionCount, directoryEntrySize, reserved32a, reserved32b);
             return new PbcModule(headerRecord, input.length, sections, constants, names, functions, requirements,
-                    exceptions, instructions, instructionCount, optional, signatures, callDescriptors);
+                    exceptions, instructions, instructionCount, optional, signatures, callDescriptors, classes, members);
         }
 
         private void validateSectionCount(PbcModule.Section section) throws PbcCodecSupport.CodecException {
@@ -235,11 +254,16 @@ public final class PbcDecoder {
                 case 6 -> profile.limits().maxInstructions();
                 case PbcModule.SECTION_SIGNATURES -> v2 ? profile.limits().maxFunctions() : 0;
                 case PbcModule.SECTION_CALL_DESCRIPTORS -> v2 ? profile.limits().maxInstructions() : 0;
+                case PbcModule.SECTION_OOP -> languageVersion == PbcModule.LANGUAGE_OOP && section.flags() == 1
+                        ? profile.limits().maxFunctions() : 0;
                 default -> 0;
             };
             if (section.elementCount() > maximum || !v2 && section.id() >= 7 && section.elementCount() != 0
                     || v2 && section.id() >= 7 && section.id() != PbcModule.SECTION_SIGNATURES
-                    && section.id() != PbcModule.SECTION_CALL_DESCRIPTORS && section.elementCount() != 0) {
+                    && section.id() != PbcModule.SECTION_CALL_DESCRIPTORS
+                    && !(section.id() == PbcModule.SECTION_OOP && languageVersion == PbcModule.LANGUAGE_OOP
+                            && section.flags() == 1)
+                    && section.elementCount() != 0) {
                 fail(PbcDiagnosticCodes.COUNT_LIMIT, "PBC section count exceeds the configured limit", section.offset());
             }
         }
@@ -407,6 +431,47 @@ public final class PbcDecoder {
             return result;
         }
 
+        private OopMetadata oopMetadata(PbcCodecSupport.Reader reader, long classCount)
+                throws PbcCodecSupport.CodecException {
+            long declaredClasses = reader.u32(PbcDiagnosticCodes.SECTION_INVALID);
+            long memberCount = reader.u32(PbcDiagnosticCodes.SECTION_INVALID);
+            long reserved = reader.u32(PbcDiagnosticCodes.SECTION_INVALID);
+            if (declaredClasses != classCount || reserved != 0
+                    || classCount > profile.limits().maxFunctions()
+                    || memberCount > profile.limits().maxInstructions()
+                    || 12L + classCount * 32L + memberCount * 24L > reader.remaining() + 12L) {
+                fail(PbcDiagnosticCodes.SECTION_INVALID, "Invalid OOP metadata counts or payload size", reader.position() - 12);
+            }
+            long expectedSize = 12L + classCount * 32L + memberCount * 24L;
+            if (expectedSize != reader.remaining() + 12L) {
+                fail(PbcDiagnosticCodes.DECODE_INVALID, "OOP metadata payload size does not match its counts", reader.position());
+            }
+            List<PbcModule.ClassRecord> classes = new ArrayList<>((int) classCount);
+            for (int index = 0; index < classCount; index++) {
+                classes.add(new PbcModule.ClassRecord(reader.u32(PbcDiagnosticCodes.SECTION_INVALID),
+                        reader.u32(PbcDiagnosticCodes.SECTION_INVALID), reader.u32(PbcDiagnosticCodes.SECTION_INVALID),
+                        reader.u32(PbcDiagnosticCodes.SECTION_INVALID), reader.u32(PbcDiagnosticCodes.SECTION_INVALID),
+                        reader.u32(PbcDiagnosticCodes.SECTION_INVALID), reader.u32(PbcDiagnosticCodes.SECTION_INVALID),
+                        reader.u32(PbcDiagnosticCodes.SECTION_INVALID)));
+            }
+            List<PbcModule.MemberRecord> members = new ArrayList<>((int) memberCount);
+            for (int index = 0; index < memberCount; index++) {
+                long nameIndex = reader.u32(PbcDiagnosticCodes.SECTION_INVALID);
+                long visibility = reader.u32(PbcDiagnosticCodes.SECTION_INVALID);
+                long kind = reader.u32(PbcDiagnosticCodes.SECTION_INVALID);
+                if (visibility > Integer.MAX_VALUE || kind > Integer.MAX_VALUE) {
+                    fail(PbcDiagnosticCodes.SECTION_INVALID, "OOP member flags are out of range", reader.position() - 12);
+                }
+                members.add(new PbcModule.MemberRecord(nameIndex, (int) visibility, (int) kind,
+                        reader.u32(PbcDiagnosticCodes.SECTION_INVALID), reader.u32(PbcDiagnosticCodes.SECTION_INVALID),
+                        reader.u32(PbcDiagnosticCodes.SECTION_INVALID)));
+            }
+            return new OopMetadata(classes, members);
+        }
+
+        private record OopMetadata(List<PbcModule.ClassRecord> classes, List<PbcModule.MemberRecord> members) {
+        }
+
         private List<PbcModule.ModuleRequirement> requirements(PbcCodecSupport.Reader reader, long count)
                 throws PbcCodecSupport.CodecException {
             List<PbcModule.ModuleRequirement> result = new ArrayList<>((int) count);
@@ -450,7 +515,7 @@ public final class PbcDecoder {
                 if (count >= profile.limits().maxInstructions()) {
                     fail(PbcDiagnosticCodes.INSTRUCTION_LIMIT, "PBC instruction limit exceeded", offset);
                 }
-                PbcOpcode opcode = PbcOpcode.byId(code[offset] & 0xFF, formatVersion);
+                PbcOpcode opcode = PbcOpcode.byId(code[offset] & 0xFF, formatVersion, languageVersion);
                 if (opcode == null) {
                     fail(PbcDiagnosticCodes.OPCODE_UNKNOWN, "Unknown PBC opcode", offset);
                 }

@@ -1,11 +1,13 @@
 # Language v2 — Stage 4 OOP Runtime, GC, and Security Design
 
-> **STATUS: DESIGN ONLY — NOT IMPLEMENTED.** This is the runtime companion to
-> [oop.md](oop.md). It describes the proposed integration with the existing
-> stack VM, managed heap, scheduler, exceptions, and capability layer. It does
-> not authorize or contain production source changes. The current runtime has
-> no class or instance value kinds; V2 checkpoint restoration and foreign-module
-> execution remain unavailable.
+> **STATUS: IMPLEMENTED FOR THE APPROVED STAGE 4 SCOPE.** This is the runtime
+> companion to [oop.md](oop.md). Managed class, instance, bound-method, and
+> super-proxy values are integrated with class frames, centralized argument
+> binding, the managed heap, exceptions, generators, and the capability layer.
+> Constructor publication, failed-object rejection, cyclic GC, and V2 checkpoint
+> refusal are covered by focused tests. Foreign-module execution and OOP
+> object-graph checkpoint restoration remain unavailable and are rejected rather
+> than silently omitted.
 
 ---
 
@@ -325,6 +327,6 @@ remains independent of PBC `formatVersion` and `languageVersion`.
    unordered maps, or Java exception leakage.
 
 The complete current security boundary remains in
-[security-model.md](security-model.md). This section is a proposed extension and
-must be validated by the adversarial matrix in
-[oop-test-matrix.md](oop-test-matrix.md).
+[security-model.md](security-model.md). The OOP extension is implemented and is
+validated by the adversarial matrix in [oop-test-matrix.md](oop-test-matrix.md);
+remaining module/checkpoint gates are explicit.

@@ -9,18 +9,45 @@ public final class Ast {
     private Ast() {
     }
 
-    public sealed interface Node permits Program, Statement, Expression, ElifBranch, ExceptClause {
+    public sealed interface Node permits Program, Statement, Expression, ClassItem, ElifBranch, ExceptClause,
+            KeywordArgument {
         SourceLocation location();
     }
 
-    public sealed interface Statement extends Node permits Assignment, SubscriptAssignment, ExpressionStatement,
-            FunctionDefinition, IfStatement, WhileStatement, ForStatement, ReturnStatement, YieldStatement,
-            BreakStatement, ContinueStatement, PassStatement, TryStatement, RaiseStatement {
+    public sealed interface Statement extends Node permits Assignment, SubscriptAssignment, AttributeAssignment,
+            ExpressionStatement, FunctionDefinition, ClassDefinition, IfStatement, WhileStatement, ForStatement,
+            ReturnStatement, YieldStatement, BreakStatement, ContinueStatement, PassStatement, TryStatement,
+            RaiseStatement {
     }
 
     public sealed interface Expression extends Node permits Literal, Name, UnaryExpression, BinaryExpression,
             ComparisonExpression, FunctionCall, AttributeAccess, ListLiteral, DictLiteral, Subscript,
-            LambdaExpression {
+            LambdaExpression, SuperExpression {
+    }
+
+    public sealed interface ClassItem extends Node permits FieldDeclaration, ClassAttribute, MethodDefinition,
+            ClassPass {
+    }
+
+    public enum Visibility {
+        PUBLIC,
+        PROTECTED,
+        PRIVATE
+    }
+
+    public enum MethodKind {
+        INSTANCE,
+        STATIC,
+        PROPERTY_GETTER,
+        PROPERTY_SETTER
+    }
+
+    public enum ParameterKind {
+        POSITIONAL_OR_KEYWORD,
+        POSITIONAL_ONLY,
+        KEYWORD_ONLY,
+        VARIADIC_POSITIONAL,
+        VARIADIC_KEYWORD
     }
 
     public enum LiteralKind {
@@ -83,6 +110,69 @@ public final class Ast {
         }
     }
 
+    public record AttributeAssignment(AttributeAccess target, Expression value, SourceLocation location)
+            implements Statement {
+        public AttributeAssignment {
+            target = required(target);
+            value = required(value);
+            location = required(location);
+        }
+    }
+
+    public record ClassDefinition(Name name, Optional<Expression> base, List<ClassItem> items,
+            FunctionDefinition classBody, SourceLocation location) implements Statement {
+        public ClassDefinition {
+            name = required(name);
+            base = Objects.requireNonNull(base, "base");
+            items = immutableList(items);
+            classBody = required(classBody);
+            location = required(location);
+            if (items.isEmpty()) {
+                throw new IllegalArgumentException("Class body must not be empty");
+            }
+        }
+
+        public ClassDefinition(Name name, Optional<Expression> base, List<ClassItem> items,
+                SourceLocation location) {
+            this(name, base, items, new FunctionDefinition(new Name("<class:" + name.name() + ">", name.location()),
+                    List.of(), List.of(), location), location);
+        }
+    }
+
+    public record FieldDeclaration(Name name, Visibility visibility, SourceLocation location) implements ClassItem {
+        public FieldDeclaration {
+            name = required(name);
+            visibility = required(visibility);
+            location = required(location);
+        }
+    }
+
+    public record ClassAttribute(Name name, Visibility visibility, Expression value, SourceLocation location)
+            implements ClassItem {
+        public ClassAttribute {
+            name = required(name);
+            visibility = required(visibility);
+            value = required(value);
+            location = required(location);
+        }
+    }
+
+    public record MethodDefinition(FunctionDefinition function, Visibility visibility, MethodKind kind,
+            SourceLocation location) implements ClassItem {
+        public MethodDefinition {
+            function = required(function);
+            visibility = required(visibility);
+            kind = required(kind);
+            location = required(location);
+        }
+    }
+
+    public record ClassPass(SourceLocation location) implements ClassItem {
+        public ClassPass {
+            location = required(location);
+        }
+    }
+
     public record ExpressionStatement(Expression expression, SourceLocation location) implements Statement {
         public ExpressionStatement {
             expression = required(expression);
@@ -91,12 +181,37 @@ public final class Ast {
     }
 
     public record FunctionDefinition(Name name, List<Name> parameters, List<Statement> body,
-            SourceLocation location) implements Statement {
+            SourceLocation location, List<Optional<Expression>> defaults,
+            List<ParameterKind> parameterKinds) implements Statement {
         public FunctionDefinition {
             name = required(name);
             parameters = immutableList(parameters);
             body = immutableList(body);
             location = required(location);
+            defaults = Objects.requireNonNull(defaults, "defaults");
+            if (defaults.isEmpty()) {
+                defaults = java.util.Collections.nCopies(parameters.size(), Optional.empty());
+            } else if (defaults.size() != parameters.size()) {
+                throw new IllegalArgumentException("Default parameter list must match the parameter list");
+            }
+            defaults = immutableList(defaults);
+            parameterKinds = Objects.requireNonNull(parameterKinds, "parameterKinds");
+            if (parameterKinds.isEmpty()) {
+                parameterKinds = java.util.Collections.nCopies(parameters.size(), ParameterKind.POSITIONAL_OR_KEYWORD);
+            } else if (parameterKinds.size() != parameters.size()) {
+                throw new IllegalArgumentException("Parameter kind list must match the parameter list");
+            }
+            parameterKinds = immutableList(parameterKinds);
+        }
+
+        public FunctionDefinition(Name name, List<Name> parameters, List<Statement> body,
+                SourceLocation location, List<Optional<Expression>> defaults) {
+            this(name, parameters, body, location, defaults, List.of());
+        }
+
+        public FunctionDefinition(Name name, List<Name> parameters, List<Statement> body,
+                SourceLocation location) {
+            this(name, parameters, body, location, List.of(), List.of());
         }
 
         public boolean generator() {
@@ -250,12 +365,33 @@ public final class Ast {
         }
     }
 
-    public record FunctionCall(Expression callee, List<Expression> arguments, SourceLocation location)
-            implements Expression {
+    public record KeywordArgument(Name name, Expression value, SourceLocation location) implements Node {
+        public KeywordArgument {
+            name = required(name);
+            value = required(value);
+            location = required(location);
+        }
+    }
+
+    public record FunctionCall(Expression callee, List<Expression> arguments, List<KeywordArgument> keywords,
+            Optional<Expression> positionalExpansion, Optional<Expression> keywordExpansion,
+            SourceLocation location) implements Expression {
         public FunctionCall {
             callee = required(callee);
             arguments = immutableList(arguments);
+            keywords = immutableList(keywords);
+            positionalExpansion = Objects.requireNonNull(positionalExpansion, "positionalExpansion");
+            keywordExpansion = Objects.requireNonNull(keywordExpansion, "keywordExpansion");
             location = required(location);
+        }
+
+        public FunctionCall(Expression callee, List<Expression> arguments, List<KeywordArgument> keywords,
+                SourceLocation location) {
+            this(callee, arguments, keywords, Optional.empty(), Optional.empty(), location);
+        }
+
+        public FunctionCall(Expression callee, List<Expression> arguments, SourceLocation location) {
+            this(callee, arguments, List.of(), Optional.empty(), Optional.empty(), location);
         }
     }
 
@@ -305,6 +441,12 @@ public final class Ast {
     public record LambdaExpression(FunctionDefinition definition, SourceLocation location) implements Expression {
         public LambdaExpression {
             definition = required(definition);
+            location = required(location);
+        }
+    }
+
+    public record SuperExpression(SourceLocation location) implements Expression {
+        public SuperExpression {
             location = required(location);
         }
     }

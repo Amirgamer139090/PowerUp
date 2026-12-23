@@ -61,7 +61,7 @@ public final class Values {
             case STRING -> !((StringValue) value).isEmpty();
             case LIST -> ((ListValue) value).size() != 0;
             case DICT -> ((DictValue) value).size() != 0;
-            case RANGE, ITERATOR, REFERENCE -> true;
+            case RANGE, ITERATOR, CLASS, OBJECT, BOUND_METHOD, SUPER_PROXY, REFERENCE -> true;
         };
     }
 
@@ -144,7 +144,7 @@ public final class Values {
             case LIST -> listsEqual((ListValue) left, (ListValue) right, context);
             case DICT -> dictionariesEqual((DictValue) left, (DictValue) right, context);
             case RANGE -> rangesEqual((RangeValue) left, (RangeValue) right);
-            case ITERATOR, REFERENCE -> identical(left, right);
+            case ITERATOR, CLASS, OBJECT, BOUND_METHOD, SUPER_PROXY, REFERENCE -> identical(left, right);
         };
     }
 

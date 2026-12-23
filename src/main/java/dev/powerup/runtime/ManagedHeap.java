@@ -540,6 +540,9 @@ public final class ManagedHeap {
         if (value instanceof RangeIterator iterator) {
             return sink -> sink.accept(iterator.source());
         }
+        if (value instanceof HeapReferenceValue references) {
+            return references::collectReferences;
+        }
         return sink -> {
         };
     }

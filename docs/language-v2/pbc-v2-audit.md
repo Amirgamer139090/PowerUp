@@ -6,7 +6,9 @@
 > checkpoint restoration remains unsupported, and no module loader is introduced
 > by this audit. The normal-compiler and no-L3 statements describe the L2.8
 > baseline; Stage 3 later added the generator runtime and generator-specific V2
-> source-to-VM path documented in [generators.md](generators.md).
+> source-to-VM path documented in [generators.md](generators.md). Stage 4 later
+> implemented advanced function source lowering and the approved OOP V2 profile;
+> those later changes do not alter this audit's historical findings.
 
 ---
 
@@ -158,7 +160,9 @@ flaky timing assumption is introduced.
 
 ## 6. Remaining limitations and non-goals
 
-- The normal source compiler does not emit V2 or lower advanced argument syntax.
+- At the L2.8 baseline the normal source compiler did not emit V2 or lower
+  advanced argument syntax. Stage 4 subsequently implemented that source path
+  for the documented subset; unrelated compiler-wide V2 migration remains deferred.
 - Foreign-module loading and execution remain unavailable.
 - V2 checkpoint restoration remains unavailable; V2 sessions are refused rather
   than partially serialized.

@@ -52,6 +52,13 @@ public enum PbcOpcode {
     CALL(0x61, Operand.U16),
     RETURN(0x62, Operand.NONE),
     CALL_V2(0x63, Operand.U32),
+    BUILD_CLASS(0x64, Operand.U32),
+    LOAD_CLASS(0x65, Operand.NONE),
+    MAKE_METHOD(0x66, Operand.U32),
+    STORE_CLASS_MEMBER(0x67, Operand.U32),
+    LOAD_SUPER(0x68, Operand.NONE),
+    LOAD_OBJECT_ATTR(0x69, Operand.U32),
+    STORE_OBJECT_ATTR(0x6A, Operand.U32),
     SETUP_EXCEPT(0x70, Operand.U32),
     SETUP_FINALLY(0x71, Operand.U32),
     RAISE(0x72, Operand.NONE),
@@ -83,11 +90,31 @@ public enum PbcOpcode {
     }
 
     public static PbcOpcode byId(int id, int formatVersion) {
+        return byId(id, formatVersion, formatVersion);
+    }
+
+    public static PbcOpcode byId(int id, int formatVersion, int languageVersion) {
         PbcOpcode opcode = BY_ID.get(id);
-        if ((opcode == CALL_V2 || opcode == YIELD_VALUE) && formatVersion != PbcModule.FORMAT_V2) {
+        if (opcode == null) {
+            return null;
+        }
+        boolean v2Only = opcode == CALL_V2 || opcode == YIELD_VALUE;
+        boolean oop = opcode == BUILD_CLASS || opcode == LOAD_CLASS || opcode == MAKE_METHOD
+                || opcode == STORE_CLASS_MEMBER || opcode == LOAD_SUPER || opcode == LOAD_OBJECT_ATTR
+                || opcode == STORE_OBJECT_ATTR;
+        if (v2Only && formatVersion != PbcModule.FORMAT_V2) {
+            return null;
+        }
+        if (oop && (formatVersion != PbcModule.FORMAT_V2 || languageVersion != PbcModule.LANGUAGE_OOP)) {
             return null;
         }
         return opcode;
+    }
+
+    public boolean isOop() {
+        return this == BUILD_CLASS || this == LOAD_CLASS || this == MAKE_METHOD
+                || this == STORE_CLASS_MEMBER || this == LOAD_SUPER || this == LOAD_OBJECT_ATTR
+                || this == STORE_OBJECT_ATTR;
     }
 
     public int id() {

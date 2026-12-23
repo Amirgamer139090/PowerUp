@@ -12,6 +12,7 @@ public enum GuestExceptionType {
     OVERFLOW_ERROR(EXCEPTION, true, "OverflowError"),
     INDEX_ERROR(EXCEPTION, true, "IndexError"),
     KEY_ERROR(EXCEPTION, true, "KeyError"),
+    ATTRIBUTE_ERROR(EXCEPTION, true, "AttributeError"),
     IMPORT_ERROR(EXCEPTION, true, "ImportError"),
     PERMISSION_ERROR(EXCEPTION, true, "PermissionError"),
     MEMORY_ERROR(EXCEPTION, true, "MemoryError"),

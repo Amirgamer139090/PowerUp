@@ -1,4 +1,4 @@
-# Power Up! — Functions & Function Semantics (Language v1.2 / L2)
+# Power Up! — Functions & Function Semantics (Language v2 / Stages 2–4)
 
 > **Status:** Lambda expressions, first-class functions, higher-order functions,
 > closures, and composition are implemented and tested (L2). L2.7 adds verified
@@ -139,12 +139,14 @@ two calling conventions remain cleanly separated.
 
 ---
 
-## 3. Why the source frontend still defers advanced binding
+## 3. Advanced source binding and why V2 is required
 
-The following requested features **cannot be represented in PBC v1.0**. L2.7
-implements their approved V2 runtime representation, but the normal compiler
-has not been migrated for these advanced argument features or enabled for
-compiler-wide V2 output; those frontend changes remain deferred. The separate
+The Stage 4 source compiler lowers default parameters, named arguments,
+positional-only and keyword-only markers, `*args`, `**kwargs`, and call
+expansions to the approved V2 representation. These features **cannot be
+represented in PBC v1.0**, so a module using them is emitted as V2. Modules
+using only the original V1 subset retain V1 output; this is a per-module
+selection, not a compiler-wide migration of existing programs. The separate
 generator-specific V2 source path is documented in [generators.md](generators.md).
 
 | Feature | Why PBC v1.0 cannot represent it |
@@ -166,8 +168,8 @@ The approved PBC v2 architecture and migration specification —
 header/versioning, signature layout, default-evaluation semantics, CALL
 encoding, verifier, compatibility guarantees, checkpoint rules, and migration
 strategy — is documented in **[pbc-v2-design.md](pbc-v2-design.md)**. L2.7
-implements the runtime foundation described below; compiler migration remains
-separate. In brief:
+implemented the runtime foundation and Stage 4 connected the source frontend
+to it. In brief:
 
 - **Function signature metadata:** dense records in new section `0x0100`, with
   separate declared/positional counts and per-parameter flags
@@ -193,7 +195,8 @@ separate. In brief:
   v2 only when a v2-only feature is used. Conversion v1.0 → v2 is an explicit
   tool step; persisted data is never silently rewritten.
 
-**The L2.6 architecture was approved for Phase A. Compiler-wide V2 emission and
+**The L2.6 architecture was approved for Phase A and is implemented for the
+advanced source forms above. Unrelated compiler-wide V2 migration and
 module/checkpoint extensions remain separate milestones.**
 
 ---
@@ -235,14 +238,27 @@ def inc(x):
     return x + 1
 
 print(compose(double, inc)(5))      # 12
+
+# advanced V2 source binding
+def configure(host, port=25565, *args, secure=False, **options):
+    return [host, port, args, secure, options]
+
+configure("localhost", secure=True)
+configure("localhost", *[8080], **{"secure": False})
 ```
 
 ---
 
-## 6. L2.7 V2 runtime binding (implemented)
+## 6. V2 source and runtime binding (implemented)
 
 Verified V2 modules use the approved dense signature and call-descriptor
-records. The runtime supports:
+records. The source grammar supports `/` for positional-only parameters, bare
+`*` for keyword-only parameters, `*args`, and `**kwargs`. Call expansion accepts
+one list-valued `*expression` before named arguments and one dictionary-valued
+`**expression` after them; positional values cannot follow either expansion or
+named arguments. This restricted order keeps source evaluation identical to the
+descriptor layout: callable, direct positional values, positional expansion,
+named values, then keyword expansion. The runtime supports:
 
 - Required, defaulted, positional-only, keyword-only, `*args`, and `**kwargs`
   parameters, including combined signatures.
@@ -266,11 +282,12 @@ legacy adapter reports positional arity before keyword-convention errors.
 Failed nested capture construction releases every partially allocated parent
 environment.
 
-**Limitations:** the compiler does not emit V2 or lower the advanced source
-syntax yet. A closure records its defining module, but foreign-module invocation
-is rejected with `MODULE_IMPORT_UNAVAILABLE` until a safe module loader and
-per-module state/initialization design exists. Same-container legacy/V2 adapter
-paths do not imply cross-module support. V2 checkpointing is refused with
-`CHECKPOINT_NOT_ELIGIBLE`; V1 checkpoint behavior is unchanged. See
+**Limitations:** advanced source syntax selects V2 only for the containing
+module; ordinary source remains V1. Lambda parameters remain the original plain
+positional subset. A closure records its defining module, but foreign-module
+invocation is rejected with `MODULE_IMPORT_UNAVAILABLE` until a safe module
+loader and per-module state/initialization design exists. Same-container
+legacy/V2 adapter paths do not imply cross-module support. V2 checkpointing is
+refused with `CHECKPOINT_NOT_ELIGIBLE`; V1 checkpoint behavior is unchanged. See
 [pbc-v2-design.md](pbc-v2-design.md) §16 and [pbc-v2-audit.md](pbc-v2-audit.md)
 for the implementation boundary and future loader contract.

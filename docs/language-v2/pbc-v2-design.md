@@ -8,7 +8,9 @@
 > variadics, and `CALL_V2`; L2.8 records adversarial findings and fixes. Ordinary
 > source emits PBC v1.0, while generator-containing source modules use the
 > explicitly versioned V2 path. Cross-module loader execution and V2 checkpoint
-> restore remain limited as described in §16. PBC v1.0
+> restore remain limited as described in §16. Stage 4 also implements advanced
+> function and OOP source paths; ordinary source emits PBC v1.0, while modules
+> requiring those features use explicitly selected V2. PBC v1.0
 > (`formatVersion = 0x0100`) is frozen and remains permanently supported.
 >
 > The authoritative v1 contract is
@@ -20,10 +22,10 @@
 > metadata; the Stage 3 runtime executes that opcode in verified V2 fixtures and
 > source-compiled generator modules without enabling compiler-wide V2 output.
 
-> **Stage 4 design-only proposal:** [oop-pbc-v2.md](oop-pbc-v2.md) proposes an
-> OOP semantic minor and metadata/opcode allocation. It is not approved or
-> implemented and does not alter the format rules below. Owner approval is
-> required before any allocation is used.
+> **Stage 4 implementation:** [oop-pbc-v2.md](oop-pbc-v2.md) records the
+> owner-approved OOP semantic minor and metadata/opcode allocation. It extends
+> the format rules below only for the explicit OOP language version; existing
+> V1/V2 meanings and persisted data remain unchanged.
 
 ---
 
@@ -948,8 +950,9 @@ The following behavior is implemented and covered by JDK-only tests:
   expansion normalization, a centralized guest binder, deterministic guest
   errors, legacy/host adapters, and pre-allocation argument limits.
 - V1 golden fixtures and the existing PBC/VM regression suite remain valid.
-  Ordinary source remains V1; generator-containing source uses the implemented
-  V2 path, and test-only builders construct additional V2 fixtures.
+  Ordinary source remains V1; generator-containing, advanced-function, and OOP
+  source use their implemented V2 paths, and test-only builders construct
+  additional V2 fixtures.
 - L3.1 implements V2-only `YIELD_VALUE = 0x92` decoding, `[value] -> []`
   verification, module/version rejection, and verified generator-function IDs.
   The Stage 3 runtime executes lazy generator creation, suspension, resumption,
@@ -968,11 +971,12 @@ Explicit limitations:
 - Checkpoint version 1 remains unchanged for V1. V2 sessions are refused with
   `CHECKPOINT_NOT_ELIGIBLE`, and V2 restore is rejected before graph
   interpretation. No default or module identity is silently omitted.
-- Source grammar/compiler support for advanced argument syntax and compiler-wide
-  V2 emission remains outside Phase A and the Stage 3 runtime foundation. The
-  generator-specific source path is implemented separately. Generator checkpoint
-  restoration remains outside the implemented runtime foundation; the runtime
-  rejects unsupported suspended state rather than omitting it.
+- Source grammar/compiler support for advanced argument syntax and OOP is
+  implemented for the approved Stage 4 subset; unrelated compiler-wide V2
+  emission remains deferred. The generator-specific source path is also
+  implemented. Generator/OOP checkpoint restoration remains outside the
+  implemented runtime foundation; the runtime rejects unsupported suspended
+  state rather than omitting it.
 - L2.8 confirmed and fixed partial capture-cleanup, normalized-call-limit
   precedence, and legacy-adapter diagnostic-precedence defects. See
   [pbc-v2-audit.md](pbc-v2-audit.md) for evidence and the complete adversarial

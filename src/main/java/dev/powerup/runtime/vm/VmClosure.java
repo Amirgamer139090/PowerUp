@@ -18,15 +18,25 @@ public final class VmClosure implements ReferenceValue {
     private final VmCaptureEnvironment environment;
     private final VmModuleView moduleView;
     private final List<Value> defaults;
+    private final VmClassValue classContext;
+    private final boolean directMethod;
 
     VmClosure(int functionId, String functionName, ObjectIdentity identity,
               VmCaptureEnvironment environment, VmModuleView moduleView, List<Value> defaults) {
+        this(functionId, functionName, identity, environment, moduleView, defaults, null, false);
+    }
+
+    VmClosure(int functionId, String functionName, ObjectIdentity identity,
+              VmCaptureEnvironment environment, VmModuleView moduleView, List<Value> defaults,
+              VmClassValue classContext, boolean directMethod) {
         this.functionId = functionId;
         this.functionName = Objects.requireNonNull(functionName, "functionName");
         this.identity = Objects.requireNonNull(identity, "identity");
         this.environment = Objects.requireNonNull(environment, "environment");
         this.moduleView = Objects.requireNonNull(moduleView, "moduleView");
         this.defaults = List.copyOf(Objects.requireNonNull(defaults, "defaults"));
+        this.classContext = classContext;
+        this.directMethod = directMethod;
     }
 
     public int functionId() {
@@ -49,7 +59,8 @@ public final class VmClosure implements ReferenceValue {
 
     @Override
     public long resourceBytes() {
-        return BYTES + (long) defaults.size() * ResourceAccounting.REFERENCE_BYTES;
+        return BYTES + (long) (defaults.size() + (classContext == null ? 0 : 1))
+                * ResourceAccounting.REFERENCE_BYTES;
     }
 
     VmCaptureEnvironment environment() {
@@ -64,8 +75,17 @@ public final class VmClosure implements ReferenceValue {
         return defaults;
     }
 
+    VmClassValue classContext() {
+        return classContext;
+    }
+
+    boolean directMethod() {
+        return directMethod;
+    }
+
     void collectReferences(ManagedHeap.ReferenceSink sink) {
         sink.accept(environment);
+        sink.accept(classContext);
         for (Value defaultValue : defaults) {
             sink.accept(defaultValue);
         }

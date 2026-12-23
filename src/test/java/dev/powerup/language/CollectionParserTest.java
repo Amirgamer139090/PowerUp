@@ -134,9 +134,11 @@ class CollectionParserTest {
     }
 
     @Test
-    void attributeAssignmentIsStillRejected() {
-        ParseResult result = parse("a.b = 1\n");
-        assertTrue(result.hasErrors());
+    void attributeAssignmentIsSupported() {
+        AttributeAssignment assignment = assertInstanceOf(AttributeAssignment.class,
+                onlyStatement(parseValid("a.b = 1\n")));
+        assertInstanceOf(AttributeAccess.class, assignment.target());
+        assertEquals("b", assignment.target().attribute().name());
     }
 
     @Test

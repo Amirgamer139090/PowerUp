@@ -249,6 +249,11 @@ public final class PbcV2Fixtures {
                 case HALT -> 0;
                 case RAISE -> height - 1;
                 case JUMP, SETUP_EXCEPT, SETUP_FINALLY, END_FINALLY, YIELD, LOAD_ATTR -> height;
+                case LOAD_CLASS, LOAD_SUPER -> height + 1;
+                case BUILD_CLASS, STORE_CLASS_MEMBER -> height - 1;
+                case MAKE_METHOD -> height + 1;
+                case LOAD_OBJECT_ATTR -> height;
+                case STORE_OBJECT_ATTR -> height - 2;
                 case JUMP_IF_FALSE, JUMP_IF_TRUE -> height - 1;
                 case FOR_ITER -> height + 1;
             };

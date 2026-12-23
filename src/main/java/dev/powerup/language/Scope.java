@@ -34,4 +34,12 @@ public record Scope(int id, ScopeKind kind, OptionalInt parentId, SourceLocation
     public boolean isFunction() {
         return kind == ScopeKind.FUNCTION;
     }
+
+    public boolean isClass() {
+        return kind == ScopeKind.CLASS;
+    }
+
+    public boolean isExecutable() {
+        return isFunction() || isClass();
+    }
 }

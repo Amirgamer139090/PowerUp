@@ -404,10 +404,13 @@ class ParserTest {
     }
 
     @Test
-    void unsupportedClassIsRejected() {
+    void classDeclarationIsSupported() {
         ParseResult result = parse("class A:\n    pass\n");
 
-        assertTrue(hasDiagnostic(result, "UNSUPPORTED_SYNTAX"));
+        assertFalse(result.hasErrors(), result.diagnostics().toString());
+        ClassDefinition declaration = assertInstanceOf(ClassDefinition.class, result.program().statements().get(0));
+        assertEquals("A", declaration.name().name());
+        assertInstanceOf(ClassPass.class, declaration.items().get(0));
     }
 
     @Test
@@ -427,10 +430,15 @@ class ParserTest {
     }
 
     @Test
-    void unsupportedKeywordArgumentIsRejected() {
+    void keywordArgumentIsSupported() {
         ParseResult result = parse("foo(x = 1)\n");
 
-        assertTrue(hasDiagnostic(result, "UNSUPPORTED_SYNTAX"));
+        assertFalse(result.hasErrors(), result.diagnostics().toString());
+        ExpressionStatement statement = assertInstanceOf(ExpressionStatement.class,
+                result.program().statements().get(0));
+        FunctionCall call = assertInstanceOf(FunctionCall.class, statement.expression());
+        assertEquals(1, call.keywords().size());
+        assertEquals("x", call.keywords().get(0).name().name());
     }
 
     @Test
@@ -442,9 +450,9 @@ class ParserTest {
 
     @Test
     void invalidAssignmentTargetIsRejected() {
-        ParseResult result = parse("x.y = 1\n");
+        ParseResult result = parse("1 = 2\n");
 
-        assertTrue(hasDiagnostic(result, "UNSUPPORTED_SYNTAX"));
+        assertTrue(result.hasErrors());
     }
 
     @Test

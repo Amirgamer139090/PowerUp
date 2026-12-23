@@ -23,6 +23,14 @@ final class VmFrame {
     private int ip;
     private boolean closed;
     private boolean callCounted;
+    private VmClassValue classObject;
+    private VmClassValue classContext;
+    private boolean directMethod;
+    private VmObjectValue constructingObject;
+    private VmObjectValue constructionContext;
+    private boolean discardResult;
+    private boolean equalityCheck;
+    private boolean equalityNegate;
 
     VmFrame(VmExecutionContext context, VmFunction function, VmModuleView moduleView, OperandStack stack,
             Value[] locals, boolean[] localInitialized, VmCell[] cells, VmCaptureEnvironment parentEnvironment,
@@ -45,6 +53,70 @@ final class VmFrame {
 
     VmModuleView moduleView() {
         return moduleView;
+    }
+
+    VmClassValue classObject() {
+        return classObject;
+    }
+
+    void classObject(VmClassValue classObject) {
+        this.classObject = classObject;
+        if (classObject != null) {
+            this.classContext = classObject;
+        }
+    }
+
+    VmClassValue classContext() {
+        return classContext;
+    }
+
+    void classContext(VmClassValue classContext, boolean directMethod) {
+        this.classContext = classContext;
+        this.directMethod = directMethod;
+    }
+
+    boolean directMethod() {
+        return directMethod;
+    }
+
+    VmObjectValue constructingObject() {
+        return constructingObject;
+    }
+
+    void constructingObject(VmObjectValue constructingObject) {
+        this.constructingObject = constructingObject;
+        if (constructingObject != null) {
+            this.constructionContext = constructingObject;
+        }
+    }
+
+    VmObjectValue constructionContext() {
+        return constructionContext;
+    }
+
+    void constructionContext(VmObjectValue constructionContext) {
+        this.constructionContext = constructionContext;
+    }
+
+    boolean discardResult() {
+        return discardResult;
+    }
+
+    void discardResult(boolean discardResult) {
+        this.discardResult = discardResult;
+    }
+
+    boolean equalityCheck() {
+        return equalityCheck;
+    }
+
+    void equalityCheck(boolean equalityCheck, boolean negate) {
+        this.equalityCheck = equalityCheck;
+        this.equalityNegate = negate;
+    }
+
+    boolean equalityNegate() {
+        return equalityNegate;
     }
 
     OperandStack stack() {
@@ -192,6 +264,7 @@ final class VmFrame {
         if (closed) {
             return;
         }
+        context.frameClosed(this);
         closed = true;
         for (VmExceptionRegion region : exceptionRegions) {
             context.releaseExceptionRegion(region);
@@ -229,6 +302,10 @@ final class VmFrame {
         stack.collectReferences(sink);
         sink.accept(parentEnvironment);
         sink.accept(ownEnvironment);
+        sink.accept(classObject);
+        sink.accept(classContext);
+        sink.accept(constructingObject);
+        sink.accept(constructionContext);
         for (VmExceptionRegion region : exceptionRegions) {
             sink.accept(region);
         }

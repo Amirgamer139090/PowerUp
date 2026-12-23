@@ -10,8 +10,8 @@
 > follow-up work. The Stage 3 final acceptance audit is **CONDITIONALLY ACCEPTED**
 > after targeted hardening; the remaining limitations are explicitly non-blocking
 > for this stage and are documented in [generators.md](generators.md). Stage 4
-> OOP is currently a **design-only** package; no OOP implementation has started.
-> See [oop.md](oop.md).
+> OOP and advanced function source binding are implemented for their approved
+> subsets; deferred capabilities remain listed in [oop.md](oop.md).
 
 ---
 
@@ -94,25 +94,26 @@ L1 Control Flow & Collections (foundation)
 - **Acceptance (met):** `x = [1,2,3]; y = x[0]; x[1] = 9` compiles and runs;
   dict insert/lookup/replace works; iteration and guest exceptions verified.
 
-### L2 — Advanced Functions, Closures, Lambda (partially complete)
+### L2 — Advanced Functions, Closures, Lambda (implemented; advanced source binding completed in Stage 4)
 - **Delivered (L2):** lambda expressions implemented (v1.0-compatible, via
   synthetic `FunctionDefinition`); first-class functions, higher-order
   functions, closures, recursion, and composition verified with dedicated tests
   and documented semantics (including the hoisting / no-`nonlocal` scoping
   rule). See [functions.md](functions.md).
-- **L2.7 runtime delivered:** verified V2 modules support default parameter
-  values, keyword arguments, `*args`, and `**kwargs`. The normal compiler still
-  emits v1.0 for this advanced argument syntax and does not lower it; see
-  [functions.md](functions.md) §6 and [pbc-v2-design.md](pbc-v2-design.md) §16.
+- **L2.7 runtime and Stage 4 source delivery:** verified V2 modules support
+  default parameter values, keyword arguments, `*args`, and `**kwargs`; Stage 4
+  also lowers those forms and call expansions from source. Modules using only
+  the original subset remain V1; see [functions.md](functions.md) §6 and
+  [pbc-v2-design.md](pbc-v2-design.md) §16.
 - **Dependencies:** L1.
 - **Test strategy (delivered):** 37 new tests (lambda parser + function
   semantics: first-class, higher-order, lambda, closures, composition, GC).
   All 774 JDK-only tests pass.
 - **Compatibility:** PBC v1.0 unchanged; no format or opcode changes.
-- **Acceptance (partial):** `lambda x: x * 2` compiles and runs, captures
-  lexically, and nests; first-class/higher-order/closure semantics verified.
-  Advanced argument binding is implemented in verified V2 runtime fixtures;
-  source lowering and compiler V2 emission remain deferred.
+- **Acceptance:** `lambda x: x * 2` compiles and runs, captures lexically, and
+  nests; first-class/higher-order/closure semantics are verified. Advanced
+  argument binding is implemented in verified V2 runtime fixtures and lowered
+  from source for the documented subset.
 
 ### L2.5 — PBC v2 Architecture & Migration Design — **COMPLETE (design only)**
 - **Scope:** documentation-only specification of a backward-compatible PBC v2
@@ -163,8 +164,9 @@ L1 Control Flow & Collections (foundation)
   V1 checkpoint version 1 is unchanged. No release or merge is performed.
 - **Limitations:** foreign-module invocation is rejected until a safe module
   loader and per-module state design exists. V2 checkpoint encode/restore is
-  refused with `CHECKPOINT_NOT_ELIGIBLE`. Advanced source syntax and compiler
-  V2 emission remain for a later milestone.
+  refused with `CHECKPOINT_NOT_ELIGIBLE`. Advanced source syntax now lowers to
+  V2 for the containing module; unrelated compiler-wide V2 migration remains
+  deferred.
 - **Acceptance:** verified V2 modules execute defaults, keywords, variadics,
   expansions, and combined signatures through decode → verify → VM; malformed
   metadata and resource-limit cases are rejected safely. L3 has not started.
@@ -224,26 +226,28 @@ implementation stage must include positive, negative,
 boundary, resource-limit, security, and determinism tests; no stage is complete
 on syntax alone.
 
-### L4 — Object-Oriented Programming — **DESIGN ONLY**
-- **Scope:** the Stage 4 package proposes `class`, `__init__`, declared fields,
-  class attributes, methods/static methods/properties, explicit `self`,
-  single-inheritance linear MRO, `super` proxies, object values, and separate
-  PBC V2 OOP operations. Multiple inheritance/C3 and dynamic attributes are
-  deferred. See [oop.md](oop.md).
-- **Dependencies:** L1 (collections), L3 (generator/iteration foundation), and
-  the approved PBC/runtime design. L5 modules remain a separate later milestone;
-  cross-module OOP is not assumed.
-- **Expected modules after approval:** `runtime/` object values, `runtime/vm/`
-  class frames/attribute dispatch, `language/ast/Ast.java` OOP nodes, and the
-  explicitly versioned PBC metadata/opcode path in [oop-pbc-v2.md](oop-pbc-v2.md).
-- **Test strategy:** the adversarial matrix in [oop-test-matrix.md](oop-test-matrix.md)
-  covers construction, lookup, MRO, closures, generators, GC, malformed PBC,
-  compatibility, Blueprint, and device capabilities.
-- **Compatibility:** PBC v1.0 remains unchanged; any OOP format allocation
-  requires owner approval and remains unimplemented.
-- **Acceptance:** design review and owner approval first; then define a class,
-  instantiate, call a method, use inheritance, and pass all source-to-VM tests.
-  No OOP implementation has started in this documentation milestone.
+### L4 — Object-Oriented Programming — **IMPLEMENTED FOR THE APPROVED SUBSET**
+- **Scope:** `class`, `__init__`, declared fields, class attributes,
+  methods/static methods/properties, explicit read-only `self`, single-
+  inheritance linear MRO, restricted `super` proxies, managed object values,
+  and the approved PBC V2 OOP metadata/opcodes are implemented. Multiple
+  inheritance/C3 and dynamic attributes are deferred. See [oop.md](oop.md).
+- **Dependencies:** L1 collections, L3 generators/iteration, and the approved
+  PBC/runtime design. L5 modules remain separate; cross-module OOP is not
+  implemented or assumed.
+- **Implementation:** `runtime/` object values, `runtime/vm/` class frames and
+  attribute dispatch, `language/ast/Ast.java` OOP nodes, and the versioned PBC
+  path in [oop-pbc-v2.md](oop-pbc-v2.md) are present.
+- **Validation:** [oop-test-matrix.md](oop-test-matrix.md) and `OopStage4Test`
+  cover construction, lookup, MRO, closures, generators, GC, malformed PBC,
+  compatibility, and guest security failures. Full Gradle/CI results are
+  reported separately; the known external Vineflower infrastructure failure is
+  not counted as a source test result.
+- **Compatibility:** ordinary PBC v1.0 output remains byte-for-byte unchanged;
+  OOP uses `languageVersion = 0x0201` and section `0x0102` only for OOP modules.
+- **Deferred:** user-module loading, cross-module OOP, multiple inheritance/C3,
+  dynamic attributes, and OOP object-graph checkpoint restoration. V2
+  checkpoint attempts fail explicitly with `CHECKPOINT_NOT_ELIGIBLE`.
 
 ### L5 — Modules and Imports
 - **Scope:** `import`/`from`, module loader/registry, allow-listing,

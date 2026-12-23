@@ -134,7 +134,7 @@ serialization in the execution path.
 |---|---|
 | ~~Collection opcodes unimplemented~~ | **Resolved in L1:** `BUILD_LIST`, `BUILD_DICT`, `GET_ITEM`, `SET_ITEM` are implemented in `VmExecutionContext.execute()` and emitted by the compiler. `APPEND_LIST`/`REMOVE_ITEM`/`GET_SLICE`/`BUILD_SLICE` remain deferred. |
 | Generator source/checkpoint gates | **Source-to-VM path implemented:** generator-containing modules compile to V2 and execute lazy lifecycle, suspension/resumption, `next`/`iter`/`close`, exception/`finally` preservation, resource-only GC cleanup, scheduler pauses, and 64/64 limits. Ordinary source remains V1; V2 checkpoint restoration and cross-module execution remain unavailable. See [generators.md](generators.md). |
-| No object model | **Stage 4 DESIGN ONLY:** proposed object/class/bound-method/proxy values, class frames, GC roots, and method dispatch are specified in [oop-runtime.md](oop-runtime.md); no production object model exists yet. |
+| Object model/checkpoint gates | **Stage 4 implemented for the approved subset:** managed object/class/bound-method/proxy values, class frames, GC roots, and method dispatch are in [oop-runtime.md](oop-runtime.md). Cross-module OOP and OOP checkpoint restoration remain deferred. |
 | No source maps | Add a PBC v2 source-map section for debugger/diagnostics. |
 | Scheduler is host-only | Expose task spawn/wait at the language level after generators stabilize. |
 | Performance | `PbcVerifier` is cached (identity-keyed, bounded); consider caching compiled modules and interning constants. |
@@ -156,8 +156,8 @@ serialization in the execution path.
 - V1 behavior and checkpoint version 1 are preserved. V2 checkpoint sessions
   are refused with `CHECKPOINT_NOT_ELIGIBLE`; foreign-module calls are rejected
   with `MODULE_IMPORT_UNAVAILABLE` until a safe loader and per-module state
-  design exists. Normal compiler output remains V1 except for the explicitly
-  versioned generator-containing V2 path documented below.
+  design exists. Normal compiler output remains V1 except for explicitly
+  versioned generator, advanced-function, and OOP V2 paths documented below.
 - L2.8 verified cyclic defaults and GC at suspension points, and fixed partial
   capture-chain cleanup on failed closure construction. `CALL_V2` checks the
   complete normalized argument count before expansion copies or keyword-key
@@ -197,14 +197,21 @@ serialization in the execution path.
   on resume. The complete JDK-only suite passes 924 tests, including 27 focused
   generator runtime tests and 19 source-to-VM integration tests.
 - **Remaining gates:** V2 checkpoint restoration and cross-module execution remain
-  unavailable; compiler-wide V2 emission for other features remains deferred. The
-  verifier does not yet statically prove every generator return is `None`; the
-  runtime rejects violations with `RUNTIME_ERROR`.
+  unavailable; unrelated compiler-wide V2 emission remains deferred after the
+  generator, advanced-function, and OOP paths. The verifier does not yet
+  statically prove every generator return is `None`; the runtime rejects
+  violations with `RUNTIME_ERROR`.
 
-## 7. Stage 4 OOP design boundary (DESIGN ONLY)
+## 7. Stage 4 OOP runtime (implemented subset)
 
-[oop-runtime.md](oop-runtime.md) proposes class/instance/bound-method/super-proxy
-values, verified class-definition frames, fixed instance layouts, centralized
-receiver binding, GC roots/accounting, and checkpoint refusal. It does not add
-those values or instructions to the current runtime. The current `ValueKind`,
-`VmFrame`, call adapters, and checkpoint behavior remain as audited above.
+[oop-runtime.md](oop-runtime.md) documents the implemented class/instance/
+bound-method/super-proxy values, verified class-definition frames, fixed
+instance layouts, centralized receiver binding, GC roots/accounting, and
+checkpoint refusal. OOP source programs use the approved V2 language minor and
+metadata; ordinary programs retain V1 behavior. Constructors publish only fully
+initialized objects, failed/escaped objects are rejected, and cyclic managed
+object graphs are covered by GC tests.
+
+User-module loading, cross-module OOP execution, multiple inheritance/C3,
+dynamic attributes, and OOP object-graph checkpoint restoration remain deferred.
+V2 checkpoint attempts fail explicitly with `CHECKPOINT_NOT_ELIGIBLE`.

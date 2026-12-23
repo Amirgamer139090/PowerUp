@@ -29,6 +29,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -52,6 +53,15 @@ final class CompilerEngine {
     private final List<FunctionPlan> allPlans = new ArrayList<>();
     private final Map<Integer, FunctionPlan> plansByScope = new HashMap<>();
     private final Map<FunctionDefinition, FunctionPlan> plansByDefinition = new IdentityHashMap<>();
+    private final Map<ClassDefinition, FunctionPlan> plansByClass = new IdentityHashMap<>();
+    private final Map<ClassDefinition, Scope> scopesByClass = new IdentityHashMap<>();
+    private final Map<Integer, ClassDefinition> classesBySymbolId = new HashMap<>();
+    private final List<ClassPlan> classPlans = new ArrayList<>();
+    private final Map<FieldDeclaration, Integer> fieldMemberIds = new IdentityHashMap<>();
+    private final Map<ClassAttribute, Integer> attributeMemberIds = new IdentityHashMap<>();
+    private final Map<MethodDefinition, Integer> methodMemberIds = new IdentityHashMap<>();
+    private final List<PbcModule.CallDescriptor> callDescriptors = new ArrayList<>();
+    private boolean keywordCalls;
     private FunctionPlan modulePlan;
 
     private CompilerEngine(Program program, ResolutionResult resolution, CompilerOptions options) {
@@ -156,7 +166,18 @@ final class CompilerEngine {
                     for (Name parameter : function.parameters()) {
                         collectName(parameter);
                     }
+                    for (Optional<Expression> defaultValue : function.defaults()) {
+                        if (defaultValue.isPresent()) {
+                            collectExpression(defaultValue.orElseThrow());
+                        }
+                    }
                     collectStatements(function.body());
+                }
+                case ClassDefinition classDefinition -> collectClass(classDefinition);
+                case AttributeAssignment assignment -> {
+                    collectExpression(assignment.target().object());
+                    collectName(assignment.target().attribute());
+                    collectExpression(assignment.value());
                 }
                 case IfStatement ifStatement -> {
                     collectExpression(ifStatement.condition());
@@ -214,6 +235,48 @@ final class CompilerEngine {
         }
     }
 
+    private void collectClass(ClassDefinition classDefinition) throws CompilationException {
+        collectName(classDefinition.name());
+        collectName(classDefinition.classBody().name());
+        if (classDefinition.base().isPresent()) {
+            collectExpression(classDefinition.base().orElseThrow());
+        }
+        for (ClassItem item : classDefinition.items()) {
+            switch (item) {
+                case FieldDeclaration field -> collectName(field.name());
+                case ClassAttribute attribute -> {
+                    collectName(attribute.name());
+                    collectExpression(attribute.value());
+                }
+                case MethodDefinition method -> {
+                    FunctionDefinition function = method.function();
+                    collectName(function.name());
+                    for (Name parameter : function.parameters()) {
+                        collectName(parameter);
+                    }
+                    for (Optional<Expression> defaultValue : function.defaults()) {
+                        if (defaultValue.isPresent()) {
+                            collectExpression(defaultValue.orElseThrow());
+                        }
+                    }
+                    collectStatements(function.body());
+                }
+                case ClassPass ignored -> {
+                }
+            }
+        }
+        BindingReference declaration = referencesByNode.get(classDefinition.name());
+        if (declaration != null) {
+            classesBySymbolId.put(declaration.symbolId(), classDefinition);
+        }
+        for (Scope scope : resolution.scopes()) {
+            if (scope.isClass() && scope.function().orElse(null) == classDefinition.classBody()) {
+                scopesByClass.put(classDefinition, scope);
+                break;
+            }
+        }
+    }
+
     private void collectExpression(Expression expression) throws CompilationException {
         switch (expression) {
             case Literal literal -> {
@@ -240,6 +303,19 @@ final class CompilerEngine {
                 for (Expression argument : call.arguments()) {
                     collectExpression(argument);
                 }
+                for (KeywordArgument keyword : call.keywords()) {
+                    collectName(keyword.name());
+                    collectExpression(keyword.value());
+                    keywordCalls = true;
+                }
+                if (call.positionalExpansion().isPresent()) {
+                    collectExpression(call.positionalExpansion().orElseThrow());
+                    keywordCalls = true;
+                }
+                if (call.keywordExpansion().isPresent()) {
+                    collectExpression(call.keywordExpansion().orElseThrow());
+                    keywordCalls = true;
+                }
             }
             case AttributeAccess access -> {
                 collectExpression(access.object());
@@ -263,6 +339,8 @@ final class CompilerEngine {
             case LambdaExpression lambda -> {
                 collectName(lambda.definition().name());
                 collectStatements(lambda.definition().body());
+            }
+            case SuperExpression ignored -> {
             }
             default -> throw error(CompilationDiagnosticCodes.UNSUPPORTED_AST, expression.location(),
                     "Unsupported expression for compilation: " + expression.getClass().getSimpleName() + ".");
@@ -408,8 +486,8 @@ final class CompilerEngine {
     }
 
     private void createPlans() throws CompilationException {
-        List<Scope> functionScopes = resolution.scopes().stream().filter(Scope::isFunction).toList();
-        if (functionScopes.size() + 1L > limits.maxFunctions()) {
+        List<Scope> executableScopes = resolution.scopes().stream().filter(Scope::isExecutable).toList();
+        if (executableScopes.size() + 1L > limits.maxFunctions()) {
             throw error(CompilationDiagnosticCodes.COMPILATION_LIMIT, program.location(),
                     "Function table exceeds the configured limit.");
         }
@@ -417,13 +495,28 @@ final class CompilerEngine {
         allPlans.add(modulePlan);
         plansByScope.put(modulePlan.scope.id(), modulePlan);
         int nextFunction = 1;
-        for (Scope scope : functionScopes) {
+        for (Scope scope : executableScopes) {
             FunctionDefinition definition = scope.function().orElseThrow(
-                    () -> new IllegalStateException("Function scope has no definition"));
+                    () -> new IllegalStateException("Executable scope has no definition"));
             FunctionPlan plan = new FunctionPlan(nextFunction++, scope, definition, 0, limits);
             allPlans.add(plan);
             plansByScope.put(scope.id(), plan);
             plansByDefinition.put(definition, plan);
+            if (scope.isClass()) {
+                ClassDefinition classDefinition = null;
+                for (Map.Entry<ClassDefinition, Scope> entry : scopesByClass.entrySet()) {
+                    if (entry.getValue() == scope) {
+                        classDefinition = entry.getKey();
+                        break;
+                    }
+                }
+                if (classDefinition == null) {
+                    throw error(CompilationDiagnosticCodes.INVALID_BINDING, scope.location(),
+                            "Class scope has no class definition.");
+                }
+                plansByClass.put(classDefinition, plan);
+                classPlans.add(new ClassPlan(classPlans.size(), classDefinition, plan));
+            }
         }
         for (int index = 1; index < allPlans.size(); index++) {
             FunctionPlan plan = allPlans.get(index);
@@ -434,31 +527,69 @@ final class CompilerEngine {
             Scope parent = resolution.scope(plan.scope.parentId().getAsInt());
             FunctionPlan parentPlan = plansByScope.get(parent.id());
             if (parentPlan == null) {
-                throw error(CompilationDiagnosticCodes.INVALID_BINDING, plan.definition.location(),
-                        "Function parent is not a module or function scope.");
+                if (parent.isClass() && parent.parentId().isPresent()) {
+                    parent = resolution.scope(parent.parentId().getAsInt());
+                    parentPlan = plansByScope.get(parent.id());
+                }
+                if (parentPlan == null) {
+                    throw error(CompilationDiagnosticCodes.INVALID_BINDING, plan.definition.location(),
+                            "Function parent is not a module, function, or class scope.");
+                }
             }
             plan.parentFunctionId = parentPlan.functionId;
             int depth = 0;
-            Scope current = plan.scope;
-            while (current.isFunction()) {
-                depth++;
+            FunctionPlan current = plan;
+            while (current.functionId > 0) {
+                FunctionPlan next = allPlans.get(current.parentFunctionId);
+                if (next == null) {
+                    throw error(CompilationDiagnosticCodes.INVALID_BINDING, plan.definition.location(),
+                            "Function parent chain is incomplete.");
+                }
+                if (classPlan(next) == null) {
+                    depth++;
+                }
                 if (depth > limits.maxFunctionParentDepth()) {
                     throw error(CompilationDiagnosticCodes.COMPILATION_LIMIT, plan.definition.location(),
                             "Function parent depth exceeds the configured limit.");
                 }
-                if (current.parentId().isEmpty()) {
-                    throw error(CompilationDiagnosticCodes.INVALID_BINDING, plan.definition.location(),
-                            "Function parent chain is incomplete.");
-                }
-                current = resolution.scope(current.parentId().getAsInt());
+                current = next;
             }
+        }
+        int nextMember = 0;
+        for (ClassPlan classPlan : classPlans) {
+            classPlan.firstMemberIndex = nextMember;
+            int fields = 0;
+            int attributes = 0;
+            for (ClassItem item : classPlan.definition.items()) {
+                switch (item) {
+                    case FieldDeclaration field -> {
+                        fieldMemberIds.put(field, nextMember);
+                        nextMember++;
+                        fields++;
+                    }
+                    case ClassAttribute attribute -> {
+                        attributeMemberIds.put(attribute, nextMember);
+                        nextMember++;
+                        attributes++;
+                    }
+                    case MethodDefinition method -> {
+                        methodMemberIds.put(method, nextMember);
+                        nextMember++;
+                    }
+                    case ClassPass ignored -> {
+                    }
+                }
+            }
+            classPlan.memberCount = nextMember - classPlan.firstMemberIndex;
+            classPlan.fieldCount = fields;
+            classPlan.classAttributeCount = attributes;
         }
     }
 
     private void buildLocalMetadata() throws CompilationException {
         for (int index = 1; index < allPlans.size(); index++) {
             FunctionPlan plan = allPlans.get(index);
-            List<Symbol> symbols = plan.scope.localSymbols();
+            List<Symbol> symbols = plan.scope.isClass() ? List.of() : plan.scope.localSymbols();
             int parameterCount = plan.definition.parameters().size();
             if (parameterCount > symbols.size() || parameterCount > limits.maxParameters()
                     || symbols.size() > limits.maxSlots()) {
@@ -502,14 +633,17 @@ final class CompilerEngine {
                             "Free variable does not have a declaring function.");
                 }
                 int depth = 0;
-                Scope current = plan.scope;
-                while (current.id() != declaringScope.id()) {
-                    if (current.parentId().isEmpty()) {
+                FunctionPlan current = plan;
+                while (current.functionId != declaring.functionId) {
+                    if (current.parentFunctionId < 0 || current.parentFunctionId >= allPlans.size()) {
                         throw error(CompilationDiagnosticCodes.INVALID_BINDING, plan.definition.location(),
                                 "Free-variable parent chain is incomplete.");
                     }
-                    current = resolution.scope(current.parentId().getAsInt());
-                    depth++;
+                    FunctionPlan next = allPlans.get(current.parentFunctionId);
+                    if (classPlan(next) == null) {
+                        depth++;
+                    }
+                    current = next;
                     if (depth > limits.maxFunctionParentDepth()) {
                         throw error(CompilationDiagnosticCodes.COMPILATION_LIMIT, plan.definition.location(),
                                 "Free-variable depth exceeds the configured limit.");
@@ -566,7 +700,8 @@ final class CompilerEngine {
     }
 
     private void checkOptions() throws CompilationException {
-        int requiredSections = hasGeneratorFunctions() ? 8 : 6;
+        int requiredSections = hasGeneratorFunctions() || hasExtendedFunctions() || keywordCalls
+                || !classPlans.isEmpty() ? 8 : 6;
         if (limits.maxSections() < requiredSections || options.recursionLimit() > limits.maxRecursionDeclaration()
                 || options.recursionLimit() > limits.maxCallDepth()) {
             throw error(CompilationDiagnosticCodes.COMPILATION_LIMIT, program.location(),
@@ -587,9 +722,14 @@ final class CompilerEngine {
                 emitStatements(program.statements(), plan, loops);
                 plan.emitter.emit(PbcOpcode.HALT, program.location());
             } else {
-                emitStatements(plan.definition.body(), plan, loops);
-                plan.emitter.emit(PbcOpcode.LOAD_NONE, plan.definition.location());
-                plan.emitter.emit(PbcOpcode.RETURN, plan.definition.location());
+                ClassPlan classPlan = classPlan(plan);
+                if (classPlan != null) {
+                    emitClassBody(classPlan, plan);
+                } else {
+                    emitStatements(plan.definition.body(), plan, loops);
+                    plan.emitter.emit(PbcOpcode.LOAD_NONE, plan.definition.location());
+                    plan.emitter.emit(PbcOpcode.RETURN, plan.definition.location());
+                }
             }
             plan.relocated = plan.emitter.relocate();
             if (plan.functionId > 0 && plan.definition.generator()) {
@@ -603,6 +743,71 @@ final class CompilerEngine {
                 }
             }
         }
+    }
+
+    private int defaultCount(FunctionDefinition function) {
+        int count = 0;
+        for (Optional<Expression> defaultValue : function.defaults()) {
+            if (defaultValue.isPresent()) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private void emitDefaults(FunctionDefinition function, FunctionPlan plan) throws CompilationException {
+        for (Optional<Expression> defaultValue : function.defaults()) {
+            if (defaultValue.isPresent()) {
+                emitExpression(defaultValue.orElseThrow(), plan);
+            }
+        }
+    }
+
+    private ClassPlan classPlan(FunctionPlan plan) {
+        for (ClassPlan candidate : classPlans) {
+            if (candidate.function == plan) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    private ClassPlan classPlan(ClassDefinition definition) {
+        if (definition == null) {
+            return null;
+        }
+        for (ClassPlan candidate : classPlans) {
+            if (candidate.definition == definition) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    private void emitClassBody(ClassPlan classPlan, FunctionPlan plan) throws CompilationException {
+        plan.emitter.entryStackHeight(1);
+        plan.emitter.emit(PbcOpcode.BUILD_CLASS, classPlan.classId, classPlan.definition.location());
+        for (ClassItem item : classPlan.definition.items()) {
+            switch (item) {
+                case ClassAttribute attribute -> {
+                    emitExpression(attribute.value(), plan);
+                    plan.emitter.emit(PbcOpcode.STORE_CLASS_MEMBER, attributeMemberIds.get(attribute),
+                            attribute.location());
+                }
+                case MethodDefinition method -> {
+                    emitDefaults(method.function(), plan);
+                    plan.emitter.emitMakeMethod(methodMemberIds.get(method), defaultCount(method.function()),
+                            method.location());
+                    plan.emitter.emit(PbcOpcode.STORE_CLASS_MEMBER, methodMemberIds.get(method), method.location());
+                }
+                case FieldDeclaration field -> {
+                }
+                case ClassPass pass -> {
+                }
+            }
+        }
+        plan.emitter.emit(PbcOpcode.LOAD_CLASS, classPlan.definition.location());
+        plan.emitter.emit(PbcOpcode.RETURN, classPlan.definition.location());
     }
 
     private boolean containsGeneratorYield(FunctionPlan plan) {
@@ -656,8 +861,34 @@ final class CompilerEngine {
                     throw error(CompilationDiagnosticCodes.INVALID_BINDING, function.location(),
                             "Function has no valid PBC function identifier.");
                 }
-                emitter.emit(PbcOpcode.MAKE_FUNCTION, nested.functionId, function.location());
+                emitDefaults(function, plan);
+                emitter.emitMakeFunction(nested.functionId, defaultCount(function), function.location());
                 emitStore(function.name(), plan);
+            }
+            case ClassDefinition classDefinition -> {
+                FunctionPlan classFunction = plansByClass.get(classDefinition);
+                if (classFunction == null) {
+                    throw error(CompilationDiagnosticCodes.INVALID_BINDING, classDefinition.location(),
+                            "Class has no synthetic class-body function.");
+                }
+                emitter.emit(PbcOpcode.MAKE_FUNCTION, classFunction.functionId, classDefinition.location());
+                if (classDefinition.base().isPresent()) {
+                    emitExpression(classDefinition.base().orElseThrow(), plan);
+                } else {
+                    emitter.emit(PbcOpcode.LOAD_NONE, classDefinition.location());
+                }
+                emitter.emit(PbcOpcode.CALL, 1, classDefinition.location());
+                emitStore(classDefinition.name(), plan);
+            }
+            case AttributeAssignment assignment -> {
+                if (classPlans.isEmpty()) {
+                    throw error(CompilationDiagnosticCodes.UNSUPPORTED_AST, assignment.location(),
+                            "Attribute assignment requires an OOP language module.");
+                }
+                emitExpression(assignment.target().object(), plan);
+                emitExpression(assignment.value(), plan);
+                emitter.emit(PbcOpcode.STORE_OBJECT_ATTR, tables.nameIndex(assignment.target().attribute().name()),
+                        assignment.location());
             }
             case IfStatement ifStatement -> emitIf(ifStatement, plan, loops);
             case WhileStatement whileStatement -> emitWhile(whileStatement, plan, loops);
@@ -901,20 +1132,12 @@ final class CompilerEngine {
                     case GREATER_EQUAL -> PbcOpcode.COMPARE_GE;
                 }, comparison.location());
             }
-            case FunctionCall call -> {
-                if (call.arguments().size() > limits.maxCallArguments() || call.arguments().size() > 0xFFFF) {
-                    throw error(CompilationDiagnosticCodes.COMPILATION_LIMIT, call.location(),
-                            "Call argument limit exceeded.");
-                }
-                emitExpression(call.callee(), plan);
-                for (Expression argument : call.arguments()) {
-                    emitExpression(argument, plan);
-                }
-                emitter.emit(PbcOpcode.CALL, call.arguments().size(), call.location());
-            }
+            case FunctionCall call -> emitCall(call, plan);
             case AttributeAccess access -> {
                 emitExpression(access.object(), plan);
-                emitter.emit(PbcOpcode.LOAD_ATTR, tables.nameIndex(access.attribute().name()), access.location());
+                emitter.emit(!classPlans.isEmpty() && !isDeviceAttribute(access)
+                        ? PbcOpcode.LOAD_OBJECT_ATTR : PbcOpcode.LOAD_ATTR,
+                        tables.nameIndex(access.attribute().name()), access.location());
             }
             case ListLiteral list -> {
                 int count = list.elements().size();
@@ -950,11 +1173,60 @@ final class CompilerEngine {
                     throw error(CompilationDiagnosticCodes.INVALID_BINDING, lambda.location(),
                             "Lambda has no valid PBC function identifier.");
                 }
-                emitter.emit(PbcOpcode.MAKE_FUNCTION, lambdaPlan.functionId, lambda.location());
+                emitDefaults(lambda.definition(), plan);
+                emitter.emitMakeFunction(lambdaPlan.functionId, defaultCount(lambda.definition()), lambda.location());
             }
+            case SuperExpression superExpression -> emitter.emit(PbcOpcode.LOAD_SUPER, superExpression.location());
             default -> throw error(CompilationDiagnosticCodes.UNSUPPORTED_AST, expression.location(),
                     "Unsupported expression for compilation: " + expression.getClass().getSimpleName() + ".");
         }
+    }
+
+    private void emitCall(FunctionCall call, FunctionPlan plan) throws CompilationException {
+        int total = call.arguments().size() + call.keywords().size()
+                + (call.positionalExpansion().isPresent() ? 1 : 0)
+                + (call.keywordExpansion().isPresent() ? 1 : 0);
+        if (total > limits.maxCallArguments() || total > 0xFFFF) {
+            throw error(CompilationDiagnosticCodes.COMPILATION_LIMIT, call.location(),
+                    "Call argument limit exceeded.");
+        }
+        InstructionEmitter emitter = plan.emitter;
+        emitExpression(call.callee(), plan);
+        for (Expression argument : call.arguments()) {
+            emitExpression(argument, plan);
+        }
+        if (call.positionalExpansion().isPresent()) {
+            emitExpression(call.positionalExpansion().orElseThrow(), plan);
+        }
+        for (KeywordArgument keyword : call.keywords()) {
+            emitExpression(keyword.value(), plan);
+        }
+        if (call.keywordExpansion().isPresent()) {
+            emitExpression(call.keywordExpansion().orElseThrow(), plan);
+        }
+        if (call.keywords().isEmpty() && call.positionalExpansion().isEmpty()
+                && call.keywordExpansion().isEmpty()) {
+            emitter.emit(PbcOpcode.CALL, call.arguments().size(), call.location());
+            return;
+        }
+        List<Long> names = new ArrayList<>();
+        for (KeywordArgument keyword : call.keywords()) {
+            names.add((long) tables.nameIndex(keyword.name().name()));
+        }
+        int flags = (call.positionalExpansion().isPresent() ? PbcModule.CALL_EXPAND_POSITIONAL : 0)
+                | (call.keywordExpansion().isPresent() ? PbcModule.CALL_EXPAND_KEYWORD : 0);
+        int descriptor = callDescriptors.size();
+        callDescriptors.add(new PbcModule.CallDescriptor(flags, call.arguments().size(), call.keywords().size(), 0,
+                names));
+        emitter.emitCallV2(descriptor, total, call.location());
+    }
+
+    private boolean isDeviceAttribute(AttributeAccess access) {
+        Expression current = access.object();
+        while (current instanceof AttributeAccess nested) {
+            current = nested.object();
+        }
+        return current instanceof Name name && name.name().equals("powerup");
     }
 
     private void emitBinary(BinaryExpression binary, FunctionPlan plan) throws CompilationException {
@@ -990,6 +1262,11 @@ final class CompilerEngine {
             throw error(CompilationDiagnosticCodes.INVALID_BINDING, name.location(),
                     "Name is not used as a read reference.");
         }
+        if (reference.category() == AccessCategory.CLASS_MEMBER) {
+            plan.emitter.emit(PbcOpcode.LOAD_CLASS, name.location());
+            plan.emitter.emit(PbcOpcode.LOAD_OBJECT_ATTR, tables.nameIndex(name.name()), name.location());
+            return;
+        }
         long slot = switch (reference.category()) {
             case LOCAL -> required(plan.localBySymbol.get(reference.symbolId()), name,
                     "Local slot is missing");
@@ -1001,6 +1278,7 @@ final class CompilerEngine {
                     "Global slot is missing");
             case BUILTIN -> required(modulePlan.builtinBySymbol.get(reference.symbolId()), name,
                     "Built-in slot is missing");
+            case CLASS_MEMBER -> 0;
         };
         PbcOpcode opcode = switch (reference.category()) {
             case LOCAL -> PbcOpcode.LOAD_LOCAL;
@@ -1008,6 +1286,7 @@ final class CompilerEngine {
             case FREE -> PbcOpcode.LOAD_FREE;
             case GLOBAL -> PbcOpcode.LOAD_GLOBAL;
             case BUILTIN -> PbcOpcode.LOAD_BUILTIN;
+            case CLASS_MEMBER -> PbcOpcode.LOAD_CLASS;
         };
         plan.emitter.emit(opcode, slot, name.location());
     }
@@ -1093,53 +1372,105 @@ final class CompilerEngine {
                         exception.protectedStart() + codeOffset, exception.protectedLength(),
                         exception.handlerOffset() + codeOffset,
                         exception.cleanupOffset() == NO_OFFSET ? NO_OFFSET : exception.cleanupOffset() + codeOffset,
-                        exception.exceptionNameIndex(), 0));
+                        exception.exceptionNameIndex, 0));
             }
             featureFlags |= function.resourceFlags();
             codeOffset += function.code().length;
         }
 
-        boolean v2 = hasGeneratorFunctions();
+        boolean extended = hasExtendedFunctions();
+        boolean v2 = hasGeneratorFunctions() || extended || keywordCalls || !classPlans.isEmpty();
+        boolean oop = !classPlans.isEmpty();
         List<PbcModule.FunctionSignature> signatures = new ArrayList<>();
         if (v2) {
             for (FunctionPlan plan : allPlans) {
-                signatures.add(PbcModule.FunctionSignature.legacy(
-                        plan.functionId == 0 ? 0 : plan.definition.parameters().size()));
+                signatures.add(signatureForPlan(plan));
+            }
+        }
+        List<PbcModule.ClassRecord> classes = new ArrayList<>();
+        List<PbcModule.MemberRecord> members = new ArrayList<>();
+        if (oop) {
+            for (ClassPlan classPlan : classPlans) {
+                classes.add(new PbcModule.ClassRecord(tables.nameIndex(classPlan.definition.name().name()),
+                        baseClassId(classPlan), classPlan.function.functionId, classPlan.firstMemberIndex,
+                        classPlan.memberCount, classPlan.fieldCount, classPlan.classAttributeCount, 0));
+                int fieldSlot = 0;
+                int attributeSlot = 0;
+                for (ClassItem item : classPlan.definition.items()) {
+                    switch (item) {
+                        case FieldDeclaration field -> members.add(new PbcModule.MemberRecord(
+                                tables.nameIndex(field.name().name()), visibility(field.visibility()),
+                                PbcModule.MEMBER_FIELD, PbcModule.NO_FUNCTION, fieldSlot++, 0));
+                        case ClassAttribute attribute -> members.add(new PbcModule.MemberRecord(
+                                tables.nameIndex(attribute.name().name()), visibility(attribute.visibility()),
+                                PbcModule.MEMBER_CLASS_ATTRIBUTE, PbcModule.NO_FUNCTION, attributeSlot++, 0));
+                        case MethodDefinition method -> {
+                            FunctionPlan methodPlan = plansByDefinition.get(method.function());
+                            if (methodPlan == null) {
+                                throw error(CompilationDiagnosticCodes.INVALID_BINDING, method.location(),
+                                        "Method has no function plan.");
+                            }
+                            int kind = switch (method.kind()) {
+                                case INSTANCE -> PbcModule.MEMBER_INSTANCE_METHOD;
+                                case STATIC -> PbcModule.MEMBER_STATIC_METHOD;
+                                case PROPERTY_GETTER -> PbcModule.MEMBER_PROPERTY_GETTER;
+                                case PROPERTY_SETTER -> PbcModule.MEMBER_PROPERTY_SETTER;
+                            };
+                            members.add(new PbcModule.MemberRecord(tables.nameIndex(method.function().name().name()),
+                                    visibility(method.visibility()), kind, methodPlan.functionId,
+                                    PbcModule.NO_SLOT, 0));
+                        }
+                        case ClassPass ignored -> {
+                        }
+                    }
+                }
             }
         }
         long constantSize = tables.constantPayloadSize();
         long nameSize = tables.namePayloadSize();
         long functionSize = functionPayloadSize(functions);
         long exceptionSize = totalExceptions * 28;
-        long signatureSize = v2 ? 8L * signatures.size() : 0;
-        int sectionCount = v2 ? 8 : 6;
+        long signatureSize = v2 ? signaturePayloadSize(signatures) : 0;
+        long callDescriptorSize = v2 ? callDescriptorPayloadSize(callDescriptors) : 0;
+        long oopSize = oop ? 12L + 32L * classes.size() + 24L * members.size() : 0;
+        int sectionCount = 6 + (v2 ? 2 : 0) + (oop ? 1 : 0);
         long headerSize = 32L + 20L * sectionCount;
         long fileSize = headerSize + constantSize + nameSize + functionSize + exceptionSize + totalCodeSize
-                + signatureSize + 8;
+                + signatureSize + callDescriptorSize + oopSize + 8;
         if (constantSize > limits.maxSectionSize() || nameSize > limits.maxSectionSize()
                 || functionSize > limits.maxSectionSize() || exceptionSize > limits.maxSectionSize()
-                || signatureSize > limits.maxSectionSize() || fileSize > limits.maxFileSize()) {
+                || signatureSize > limits.maxSectionSize() || callDescriptorSize > limits.maxSectionSize()
+                || oopSize > limits.maxSectionSize()
+                || fileSize > limits.maxFileSize() || classes.size() > limits.maxFunctions()
+                || members.size() > limits.maxInstructions()) {
             throw error(CompilationDiagnosticCodes.COMPILATION_LIMIT, program.location(),
                     "PBC module exceeds a section or file-size limit.");
         }
-        long[] lengths = v2
-                ? new long[] {constantSize, nameSize, functionSize, 0, exceptionSize, totalCodeSize, signatureSize, 0}
-                : new long[] {constantSize, nameSize, functionSize, 0, exceptionSize, totalCodeSize};
-        long[] counts = v2
-                ? new long[] {tables.constants().size(), tables.names().size(), functions.size(), 0,
-                        exceptionRecords.size(), totalInstructions, signatures.size(), 0}
-                : new long[] {tables.constants().size(), tables.names().size(), functions.size(), 0,
-                        exceptionRecords.size(), totalInstructions};
+        List<Long> lengths = new ArrayList<>();
+        List<Long> counts = new ArrayList<>();
+        List<Integer> ids = new ArrayList<>();
+        lengths.add(constantSize); counts.add((long) tables.constants().size()); ids.add(1);
+        lengths.add(nameSize); counts.add((long) tables.names().size()); ids.add(2);
+        lengths.add(functionSize); counts.add((long) functions.size()); ids.add(3);
+        lengths.add(0L); counts.add(0L); ids.add(4);
+        lengths.add(exceptionSize); counts.add((long) exceptionRecords.size()); ids.add(5);
+        lengths.add(totalCodeSize); counts.add(totalInstructions); ids.add(6);
+        if (v2) {
+            lengths.add(signatureSize); counts.add((long) signatures.size()); ids.add(PbcModule.SECTION_SIGNATURES);
+            lengths.add(callDescriptorSize); counts.add((long) callDescriptors.size()); ids.add(PbcModule.SECTION_CALL_DESCRIPTORS);
+        }
+        if (oop) {
+            lengths.add(oopSize); counts.add((long) classes.size()); ids.add(PbcModule.SECTION_OOP);
+        }
         List<PbcModule.Section> sections = new ArrayList<>();
         long offset = headerSize;
         for (int index = 0; index < sectionCount; index++) {
-            int id = index < 6 ? index + 1 : index == 6 ? PbcModule.SECTION_SIGNATURES
-                    : PbcModule.SECTION_CALL_DESCRIPTORS;
-            sections.add(new PbcModule.Section(id, 1, offset, lengths[index], counts[index], 0));
-            offset += lengths[index];
+            sections.add(new PbcModule.Section(ids.get(index), 1, offset, lengths.get(index), counts.get(index), 0));
+            offset += lengths.get(index);
         }
         int formatVersion = v2 ? PbcModule.FORMAT_V2 : PbcModule.FORMAT_V1;
-        PbcModule.Header header = new PbcModule.Header(formatVersion, formatVersion, 0x0100, 0, featureFlags,
+        int languageVersion = oop ? PbcModule.LANGUAGE_OOP : formatVersion;
+        PbcModule.Header header = new PbcModule.Header(formatVersion, languageVersion, 0x0100, 0, featureFlags,
                 headerSize, sectionCount, 20, 0, 0);
         byte[] stream = new byte[Math.toIntExact(totalCodeSize)];
         int streamOffset = 0;
@@ -1149,10 +1480,111 @@ final class CompilerEngine {
         }
         if (v2) {
             return new PbcModule(header, fileSize, sections, tables.constants(), tables.names(), functions,
-                    List.of(), exceptionRecords, stream, totalInstructions, signatures, List.of());
+                    List.of(), exceptionRecords, stream, totalInstructions, Map.of(), signatures, callDescriptors, classes, members);
         }
         return new PbcModule(header, fileSize, sections, tables.constants(), tables.names(), functions,
                 List.of(), exceptionRecords, stream, totalInstructions);
+    }
+
+    private long baseClassId(ClassPlan classPlan) throws CompilationException {
+        if (classPlan.definition.base().isEmpty()) {
+            return PbcModule.NO_CLASS;
+        }
+        Expression base = classPlan.definition.base().orElseThrow();
+        if (!(base instanceof Name name)) {
+            throw error(CompilationDiagnosticCodes.UNSUPPORTED_AST, base.location(),
+                    "Class base expressions must name a previously defined class.");
+        }
+        BindingReference reference = referencesByNode.get(name);
+        ClassDefinition baseDefinition = reference == null ? null : classesBySymbolId.get(reference.symbolId());
+        ClassPlan basePlan = classPlan(baseDefinition);
+        if (basePlan == null || basePlan.classId >= classPlan.classId) {
+            throw error(CompilationDiagnosticCodes.INVALID_BINDING, name.location(),
+                    "Class base must be an earlier class definition.");
+        }
+        return basePlan.classId;
+    }
+
+    private int visibility(Visibility visibility) {
+        return switch (visibility) {
+            case PUBLIC -> 0;
+            case PROTECTED -> 1;
+            case PRIVATE -> 2;
+        };
+    }
+
+    private boolean hasExtendedFunctions() {
+        for (FunctionPlan plan : allPlans) {
+            if (plan.functionId > 0 && (defaultCount(plan.definition) > 0
+                    || hasExtendedParameters(plan.definition))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean hasExtendedParameters(FunctionDefinition function) {
+        for (ParameterKind kind : function.parameterKinds()) {
+            if (kind != ParameterKind.POSITIONAL_OR_KEYWORD) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private int positionalParameterCount(FunctionDefinition function) {
+        int count = 0;
+        for (ParameterKind kind : function.parameterKinds()) {
+            if (kind == ParameterKind.KEYWORD_ONLY || kind == ParameterKind.VARIADIC_KEYWORD) {
+                break;
+            }
+            count++;
+        }
+        return count;
+    }
+
+    private int parameterFlag(ParameterKind kind) {
+        return switch (kind) {
+            case POSITIONAL_OR_KEYWORD -> 0;
+            case POSITIONAL_ONLY -> PbcModule.PARAM_POSITIONAL_ONLY;
+            case KEYWORD_ONLY -> PbcModule.PARAM_KEYWORD_ONLY;
+            case VARIADIC_POSITIONAL -> PbcModule.PARAM_VARIADIC_POSITIONAL;
+            case VARIADIC_KEYWORD -> PbcModule.PARAM_VARIADIC_KEYWORD;
+        };
+    }
+
+    private PbcModule.FunctionSignature signatureForPlan(FunctionPlan plan) {
+        int positional = plan.functionId == 0 ? 0 : positionalParameterCount(plan.definition);
+        if (plan.functionId == 0 || defaultCount(plan.definition) == 0
+                && !hasExtendedParameters(plan.definition) && !keywordCalls) {
+            return PbcModule.FunctionSignature.legacy(positional);
+        }
+        List<Integer> flags = new ArrayList<>();
+        for (int index = 0; index < plan.definition.parameters().size(); index++) {
+            int flag = parameterFlag(plan.definition.parameterKinds().get(index));
+            if (plan.definition.defaults().get(index).isPresent()) {
+                flag |= PbcModule.PARAM_HAS_DEFAULT;
+            }
+            flags.add(flag);
+        }
+        int parameters = plan.definition.parameters().size();
+        return new PbcModule.FunctionSignature(PbcModule.SIGNATURE_EXTENDED, parameters, positional, 0, flags);
+    }
+
+    private long callDescriptorPayloadSize(List<PbcModule.CallDescriptor> descriptors) {
+        long size = 0;
+        for (PbcModule.CallDescriptor descriptor : descriptors) {
+            size += 8L + 4L * descriptor.keywordCount();
+        }
+        return size;
+    }
+
+    private long signaturePayloadSize(List<PbcModule.FunctionSignature> signatures) {
+        long size = 0;
+        for (PbcModule.FunctionSignature signature : signatures) {
+            size += 8L + (signature.extended() ? 2L * signature.declaredParameterCount() : 0);
+        }
+        return size;
     }
 
     private boolean hasGeneratorFunctions() {
@@ -1296,10 +1728,11 @@ final class CompilerEngine {
     private PbcModule.Function functionRecord(FunctionPlan plan, EncodedFunction encoded, long codeOffset)
             throws CompilationException {
         boolean module = plan.functionId == 0;
+        int positionalParameters = module ? 0 : positionalParameterCount(plan.definition);
         List<PbcModule.LocalSlot> localSlots = new ArrayList<>();
         for (int index = 0; index < plan.localSymbols.size(); index++) {
             Symbol symbol = plan.localSymbols.get(index);
-            int flags = (index < (module ? 0 : plan.definition.parameters().size()) ? 1 : 0)
+            int flags = (index < positionalParameters ? 1 : 0)
                     | (plan.cellBySymbol.containsKey(symbol.id()) ? 2 : 0);
             localSlots.add(new PbcModule.LocalSlot(tables.nameIndex(symbol.name()), flags));
         }
@@ -1325,7 +1758,7 @@ final class CompilerEngine {
         }
         long nameIndex = module ? NO_NAME : tables.nameIndex(plan.definition.name().name());
         return new PbcModule.Function(module ? 1 : 0, plan.parentFunctionId,
-                module ? 0 : plan.definition.parameters().size(), 0, nameIndex, codeOffset,
+                positionalParameters, 0, nameIndex, codeOffset,
                 encoded.code().length, localSlots.size(), cellSlots.size(), freeVariables.size(),
                 globalSlots.size(), builtinSlots.size(), encoded.maxStack(),
                 module ? 0 : options.recursionLimit(), encoded.resourceFlags(),
@@ -1394,6 +1827,22 @@ final class CompilerEngine {
 
     private record EncodedFunction(byte[] code, int instructionCount, long maxStack, long resourceFlags,
                                    List<EncodedException> exceptions, int exceptionStart) {
+    }
+
+    private static final class ClassPlan {
+        private final int classId;
+        private final ClassDefinition definition;
+        private final FunctionPlan function;
+        private int firstMemberIndex;
+        private int memberCount;
+        private int fieldCount;
+        private int classAttributeCount;
+
+        private ClassPlan(int classId, ClassDefinition definition, FunctionPlan function) {
+            this.classId = classId;
+            this.definition = definition;
+            this.function = function;
+        }
     }
 
     private static final class FunctionPlan {

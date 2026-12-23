@@ -9,8 +9,10 @@
 > ordinary source remains V1. Compiler-wide V2 emission for other features, V2
 > checkpoint restoration, and cross-module execution remain gated. The full
 > architecture and implementation boundary are in [pbc-v2-design.md](pbc-v2-design.md),
-> [pbc-v2-audit.md](pbc-v2-audit.md), and [generators.md](generators.md). The
-> Stage 4 OOP PBC proposal is **design only**; see [oop-pbc-v2.md](oop-pbc-v2.md).
+> [pbc-v2-audit.md](pbc-v2-audit.md), and [generators.md](generators.md). Stage 4
+> also implements the approved OOP V2 language minor, metadata section, and
+> opcode block; see [oop-pbc-v2.md](oop-pbc-v2.md). Ordinary source remains V1;
+> advanced function and OOP source select V2 per module.
 
 ---
 
@@ -115,10 +117,10 @@ rejects unavailable operations as `UNSUPPORTED_OPCODE`/`UNSUPPORTED_FEATURE`.
 - **Candidate v2 opcodes:**
   - Collections: implement existing `BUILD_LIST`…`BUILD_SLICE` (IDs reserved in
     v1.0; implementing them is a VM fix, not a format change).
-  - Objects: **Stage 4 DESIGN ONLY.** [oop-pbc-v2.md](oop-pbc-v2.md) proposes a
-    separate OOP instruction block and class metadata section under an explicit
-    V2 language minor. Existing `LOAD_ATTR` remains module/device-specific;
-    no `LOAD_METHOD`/`CALL_METHOD` or OOP opcode is implemented.
+  - Objects: **Stage 4 implemented.** [oop-pbc-v2.md](oop-pbc-v2.md) defines the
+    approved OOP instruction block `0x64`–`0x6A` and class metadata section
+    `0x0102` under `languageVersion = 0x0201`. Existing `LOAD_ATTR` remains
+    module/device-specific; no `LOAD_METHOD`/`CALL_METHOD` was added.
   - Generators: scheduler `YIELD` remains unchanged; the frontend/verifier
     reserves and verifies V2-only `YIELD_VALUE = 0x92` with `[value] -> []`.
     V1 rejects it. Source-compiled generator modules and verified V2 fixtures
@@ -156,8 +158,9 @@ rejects unavailable operations as `UNSUPPORTED_OPCODE`/`UNSUPPORTED_FEATURE`.
     signature-derived `MAKE_FUNCTION` stack effects;
   - call descriptor bounds, name references, expansion flags, and exact
     `CALL_V2` stack effects;
-  - proposed object/attribute opcode stack-effect and class-metadata rules
-    (Stage 4 design only; see [oop-pbc-v2.md](oop-pbc-v2.md) §7);
+  - object/attribute opcode stack-effect and class-metadata rules, including
+    direct method ownership and malformed metadata rejection (Stage 4;
+    see [oop-pbc-v2.md](oop-pbc-v2.md) §7);
   - generator opcode/version and module-boundary checks, post-yield stack heights,
     and terminal/control-flow validation; the runtime preserves verified exception
     regions at suspension. Full static suspended-cleanup-edge, persistent
@@ -172,12 +175,13 @@ rejects unavailable operations as `UNSUPPORTED_OPCODE`/`UNSUPPORTED_FEATURE`.
 - **v1.0 modules** continue to load and execute unchanged on a v2-capable VM
   (backward compatibility).
 - **Newly enabled V2 features** compile to v2 modules only after their explicit
-  compiler path is approved; generator-containing source now uses its implemented
-  V2 path, while other features remain gated.
+  compiler path is approved; generator, advanced-function, and OOP source paths
+  are implemented, while unrelated features remain gated.
 - **Conversion** v1.0 → v2 is an explicit tool step (re-emit with v2 header and
   any added sections); it is not automatic.
-- The Stage 4 OOP version/section/opcode proposal is not approved or implemented;
-  see [oop-pbc-v2.md](oop-pbc-v2.md) for its compatibility matrix and owner gates.
+- The Stage 4 OOP version/section/opcode profile is approved and implemented for
+  OOP modules; see [oop-pbc-v2.md](oop-pbc-v2.md) for its compatibility matrix
+  and deferred checkpoint/module gates.
 - See [migration-strategy.md](migration-strategy.md).
 
 ---
@@ -189,11 +193,12 @@ rejects unavailable operations as `UNSUPPORTED_OPCODE`/`UNSUPPORTED_FEATURE`.
 - V2 sections `0x0100` and `0x0101`, signature validation, reused
   `MAKE_FUNCTION`, `CALL_V2`, centralized binding, closure defaults, and GC
   retention are implemented and tested with V2 fixtures.
-- Compiler-wide V2 emission for non-generator features is not enabled; the
-  generator-containing source path is explicitly versioned. V2 checkpoint restore
-  is rejected; V2 sessions cannot be checkpointed under checkpoint version 1.
-  Foreign-module calls remain explicitly unavailable until a safe module loader
-  exists.
+- Compiler output remains V1 for the original subset. Generator-containing,
+  advanced-function, and OOP source paths explicitly select V2 when required;
+  this is not a compiler-wide migration of existing programs. V2 checkpoint
+  restore is rejected; V2 sessions cannot be checkpointed under checkpoint
+  version 1. Foreign-module calls remain explicitly unavailable until a safe
+  module loader exists.
 - L2.8 added adversarial container, signature, descriptor, call, GC, and
   checkpoint coverage and fixed the confirmed cleanup and diagnostic-precedence
   defects documented in [pbc-v2-audit.md](pbc-v2-audit.md).
@@ -208,7 +213,25 @@ rejects unavailable operations as `UNSUPPORTED_OPCODE`/`UNSUPPORTED_FEATURE`.
   restoration, cross-module execution, and compiler-wide V2 emission for other
   features remain gated. See [generators.md](generators.md) §7.
 
-## 4. Explicit non-goals for L0
+## 4. Stage 4 OOP V2 profile (implemented)
+
+- OOP uses `languageVersion = 0x0201`, conditional typed section `0x0102`, and
+  collision-audited opcodes `0x64`–`0x6A`: `BUILD_CLASS`, `LOAD_CLASS`,
+  `MAKE_METHOD`, `STORE_CLASS_MEMBER`, `LOAD_SUPER`, `LOAD_OBJECT_ATTR`, and
+  `STORE_OBJECT_ATTR`.
+- The existing `MAKE_FUNCTION` and `CALL`/`CALL_V2` instructions are reused;
+  no `MAKE_FUNCTION_V2` was added. Direct methods are lexically owned by their
+  synthetic class-body function, and capture analysis skips class frames.
+- The verifier validates class/member ownership, inheritance references,
+  signatures, attribute names, instruction boundaries, stack effects, and
+  malformed metadata before execution. V1 opcode meanings and V2 generator /
+  scheduler opcodes are unchanged.
+- Ordinary source remains V1. OOP and advanced function source select V2 only
+  for the containing module. V2 checkpoint restoration and cross-module OOP
+  execution remain unsupported and fail explicitly. See
+  [oop-pbc-v2.md](oop-pbc-v2.md) for the exact schemas.
+
+## 5. Explicit non-goals for L0
 
 - Do **not** modify PBC v1.0 opcode definitions or layout.
 - Do **not** change the compiler to emit v2 during L0.

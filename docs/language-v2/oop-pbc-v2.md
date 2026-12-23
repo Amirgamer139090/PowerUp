@@ -1,17 +1,17 @@
 # Language v2 — Stage 4 PBC V2 Evolution Proposal
 
-> **STATUS: DESIGN ONLY — NOT IMPLEMENTED AND NOT YET AN APPROVED FORMAT
-> ALLOCATION.** This document proposes an additive OOP semantic profile inside
-> the existing PBC V2 container. It does not modify the encoder, decoder,
-> verifier, opcode registry, compiler, or persisted data. Owner approval is
-> required before any ID is implemented. The approved L2.6/L2.7 architecture and
-> Stage 3 behavior remain the baseline; see [pbc-v2-design.md](pbc-v2-design.md).
+> **STATUS: IMPLEMENTED AS THE APPROVED PBC V2 OOP PROFILE.** The owner-approved
+> additive profile uses `languageVersion = 0x0201`, conditional typed section
+> `0x0102`, and collision-audited opcodes `0x64`–`0x6A`. Encoder, decoder,
+> verifier, compiler lowering, and VM execution are implemented; existing V1 and
+> V2 generator meanings are preserved. See [pbc-v2-design.md](pbc-v2-design.md)
+> for the container architecture.
 >
-> The central compatibility constraint is that current V2 rules treat section
-> IDs `>= 0x0102` as optional opaque extensions. The proposal therefore does
-> **not** silently assign `0x0102` a new meaning in existing V2 files. It uses an
-> explicitly supported OOP `languageVersion` minor and rejects that version in
-> older readers before any section payload is interpreted.
+> The compatibility rule is explicit version dispatch: OOP metadata is
+> interpreted only for the OOP language minor, unsupported versions fail before
+> payload interpretation, and persisted data is never silently rewritten. V2
+> checkpoint restoration remains rejected until a complete object-graph
+> checkpoint format is separately approved.
 
 ---
 
@@ -118,7 +118,7 @@ required.
 
 ---
 
-## 4. Proposed section `0x0102` — class metadata
+## 4. Section `0x0102` — class metadata
 
 ### 4.1 Directory rules
 
@@ -237,14 +237,14 @@ payload when the VM needs to interpret it.
 
 ---
 
-## 5. Proposed OOP opcode block
+## 5. OOP opcode block
 
 ### 5.1 Collision audit and allocation
 
 The following IDs are currently free in the audited opcode registry and form a
 contiguous block after `CALL_V2 = 0x63` and before `SETUP_EXCEPT = 0x70`:
 
-| Proposed opcode | ID | Operand | Valid profile |
+| OOP opcode | ID | Operand | Valid profile |
 |---|---:|---|---|
 | `BUILD_CLASS` | `0x64` | U32 class ID | V2 / language `0x0201` only |
 | `LOAD_CLASS` | `0x65` | None | V2 / language `0x0201` only |
@@ -254,10 +254,10 @@ contiguous block after `CALL_V2 = 0x63` and before `SETUP_EXCEPT = 0x70`:
 | `LOAD_OBJECT_ATTR` | `0x69` | U32 name-table index | V2 / language `0x0201` only |
 | `STORE_OBJECT_ATTR` | `0x6A` | U32 name-table index | V2 / language `0x0201` only |
 
-These are **candidate allocations**, not implemented opcodes. The collision
-audit must be repeated before implementation. V1 and language `0x0200` reject
-all seven IDs. Existing IDs, including `LOAD_ATTR = 0x81`, scheduler
-`YIELD = 0x90`, `HALT = 0x91`, and `YIELD_VALUE = 0x92`, are unchanged.
+These IDs passed the repository collision audit and are implemented only for
+V2 modules with language `0x0201`. V1 and language `0x0200` reject all seven
+IDs. Existing IDs, including `LOAD_ATTR = 0x81`, scheduler `YIELD = 0x90`,
+`HALT = 0x91`, and `YIELD_VALUE = 0x92`, are unchanged.
 
 ### 5.2 Why these instructions are necessary
 
@@ -312,7 +312,7 @@ caller stack headroom and the VM restores the exact stack on every exit path.
 
 ---
 
-## 6. Compiler lowering proposal
+## 6. Compiler lowering
 
 The normal compiler continues to emit V1 for programs that do not use OOP. An
 OOP-containing program selects the explicitly approved `0x0200`/`0x0201` path;
@@ -458,22 +458,23 @@ silently omit defaults, fields, captures, or suspended frames. See
 
 ---
 
-## 9. Owner approval points
+## 9. Approved implementation decisions
 
-Before implementation, the owner must explicitly approve or revise:
+The Stage 4 owner approved the design used by the implementation:
 
-1. `languageVersion = 0x0201` as an additive V2 semantic minor, or the alternative
-   new-format-major migration.
-2. Conditional typed section `0x0102` and its exact class/member schema.
-3. Candidate opcode IDs `0x64`–`0x6A` and their version restrictions.
-4. The class-frame instruction model and the decision not to overload
-   `LOAD_ATTR` or add `MAKE_FUNCTION_V2`/`LOAD_METHOD`/`CALL_METHOD`.
-5. Single inheritance only, declared-only fields, visibility rules, explicit
-   read-only `self`, direct-method `super()` with capturable proxies, and the
-   restricted initial class-body subset.
-6. Object equality/bound-method equality and the proposed resource limits.
-7. Continued checkpoint refusal and cross-module rejection until their separate
-   designs are approved.
+1. `languageVersion = 0x0201` is the additive V2 OOP semantic minor.
+2. Conditional typed section `0x0102` uses the documented class/member schema.
+3. Opcode IDs `0x64`–`0x6A` passed the repository collision audit.
+4. The class-frame model reuses `MAKE_FUNCTION`; no `MAKE_FUNCTION_V2`,
+   `LOAD_METHOD`, or `CALL_METHOD` was introduced, and `LOAD_ATTR` remains the
+   device/module path.
+5. Single inheritance, declared-only fields, visibility rules, explicit
+   read-only `self`, direct-method `super()` proxies, and the restricted
+   class-body subset are implemented.
+6. Identity/custom equality and bounded lookup/allocation behavior are
+   implemented with managed resource accounting.
+7. Checkpoint refusal and cross-module rejection remain until separate designs
+   are approved.
 
-Until those decisions are approved, this document is a design artifact only and
-no opcode or format allocation is considered implemented.
+These decisions are implementation constraints, not a request to reopen the
+approved architecture during routine hardening.

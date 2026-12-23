@@ -4,6 +4,7 @@ import dev.powerup.language.ast.Ast.*;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 
 public final class Validator {
     private static final String RETURN_OUTSIDE_FUNCTION = "RETURN_OUTSIDE_FUNCTION";
@@ -17,7 +18,10 @@ public final class Validator {
 
     public static ValidationResult validate(Program program) {
         Objects.requireNonNull(program, "program");
-        return new Scan().run(program);
+        ValidationResult result = new Scan().run(program);
+        List<ValidationDiagnostic> diagnostics = new ArrayList<>(result.diagnostics());
+        diagnostics.addAll(new OopScan().run(program));
+        return new ValidationResult(diagnostics);
     }
 
     private record Context(boolean inFunction, int loopDepth, boolean generator, boolean lambda) {
@@ -80,7 +84,26 @@ public final class Validator {
                                 "Continue statement is only valid inside a while or for loop.");
                     }
                 }
-                case FunctionDefinition function -> validateStatements(function.body(), context.functionContext(function));
+                case FunctionDefinition function -> {
+                    for (Optional<Expression> defaultValue : function.defaults()) {
+                        defaultValue.ifPresent(value -> validateExpression(value, context));
+                    }
+                    validateStatements(function.body(), context.functionContext(function));
+                }
+                case ClassDefinition classDefinition -> {
+                    classDefinition.base().ifPresent(base -> validateExpression(base, context));
+                    for (ClassItem item : classDefinition.items()) {
+                        if (item instanceof ClassAttribute attribute) {
+                            validateExpression(attribute.value(), context);
+                        } else if (item instanceof MethodDefinition method) {
+                            validateStatements(method.function().body(), context.functionContext(method.function()));
+                        }
+                    }
+                }
+                case AttributeAssignment assignment -> {
+                    validateExpression(assignment.target(), context);
+                    validateExpression(assignment.value(), context);
+                }
                 case IfStatement ifStatement -> {
                     validateExpression(ifStatement.condition(), context);
                     validateStatements(ifStatement.thenBody(), context);
@@ -140,6 +163,11 @@ public final class Validator {
                     for (Expression argument : call.arguments()) {
                         validateExpression(argument, context);
                     }
+                    for (KeywordArgument keyword : call.keywords()) {
+                        validateExpression(keyword.value(), context);
+                    }
+                    call.positionalExpansion().ifPresent(value -> validateExpression(value, context));
+                    call.keywordExpansion().ifPresent(value -> validateExpression(value, context));
                 }
                 case AttributeAccess access -> validateExpression(access.object(), context);
                 case ListLiteral list -> {
@@ -158,6 +186,8 @@ public final class Validator {
                     validateExpression(subscript.index(), context);
                 }
                 case LambdaExpression lambda -> validateStatements(lambda.definition().body(), context.lambdaContext());
+                case SuperExpression ignored -> {
+                }
             }
         }
 
@@ -165,4 +195,272 @@ public final class Validator {
             diagnostics.add(new ValidationDiagnostic(location, code, message));
         }
     }
+
+    private static final class OopScan {
+        private final List<ValidationDiagnostic> diagnostics = new ArrayList<>();
+
+        private record MemberUse(int kind, Visibility visibility, boolean propertyComplete) {
+        }
+
+        private record Context(ClassDefinition owner, MethodDefinition method, boolean directMethod, String self) {
+            private Context nested() {
+                return new Context(owner, null, false, self);
+            }
+
+            private Context classBody(ClassDefinition classDefinition) {
+                return new Context(classDefinition, null, false, null);
+            }
+
+            private Context method(ClassDefinition classDefinition, MethodDefinition method) {
+                return new Context(classDefinition, method, method.kind() != MethodKind.STATIC,
+                        method.kind() == MethodKind.STATIC ? null : "self");
+            }
+        }
+
+        private List<ValidationDiagnostic> run(Program program) {
+            scanStatements(program.statements(), new Context(null, null, false, null));
+            return diagnostics;
+        }
+
+        private void scanStatements(List<Statement> statements, Context context) {
+            for (Statement statement : statements) {
+                switch (statement) {
+                    case ClassDefinition classDefinition -> scanClass(classDefinition, context);
+                    case FunctionDefinition function -> {
+                        for (Optional<Expression> defaultValue : function.defaults()) {
+                            defaultValue.ifPresent(value -> scanExpression(value, context));
+                        }
+                        scanStatements(function.body(), context.nested());
+                    }
+                    case Assignment assignment -> {
+                        if (context.self != null && assignment.target().name().equals(context.self)) {
+                            report(assignment.target().location(), "READ_ONLY_SELF",
+                                    "The explicit self parameter is read-only.");
+                        }
+                        scanExpression(assignment.value(), context);
+                    }
+                    case AttributeAssignment assignment -> {
+                        if (assignment.target().object() instanceof SuperExpression) {
+                            report(assignment.location(), "SUPER_ATTRIBUTE_WRITE",
+                                    "super() proxies do not support attribute writes.");
+                        }
+                        scanExpression(assignment.target().object(), context);
+                        scanExpression(assignment.value(), context);
+                    }
+                    case SubscriptAssignment assignment -> {
+                        scanExpression(assignment.target(), context);
+                        scanExpression(assignment.value(), context);
+                    }
+                    case ExpressionStatement expression -> scanExpression(expression.expression(), context);
+                    case IfStatement ifStatement -> {
+                        scanExpression(ifStatement.condition(), context);
+                        scanStatements(ifStatement.thenBody(), context);
+                        for (ElifBranch branch : ifStatement.elifBranches()) {
+                            scanExpression(branch.condition(), context);
+                            scanStatements(branch.body(), context);
+                        }
+                        scanStatements(ifStatement.elseBody(), context);
+                    }
+                    case WhileStatement whileStatement -> {
+                        scanExpression(whileStatement.condition(), context);
+                        scanStatements(whileStatement.body(), context);
+                    }
+                    case ForStatement forStatement -> {
+                        scanExpression(forStatement.iterable(), context);
+                        scanStatements(forStatement.body(), context);
+                    }
+                    case TryStatement tryStatement -> {
+                        scanStatements(tryStatement.body(), context);
+                        for (ExceptClause handler : tryStatement.handlers()) {
+                            scanStatements(handler.body(), context);
+                        }
+                        scanStatements(tryStatement.elseBody(), context);
+                        scanStatements(tryStatement.finallyBody(), context);
+                    }
+                    case ReturnStatement returnStatement -> {
+                        if (context.directMethod && context.method != null
+                                && context.method.function().name().name().equals("__init__")
+                                && returnStatement.value().isPresent() && !isNone(returnStatement.value().orElseThrow())) {
+                            report(returnStatement.location(), "INVALID_CONSTRUCTOR_RETURN",
+                                    "__init__ may return only None.");
+                        }
+                        returnStatement.value().ifPresent(value -> scanExpression(value, context));
+                    }
+                    case YieldStatement yieldStatement -> yieldStatement.value()
+                            .ifPresent(value -> scanExpression(value, context));
+                    case RaiseStatement raiseStatement -> scanExpression(raiseStatement.value(), context);
+                    case BreakStatement breakStatement -> {
+                    }
+                    case ContinueStatement continueStatement -> {
+                    }
+                    case PassStatement passStatement -> {
+                    }
+                }
+            }
+        }
+
+        private void scanClass(ClassDefinition classDefinition, Context outer) {
+            classDefinition.base().ifPresent(base -> scanExpression(base, outer));
+            Context classContext = outer.classBody(classDefinition);
+            java.util.Map<String, MemberUse> seen = new java.util.HashMap<>();
+            int fields = 0;
+            boolean hasInitializer = false;
+            for (ClassItem item : classDefinition.items()) {
+                switch (item) {
+                    case FieldDeclaration field -> {
+                        fields++;
+                        checkDuplicate(seen, field.name(), -1, field.visibility(), field.location());
+                    }
+                    case ClassAttribute attribute -> {
+                        checkDuplicate(seen, attribute.name(), -2, attribute.visibility(), attribute.location());
+                        scanExpression(attribute.value(), classContext);
+                    }
+                    case MethodDefinition method -> {
+                        FunctionDefinition function = method.function();
+                        checkDuplicate(seen, function.name(), method.kind().ordinal() + 10, method.visibility(), method.location());
+                        validateMethod(classDefinition, method);
+                        for (Optional<Expression> defaultValue : function.defaults()) {
+                            defaultValue.ifPresent(value -> scanExpression(value, classContext));
+                        }
+                        if (function.name().name().equals("__init__")) {
+                            hasInitializer = true;
+                        }
+                        scanStatements(function.body(), classContext.method(classDefinition, method));
+                    }
+                    case ClassPass ignored -> {
+                    }
+                }
+            }
+            if (classDefinition.base().isEmpty() && fields > 0 && !hasInitializer) {
+                report(classDefinition.location(), "MISSING_CONSTRUCTOR",
+                        "A class with fields requires an __init__ method.");
+            }
+        }
+
+        private void checkDuplicate(java.util.Map<String, MemberUse> seen, Name name, int kind,
+                                    Visibility visibility, SourceLocation location) {
+            MemberUse previous = seen.get(name.name());
+            if (previous != null) {
+                boolean propertyPair = !previous.propertyComplete()
+                        && previous.visibility() == visibility
+                        && (previous.kind() == MethodKind.PROPERTY_GETTER.ordinal() + 10
+                        && kind == MethodKind.PROPERTY_SETTER.ordinal() + 10
+                        || previous.kind() == MethodKind.PROPERTY_SETTER.ordinal() + 10
+                        && kind == MethodKind.PROPERTY_GETTER.ordinal() + 10);
+                if (!propertyPair) {
+                    report(location, "DUPLICATE_CLASS_MEMBER", "Duplicate class member '" + name.name() + "'.");
+                    return;
+                }
+                seen.put(name.name(), new MemberUse(kind, visibility, true));
+                return;
+            }
+            seen.put(name.name(), new MemberUse(kind, visibility, false));
+        }
+
+        private void validateMethod(ClassDefinition classDefinition, MethodDefinition method) {
+            FunctionDefinition function = method.function();
+            List<Name> parameters = function.parameters();
+            boolean instance = method.kind() != MethodKind.STATIC;
+            if (instance && (parameters.isEmpty() || !parameters.get(0).name().equals("self"))) {
+                report(method.location(), "MISSING_SELF", "Instance methods require an explicit self parameter.");
+            }
+            if (!instance) {
+                for (Name parameter : parameters) {
+                    if (parameter.name().equals("self")) {
+                        report(parameter.location(), "STATIC_SELF", "Static methods cannot declare self.");
+                    }
+                }
+            }
+            boolean unsupportedSpecialParameter = function.parameterKinds().stream().anyMatch(kind ->
+                    kind == ParameterKind.KEYWORD_ONLY || kind == ParameterKind.VARIADIC_POSITIONAL
+                            || kind == ParameterKind.VARIADIC_KEYWORD);
+            boolean hasDefault = function.defaults().stream().anyMatch(Optional::isPresent);
+            if (method.kind() == MethodKind.PROPERTY_GETTER && (parameters.size() != 1 || unsupportedSpecialParameter
+                    || hasDefault)
+                    || method.kind() == MethodKind.PROPERTY_SETTER && (parameters.size() != 2
+                    || unsupportedSpecialParameter || hasDefault)) {
+                report(method.location(), "INVALID_PROPERTY_SIGNATURE", "Invalid property accessor signature.");
+            }
+            if (method.kind() == MethodKind.PROPERTY_SETTER && parameters.size() == 2
+                    && !parameters.get(1).name().equals("value")) {
+                report(parameters.get(1).location(), "INVALID_PROPERTY_SIGNATURE",
+                        "The property setter value parameter must be named value.");
+            }
+            if (function.name().name().equals("__init__")
+                    && (method.kind() != MethodKind.INSTANCE || method.visibility() != Visibility.PUBLIC
+                    || function.generator())) {
+                report(method.location(), "INVALID_CONSTRUCTOR", "__init__ must be a public non-generator instance method.");
+            }
+            if ((method.kind() == MethodKind.PROPERTY_GETTER || method.kind() == MethodKind.PROPERTY_SETTER)
+                    && function.generator()) {
+                report(method.location(), "GENERATOR_PROPERTY", "Property accessors cannot be generators.");
+            }
+            if (function.name().name().equals("__eq__")
+                    && (method.kind() != MethodKind.INSTANCE || method.visibility() != Visibility.PUBLIC
+                    || parameters.size() != 2 || unsupportedSpecialParameter || hasDefault)) {
+                report(method.location(), "INVALID_EQUALITY_SIGNATURE", "__eq__ must be public (self, other).");
+            }
+        }
+
+        private void scanExpression(Expression expression, Context context) {
+            switch (expression) {
+                case Literal literal -> {
+                }
+                case Name name -> {
+                }
+                case UnaryExpression unary -> scanExpression(unary.operand(), context);
+                case BinaryExpression binary -> {
+                    scanExpression(binary.left(), context);
+                    scanExpression(binary.right(), context);
+                }
+                case ComparisonExpression comparison -> {
+                    scanExpression(comparison.left(), context);
+                    scanExpression(comparison.right(), context);
+                }
+                case FunctionCall call -> {
+                    scanExpression(call.callee(), context);
+                    for (Expression argument : call.arguments()) {
+                        scanExpression(argument, context);
+                    }
+                    for (KeywordArgument keyword : call.keywords()) {
+                        scanExpression(keyword.value(), context);
+                    }
+                    call.positionalExpansion().ifPresent(value -> scanExpression(value, context));
+                    call.keywordExpansion().ifPresent(value -> scanExpression(value, context));
+                }
+                case AttributeAccess access -> scanExpression(access.object(), context);
+                case ListLiteral list -> {
+                    for (Expression element : list.elements()) {
+                        scanExpression(element, context);
+                    }
+                }
+                case DictLiteral dict -> {
+                    for (DictEntry entry : dict.entries()) {
+                        scanExpression(entry.key(), context);
+                        scanExpression(entry.value(), context);
+                    }
+                }
+                case Subscript subscript -> {
+                    scanExpression(subscript.object(), context);
+                    scanExpression(subscript.index(), context);
+                }
+                case LambdaExpression lambda -> scanStatements(lambda.definition().body(), context.nested());
+                case SuperExpression superExpression -> {
+                    if (!context.directMethod || context.method == null || context.method.kind() == MethodKind.STATIC) {
+                        report(superExpression.location(), "SUPER_OUTSIDE_METHOD",
+                                "super() is only valid directly inside an instance method.");
+                    }
+                }
+            }
+        }
+
+        private boolean isNone(Expression expression) {
+            return expression instanceof Literal literal && literal.kind() == LiteralKind.NONE;
+        }
+
+        private void report(SourceLocation location, String code, String message) {
+            diagnostics.add(new ValidationDiagnostic(location, code, message));
+        }
+    }
+
 }

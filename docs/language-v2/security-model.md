@@ -163,23 +163,26 @@ Any new host capability (e.g. a new device API, file access, network) must:
 
 ---
 
-## 6. Stage 4 OOP security proposal (DESIGN ONLY)
+## 6. Stage 4 OOP security (implemented invariants)
 
-The proposed object model must preserve the boundaries above. In particular:
+The implemented object model preserves the boundaries above:
 
-- caller class, method owner, class frame, and super start class come only from
-  verified metadata and closure/frame identity, never guest-controlled flags;
+- caller class, direct method owner, class frame, and super start class come
+  only from verified metadata and closure/frame identity, never guest-controlled
+  flags; direct methods must be lexically owned by their synthetic class body;
 - object attribute instructions use validated names, while class-member
-  initialization uses verified member IDs; raw slot writes and fake class
-  contexts are forbidden;
+  initialization uses verified member IDs; raw slot writes, early class
+  publication, scheduler yields in class frames, and fake contexts are rejected;
 - class/instance/bound-method/super-proxy values remain managed guest values,
   with no Java reflection, raw host object, or unrestricted callable path;
 - visibility is language encapsulation only and never grants a device
   capability; all `powerup.*` operations retain default-deny adapter checks;
+- malformed signatures, property/equality shapes, inheritance references, and
+  call descriptors fail verification before execution; constructor failures and
+  escaped partially initialized objects produce guest errors, not host leaks;
 - OOP/V2/suspended states remain checkpoint-ineligible until a separately
   versioned complete object-graph checkpoint design exists.
 
-The complete proposed invariants and resource rules are in
-[oop-runtime.md](oop-runtime.md) §9 and the adversarial matrix is in
-[oop-test-matrix.md](oop-test-matrix.md). No OOP security implementation is
-claimed by this update.
+The implemented invariants and resource rules are in [oop-runtime.md](oop-runtime.md)
+§9 and the adversarial matrix is in [oop-test-matrix.md](oop-test-matrix.md).
+Cross-module execution and OOP checkpoint restoration remain unsupported.

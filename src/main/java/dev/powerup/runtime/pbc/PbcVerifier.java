@@ -86,6 +86,8 @@ public final class PbcVerifier {
         private final Map<Long, PbcInstruction> instructionByOffset = new HashMap<>();
         private final Map<CaptureKey, PbcModule.FreeVariable> freeByFunctionAndName = new HashMap<>();
         private final Map<CaptureKey, Integer> declaringByFunctionAndName = new HashMap<>();
+        private final Map<Integer, Integer> classByFunction = new HashMap<>();
+        private final Map<Integer, Integer> methodOwners = new HashMap<>();
         private boolean[] nameValid;
         private boolean[] constantValid;
         private boolean decodeComplete;
@@ -113,6 +115,7 @@ public final class PbcVerifier {
             exceptionStructureValid &= diagnostics.size() == exceptionDiagnosticStart;
             decodeInstructions();
             deriveGeneratorFunctions();
+            validateOopMetadata();
             validateInstructionReferences();
             exceptionDiagnosticStart = diagnostics.size();
             validateExceptionControlFlow();
@@ -127,7 +130,8 @@ public final class PbcVerifier {
 
         private void deriveGeneratorFunctions() {
             if (module.header().formatVersion() != PbcModule.FORMAT_V2
-                    || module.header().languageVersion() != PbcModule.FORMAT_V2) {
+                    || module.header().languageVersion() != PbcModule.FORMAT_V2
+                    && module.header().languageVersion() != PbcModule.LANGUAGE_OOP) {
                 return;
             }
             for (PbcInstruction instruction : instructions) {
@@ -145,7 +149,8 @@ public final class PbcVerifier {
             }
             if (header.formatVersion() == PbcModule.FORMAT_V1 && header.languageVersion() != PbcModule.FORMAT_V1
                     || v2 && header.languageVersion() != PbcModule.FORMAT_V1
-                    && header.languageVersion() != PbcModule.FORMAT_V2) {
+                    && header.languageVersion() != PbcModule.FORMAT_V2
+                    && header.languageVersion() != PbcModule.LANGUAGE_OOP) {
                 report(PbcDiagnosticCodes.VERSION_UNSUPPORTED, "Unsupported language version", NO_FUNCTION, -1);
             }
             if (header.compilerVersion() <= 0 || header.compilerVersion() > 0xFFFF || header.reserved16() != 0
@@ -172,6 +177,7 @@ public final class PbcVerifier {
 
         private void validateSections(PbcModule.Header header) {
             boolean v2 = header.formatVersion() == PbcModule.FORMAT_V2;
+            boolean oop = v2 && header.languageVersion() == PbcModule.LANGUAGE_OOP;
             Map<Integer, PbcModule.Section> byId = new HashMap<>();
             int optionalExtensions = 0;
             long footerOffset = module.fileSize() >= 8 ? module.fileSize() - 8 : -1;
@@ -206,6 +212,11 @@ public final class PbcVerifier {
                         || section.id() == PbcModule.SECTION_CALL_DESCRIPTORS)) {
                     if (section.flags() != 1) {
                         report(PbcDiagnosticCodes.SECTION_INVALID, "Required V2 section is not mandatory", NO_FUNCTION,
+                                section.offset());
+                    }
+                } else if (section.id() == PbcModule.SECTION_OOP && oop && section.flags() == 1) {
+                    if (section.elementCount() > limits.maxFunctions()) {
+                        report(PbcDiagnosticCodes.COUNT_LIMIT, "Too many OOP class records", NO_FUNCTION,
                                 section.offset());
                     }
                 } else if (section.id() >= 0x0100) {
@@ -310,6 +321,20 @@ public final class PbcVerifier {
                 checkSectionCount(PbcModule.SECTION_SIGNATURES, module.signatures().size());
                 checkSectionCount(PbcModule.SECTION_CALL_DESCRIPTORS, module.callDescriptors().size());
             }
+            if (oop) {
+                PbcModule.Section section = byId.get(PbcModule.SECTION_OOP);
+                if (section != null && section.flags() == 1) {
+                    long expectedLength = expectedSectionLength(PbcModule.SECTION_OOP);
+                    if (expectedLength < 0 || section.length() != expectedLength) {
+                        report(PbcDiagnosticCodes.SECTION_INVALID,
+                                "OOP section payload length does not match its records", NO_FUNCTION, section.offset());
+                    }
+                    checkSectionCount(PbcModule.SECTION_OOP, module.classes().size());
+                } else if (section != null && (!module.classes().isEmpty() || !module.members().isEmpty())) {
+                    report(PbcDiagnosticCodes.SECTION_INVALID,
+                            "OOP metadata requires a typed section", NO_FUNCTION, section.offset());
+                }
+            }
             checkSectionCount(1, module.constants().size());
             checkSectionCount(2, module.names().size());
             checkSectionCount(3, module.functions().size());
@@ -407,6 +432,17 @@ public final class PbcVerifier {
                         if (recordSize < 0 || (total = saturatedAdd(total, recordSize)) < 0) {
                             return -1;
                         }
+                    }
+                }
+                case PbcModule.SECTION_OOP -> {
+                    if (module.header().languageVersion() != PbcModule.LANGUAGE_OOP) {
+                        return -1;
+                    }
+                    total = 12;
+                    total = saturatedAdd(total, saturatedMultiply(module.classes().size(), 32));
+                    total = saturatedAdd(total, saturatedMultiply(module.members().size(), 24));
+                    if (total < 0) {
+                        return -1;
                     }
                 }
                 default -> {
@@ -699,6 +735,351 @@ public final class PbcVerifier {
             }
         }
 
+        private void validateOopMetadata() {
+            boolean oop = module.header().formatVersion() == PbcModule.FORMAT_V2
+                    && module.header().languageVersion() == PbcModule.LANGUAGE_OOP;
+            if (!oop) {
+                if (!module.classes().isEmpty() || !module.members().isEmpty()) {
+                    invalidateOop(PbcDiagnosticCodes.FEATURE_UNSUPPORTED,
+                            "OOP metadata requires language version 0x0201", NO_FUNCTION, -1);
+                }
+                return;
+            }
+            classByFunction.clear();
+            methodOwners.clear();
+            if (module.classes().size() > limits.maxFunctions() || module.members().size() > limits.maxInstructions()) {
+                invalidateOop(PbcDiagnosticCodes.COUNT_LIMIT, "OOP metadata exceeds the configured limits", NO_FUNCTION, -1);
+                return;
+            }
+            int[] depths = new int[module.classes().size()];
+            int[] flattenedFields = new int[module.classes().size()];
+            int expectedMember = 0;
+            Set<Integer> classFunctions = new HashSet<>();
+            Set<Integer> methodFunctions = new HashSet<>();
+            for (int classId = 0; classId < module.classes().size(); classId++) {
+                PbcModule.ClassRecord classRecord = module.classes().get(classId);
+                if (classRecord == null) {
+                    invalidateOop(PbcDiagnosticCodes.SECTION_INVALID, "Missing class record", NO_FUNCTION, classId);
+                    continue;
+                }
+                long functionId = classRecord.classFunctionId();
+                boolean valid = classRecord.reserved() == 0 && indexValid(classRecord.nameIndex(), module.names().size())
+                        && functionId > 0 && functionId < module.functions().size()
+                        && classRecord.firstMemberIndex() == expectedMember
+                        && classRecord.memberCount() >= 0
+                        && classRecord.firstMemberIndex() + classRecord.memberCount() <= module.members().size()
+                        && classRecord.fieldCount() >= 0 && classRecord.fieldCount() <= limits.maxSlots()
+                        && classRecord.classAttributeCount() >= 0 && classRecord.classAttributeCount() <= limits.maxSlots()
+                        && (classRecord.baseClassId() == PbcModule.NO_CLASS
+                        || classRecord.baseClassId() <= Integer.MAX_VALUE);
+                if (!valid) {
+                    invalidateOop(PbcDiagnosticCodes.SECTION_INVALID, "Invalid class record or member range", classId,
+                            classRecord.classFunctionId());
+                    continue;
+                }
+                PbcModule.Function classFunction = module.functions().get((int) functionId);
+                if (classFunction.flags() != 0 || classFunction.parameterCount() != 0
+                        || !classFunctions.add((int) functionId)) {
+                    invalidateOop(PbcDiagnosticCodes.FUNCTION_METADATA_INVALID,
+                            "Class body must be a unique non-module zero-parameter function", classId, functionId);
+                }
+                classByFunction.put((int) functionId, classId);
+                int depth = 1;
+                int fields = 0;
+                if (classRecord.baseClassId() == PbcModule.NO_CLASS) {
+                    fields = Math.toIntExact(classRecord.fieldCount());
+                } else {
+                    int base = boundedInt(classRecord.baseClassId());
+                    if (base < 0 || base >= classId) {
+                        invalidateOop(PbcDiagnosticCodes.REFERENCE_INVALID,
+                                "Class base must be an earlier class", classId, classRecord.baseClassId());
+                    } else {
+                        depth = depths[base] + 1;
+                        fields = flattenedFields[base] + Math.toIntExact(classRecord.fieldCount());
+                    }
+                }
+                depths[classId] = depth;
+                flattenedFields[classId] = fields;
+                if (depth > limits.maxFunctionParentDepth() || fields > limits.maxSlots()) {
+                    invalidateOop(PbcDiagnosticCodes.RESOURCE_LIMIT, "Inheritance or field layout exceeds limits",
+                            classId, classRecord.classFunctionId());
+                }
+                int localFields = 0;
+                int localAttributes = 0;
+                Map<String, Integer> memberKinds = new HashMap<>();
+                Map<String, Integer> memberVisibilities = new HashMap<>();
+                Set<String> completedProperties = new HashSet<>();
+                for (long memberId = classRecord.firstMemberIndex();
+                        memberId < classRecord.firstMemberIndex() + classRecord.memberCount(); memberId++) {
+                    PbcModule.MemberRecord member = module.members().get(Math.toIntExact(memberId));
+                    if (member == null) {
+                        invalidateOop(PbcDiagnosticCodes.SECTION_INVALID, "Missing class member record", classId, memberId);
+                        continue;
+                    }
+                    boolean memberValid = member.reserved() == 0 && member.visibility() >= 0 && member.visibility() <= 2
+                            && member.kind() >= PbcModule.MEMBER_FIELD && member.kind() <= PbcModule.MEMBER_PROPERTY_SETTER
+                            && indexValid(member.nameIndex(), module.names().size());
+                    if (!memberValid) {
+                        invalidateOop(PbcDiagnosticCodes.SECTION_INVALID, "Invalid class member record", classId, memberId);
+                        continue;
+                    }
+                    String name = decodedName(member.nameIndex());
+                    int previousKind = memberKinds.getOrDefault(name, -1);
+                    boolean propertyPair = !completedProperties.contains(name)
+                            && memberVisibilities.getOrDefault(name, -1) == member.visibility()
+                            && (previousKind == PbcModule.MEMBER_PROPERTY_GETTER
+                            && member.kind() == PbcModule.MEMBER_PROPERTY_SETTER
+                            || previousKind == PbcModule.MEMBER_PROPERTY_SETTER
+                            && member.kind() == PbcModule.MEMBER_PROPERTY_GETTER);
+                    if (previousKind >= 0 && !propertyPair) {
+                        invalidateOop(PbcDiagnosticCodes.SECTION_INVALID, "Duplicate class member name: " + name,
+                                classId, memberId);
+                    }
+                    if (propertyPair) {
+                        completedProperties.add(name);
+                    }
+                    memberKinds.put(name, member.kind());
+                    memberVisibilities.put(name, member.visibility());
+                    switch (member.kind()) {
+                        case PbcModule.MEMBER_FIELD -> {
+                            if (member.functionId() != PbcModule.NO_FUNCTION || member.slotIndex() != localFields) {
+                                invalidateOop(PbcDiagnosticCodes.SLOT_INVALID, "Invalid field sentinel or slot", classId,
+                                        memberId);
+                            }
+                            localFields++;
+                        }
+                        case PbcModule.MEMBER_CLASS_ATTRIBUTE -> {
+                            if (member.functionId() != PbcModule.NO_FUNCTION || member.slotIndex() != localAttributes) {
+                                invalidateOop(PbcDiagnosticCodes.SLOT_INVALID, "Invalid class-attribute sentinel or slot",
+                                        classId, memberId);
+                            }
+                            localAttributes++;
+                        }
+                        case PbcModule.MEMBER_INSTANCE_METHOD, PbcModule.MEMBER_STATIC_METHOD,
+                                PbcModule.MEMBER_PROPERTY_GETTER, PbcModule.MEMBER_PROPERTY_SETTER -> {
+                            if (member.functionId() <= 0 || member.functionId() >= module.functions().size()
+                                    || member.slotIndex() != PbcModule.NO_SLOT || !methodFunctions.add(Math.toIntExact(member.functionId()))) {
+                                invalidateOop(PbcDiagnosticCodes.FUNCTION_INVALID,
+                                        "Invalid or shared class method function", classId, memberId);
+                            } else {
+                                validateMethodMember(classId, Math.toIntExact(memberId), member);
+                            }
+                        }
+                        default -> invalidateOop(PbcDiagnosticCodes.SECTION_INVALID, "Invalid member kind", classId, memberId);
+                    }
+                }
+                if (localFields != classRecord.fieldCount() || localAttributes != classRecord.classAttributeCount()) {
+                    invalidateOop(PbcDiagnosticCodes.METADATA_COUNT_MISMATCH,
+                            "Class field or attribute counts do not match member records", classId,
+                            classRecord.classFunctionId());
+                }
+                expectedMember += Math.toIntExact(classRecord.memberCount());
+                if (fields > 0 && !hasConstructor(classId)) {
+                    invalidateOop(PbcDiagnosticCodes.FUNCTION_INVALID,
+                            "Class with fields has no __init__ in its inheritance chain", classId,
+                            classRecord.classFunctionId());
+                }
+                validateClassBody(classId, classRecord);
+            }
+            if (expectedMember != module.members().size()) {
+                invalidateOop(PbcDiagnosticCodes.METADATA_COUNT_MISMATCH,
+                        "Class member ranges do not cover the member table", NO_FUNCTION, -1);
+            }
+            boolean typedSection = false;
+            for (PbcModule.Section section : module.sections()) {
+                if (section.id() == PbcModule.SECTION_OOP && section.flags() == 1) {
+                    typedSection = true;
+                }
+            }
+            boolean usesOop = instructions.stream().anyMatch(instruction -> instruction.opcode().isOop());
+            if ((usesOop || !module.classes().isEmpty()) && !typedSection) {
+                invalidateOop(PbcDiagnosticCodes.SECTION_MISSING, "OOP instructions require typed section 0x0102",
+                        NO_FUNCTION, -1);
+            }
+            validateInheritedFieldNames();
+        }
+
+        private void validateMethodMember(int classId, int memberId, PbcModule.MemberRecord member) {
+            int functionId = Math.toIntExact(member.functionId());
+            PbcModule.Function function = module.functions().get(functionId);
+            PbcModule.ClassRecord classRecord = module.classes().get(classId);
+            if (classRecord == null || function.parentFunctionId() != classRecord.classFunctionId()) {
+                invalidateOop(PbcDiagnosticCodes.FUNCTION_INVALID,
+                        "Class method must be directly owned by its synthetic class body", functionId,
+                        function.codeOffset());
+            }
+            String name = decodedName(member.nameIndex());
+            boolean instance = member.kind() == PbcModule.MEMBER_INSTANCE_METHOD
+                    || member.kind() == PbcModule.MEMBER_PROPERTY_GETTER
+                    || member.kind() == PbcModule.MEMBER_PROPERTY_SETTER;
+            int parameters = function.parameterCount();
+            PbcModule.FunctionSignature signature = functionId < module.signatures().size()
+                    ? module.signatures().get(functionId) : null;
+            int declared = signature != null && signature.extended() ? signature.declaredParameterCount() : parameters;
+            boolean self = parameters > 0 && function.localSlots().size() > 0
+                    && "self".equals(decodedName(function.localSlots().get(0).nameIndex()));
+            if (instance && !self || !instance && declared > 0 && function.localSlots().size() > 0
+                    && "self".equals(decodedName(function.localSlots().get(0).nameIndex()))) {
+                invalidateOop(PbcDiagnosticCodes.SIGNATURE_INVALID,
+                        "Instance methods require explicit self; static methods do not", functionId,
+                        function.codeOffset());
+            }
+            if (member.kind() == PbcModule.MEMBER_PROPERTY_GETTER && (declared != 1 || parameters != 1)
+                    || member.kind() == PbcModule.MEMBER_PROPERTY_SETTER && (declared != 2 || parameters != 2)
+                    || (member.kind() == PbcModule.MEMBER_PROPERTY_GETTER
+                    || member.kind() == PbcModule.MEMBER_PROPERTY_SETTER)
+                    && (signature == null || signature.defaultCount() != 0 || hasVariadicParameters(signature))) {
+                invalidateOop(PbcDiagnosticCodes.SIGNATURE_INVALID, "Invalid property accessor signature", functionId,
+                        function.codeOffset());
+            }
+            if (member.kind() == PbcModule.MEMBER_PROPERTY_SETTER && declared == 2
+                    && function.localSlots().size() > 1
+                    && !"value".equals(decodedName(function.localSlots().get(1).nameIndex()))) {
+                invalidateOop(PbcDiagnosticCodes.SIGNATURE_INVALID, "Property setter second parameter must be value",
+                        functionId, function.codeOffset());
+            }
+            if (name.equals("__init__") && (member.kind() != PbcModule.MEMBER_INSTANCE_METHOD
+                    || member.visibility() != 0 || generatorFunctions.contains(functionId))) {
+                invalidateOop(PbcDiagnosticCodes.FUNCTION_METADATA_INVALID,
+                        "__init__ must be a public non-generator instance method", functionId, function.codeOffset());
+            }
+            if ((member.kind() == PbcModule.MEMBER_PROPERTY_GETTER
+                    || member.kind() == PbcModule.MEMBER_PROPERTY_SETTER) && generatorFunctions.contains(functionId)) {
+                invalidateOop(PbcDiagnosticCodes.FUNCTION_METADATA_INVALID,
+                        "Property accessors cannot be generators", functionId, function.codeOffset());
+            }
+            if (name.equals("__eq__")) {
+                if (member.kind() != PbcModule.MEMBER_INSTANCE_METHOD || member.visibility() != 0
+                        || declared != 2 || parameters != 2
+                        || signature == null || signature.defaultCount() != 0 || hasVariadicParameters(signature)) {
+                    invalidateOop(PbcDiagnosticCodes.SIGNATURE_INVALID,
+                            "__eq__ must be public (self, other) without defaults or variadics", functionId,
+                            function.codeOffset());
+                }
+            }
+            methodOwners.put(functionId, classId);
+        }
+
+        private boolean hasVariadicParameters(PbcModule.FunctionSignature signature) {
+            for (int flags : signature.parameterFlags()) {
+                if ((flags & (PbcModule.PARAM_VARIADIC_POSITIONAL | PbcModule.PARAM_VARIADIC_KEYWORD)) != 0) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private boolean hasConstructor(int classId) {
+            Set<Integer> visited = new HashSet<>();
+            int current = classId;
+            int traversed = 0;
+            while (current >= 0 && current < module.classes().size() && visited.add(current)
+                    && traversed++ <= limits.maxFunctionParentDepth()) {
+                PbcModule.ClassRecord classRecord = module.classes().get(current);
+                if (classRecord == null) {
+                    return false;
+                }
+                for (long memberId = classRecord.firstMemberIndex();
+                        memberId < classRecord.firstMemberIndex() + classRecord.memberCount(); memberId++) {
+                    if (memberId < 0 || memberId >= module.members().size()) {
+                        return false;
+                    }
+                    PbcModule.MemberRecord member = module.members().get(Math.toIntExact(memberId));
+                    if (member != null && member.kind() == PbcModule.MEMBER_INSTANCE_METHOD
+                            && "__init__".equals(decodedName(member.nameIndex()))) {
+                        return true;
+                    }
+                }
+                if (classRecord.baseClassId() == PbcModule.NO_CLASS) {
+                    break;
+                }
+                current = boundedInt(classRecord.baseClassId());
+            }
+            return false;
+        }
+
+        private void validateClassBody(int classId, PbcModule.ClassRecord classRecord) {
+            List<PbcInstruction> body = new ArrayList<>();
+            for (PbcInstruction instruction : instructions) {
+                if (instruction.functionId() == classRecord.classFunctionId()) {
+                    body.add(instruction);
+                }
+            }
+            if (body.isEmpty() || body.get(0).opcode() != PbcOpcode.BUILD_CLASS
+                    || body.get(0).operand() != classId || body.get(body.size() - 1).opcode() != PbcOpcode.RETURN
+                    || body.size() < 3 || body.get(body.size() - 2).opcode() != PbcOpcode.LOAD_CLASS) {
+                invalidateOop(PbcDiagnosticCodes.CFG_INVALID,
+                        "Class body must build, return its class, and use the verified frame contract", classId,
+                        classRecord.classFunctionId());
+            }
+            for (int index = 0; index < body.size(); index++) {
+                PbcInstruction instruction = body.get(index);
+                if (instruction.opcode() == PbcOpcode.YIELD_VALUE || instruction.opcode() == PbcOpcode.YIELD
+                        || instruction.opcode() == PbcOpcode.BUILD_CLASS && index != 0
+                        || instruction.opcode() == PbcOpcode.LOAD_CLASS && index != body.size() - 2
+                        || instruction.opcode() == PbcOpcode.RETURN && index != body.size() - 1) {
+                    invalidateOop(PbcDiagnosticCodes.FUNCTION_METADATA_INVALID,
+                            "Invalid instruction in synthetic class body", classId, instruction.offset());
+                }
+            }
+        }
+
+        private void validateInheritedFieldNames() {
+            for (int classId = 0; classId < module.classes().size(); classId++) {
+                PbcModule.ClassRecord classRecord = module.classes().get(classId);
+                if (classRecord == null || classRecord.baseClassId() == PbcModule.NO_CLASS) {
+                    continue;
+                }
+                int base = boundedInt(classRecord.baseClassId());
+                if (base < 0 || base >= classId) {
+                    continue;
+                }
+                Set<String> baseFields = new HashSet<>();
+                collectFieldNames(base, baseFields);
+                for (long memberId = classRecord.firstMemberIndex();
+                        memberId < classRecord.firstMemberIndex() + classRecord.memberCount(); memberId++) {
+                    PbcModule.MemberRecord member = module.members().get(Math.toIntExact(memberId));
+                    if (member != null && member.kind() == PbcModule.MEMBER_FIELD && member.visibility() != 2
+                            && !baseFields.add(decodedName(member.nameIndex()))) {
+                        invalidateOop(PbcDiagnosticCodes.SLOT_INVALID,
+                                "Public or protected field name is ambiguous across inheritance", classId, memberId);
+                    }
+                }
+            }
+        }
+
+        private void collectFieldNames(int classId, Set<String> names) {
+            Set<Integer> visited = new HashSet<>();
+            int current = classId;
+            int traversed = 0;
+            while (current >= 0 && current < module.classes().size() && visited.add(current)
+                    && traversed++ <= limits.maxFunctionParentDepth()) {
+                PbcModule.ClassRecord classRecord = module.classes().get(current);
+                if (classRecord == null) {
+                    return;
+                }
+                for (long memberId = classRecord.firstMemberIndex();
+                        memberId < classRecord.firstMemberIndex() + classRecord.memberCount(); memberId++) {
+                    if (memberId < 0 || memberId >= module.members().size()) {
+                        return;
+                    }
+                    PbcModule.MemberRecord member = module.members().get(Math.toIntExact(memberId));
+                    if (member != null && member.kind() == PbcModule.MEMBER_FIELD && member.visibility() != 2) {
+                        names.add(decodedName(member.nameIndex()));
+                    }
+                }
+                if (classRecord.baseClassId() == PbcModule.NO_CLASS) {
+                    return;
+                }
+                current = boundedInt(classRecord.baseClassId());
+            }
+        }
+
+        private void invalidateOop(String code, String message, int functionId, long offset) {
+            v2MetadataValid = false;
+            report(code, message, functionId, offset);
+        }
+
         private void validateSignature(PbcModule.FunctionSignature signature, PbcModule.Function function,
                                        int functionId, long offset) {
             int flags = signature.signatureFlags();
@@ -879,7 +1260,7 @@ public final class PbcVerifier {
                 int depth = 0;
                 int current = info.id;
                 while (current > 0) {
-                    int parent = parentFunction(current);
+                    int parent = captureParentFunction(current);
                     if (parent < 0) {
                         break;
                     }
@@ -1142,7 +1523,7 @@ public final class PbcVerifier {
                     }
                     int current = info.id;
                     for (int traveled = 1; traveled < free.depth(); traveled++) {
-                        int parent = parentFunction(current);
+                        int parent = captureParentFunction(current);
                         if (parent < 0 || parent == declaring) {
                             break;
                         }
@@ -1182,13 +1563,21 @@ public final class PbcVerifier {
         private int declaringFunction(int functionId, int depth) {
             int current = functionId;
             for (int step = 0; step < depth; step++) {
-                int parent = parentFunction(current);
+                int parent = captureParentFunction(current);
                 if (parent < 0) {
                     return -1;
                 }
                 current = parent;
             }
             return current;
+        }
+
+        private int captureParentFunction(int functionId) {
+            int parent = parentFunction(functionId);
+            if (parent > 0 && isClassFunction(parent)) {
+                return parentFunction(parent);
+            }
+            return parent;
         }
 
         private int parentFunction(int functionId) {
@@ -1494,7 +1883,8 @@ public final class PbcVerifier {
                     }
                     case YIELD_VALUE -> {
                         if (module.header().formatVersion() != PbcModule.FORMAT_V2
-                                || module.header().languageVersion() != PbcModule.FORMAT_V2) {
+                                || module.header().languageVersion() != PbcModule.FORMAT_V2
+                                && module.header().languageVersion() != PbcModule.LANGUAGE_OOP) {
                             report(PbcDiagnosticCodes.FEATURE_UNSUPPORTED,
                                     "YIELD_VALUE requires V2 language semantics", functionId, instruction.offset());
                         }
@@ -1509,6 +1899,55 @@ public final class PbcVerifier {
                         } else if (functions.get((int) operand).function.parentFunctionId() != functionId) {
                             invalidReference(instruction,
                                     "MAKE_FUNCTION target is not lexically owned by the current function");
+                        }
+                    }
+                    case BUILD_CLASS -> {
+                        if (!indexValid(operand, module.classes().size())) {
+                            invalidReference(instruction, "Invalid class identifier");
+                        } else {
+                            PbcModule.ClassRecord classRecord = module.classes().get((int) operand);
+                            if (classRecord == null || classRecord.classFunctionId() != functionId) {
+                                invalidReference(instruction, "BUILD_CLASS does not belong to the current class body");
+                            }
+                        }
+                    }
+                    case MAKE_METHOD -> {
+                        if (!indexValid(operand, module.members().size())) {
+                            invalidReference(instruction, "Invalid class member identifier");
+                        } else {
+                            Integer classId = classByFunction.get(functionId);
+                            PbcModule.MemberRecord member = module.members().get((int) operand);
+                            if (classId == null || member == null || !memberBelongs(module.classes().get(classId), (int) operand)
+                                    || member.kind() < PbcModule.MEMBER_INSTANCE_METHOD) {
+                                invalidReference(instruction, "MAKE_METHOD is outside its class body or targets a non-method");
+                            }
+                        }
+                    }
+                    case STORE_CLASS_MEMBER -> {
+                        if (!indexValid(operand, module.members().size())) {
+                            invalidReference(instruction, "Invalid class member identifier");
+                        } else {
+                            Integer classId = classByFunction.get(functionId);
+                            PbcModule.MemberRecord member = module.members().get((int) operand);
+                            if (classId == null || member == null || !memberBelongs(module.classes().get(classId), (int) operand)
+                                    || member.kind() == PbcModule.MEMBER_FIELD) {
+                                invalidReference(instruction, "Class member store is outside its class body or targets a field");
+                            }
+                        }
+                    }
+                    case LOAD_CLASS -> {
+                        if (!classByFunction.containsKey(functionId)) {
+                            invalidReference(instruction, "LOAD_CLASS requires a synthetic class body");
+                        }
+                    }
+                    case LOAD_SUPER -> {
+                        if (!isDirectInstanceFunction(functionId)) {
+                            invalidReference(instruction, "LOAD_SUPER requires a direct instance method");
+                        }
+                    }
+                    case LOAD_OBJECT_ATTR, STORE_OBJECT_ATTR -> {
+                        if (!indexValid(operand, module.names().size())) {
+                            invalidReference(instruction, "Invalid object attribute name reference");
                         }
                     }
                     case IMPORT_MODULE -> {
@@ -2018,6 +2457,35 @@ public final class PbcVerifier {
             return false;
         }
 
+        private boolean memberBelongs(PbcModule.ClassRecord classRecord, int memberId) {
+            return classRecord != null && memberId >= classRecord.firstMemberIndex()
+                    && memberId < classRecord.firstMemberIndex() + classRecord.memberCount();
+        }
+
+        private boolean isDirectInstanceFunction(int functionId) {
+            for (PbcModule.MemberRecord member : module.members()) {
+                if (member != null && member.functionId() == functionId
+                        && (member.kind() == PbcModule.MEMBER_INSTANCE_METHOD
+                        || member.kind() == PbcModule.MEMBER_PROPERTY_GETTER
+                        || member.kind() == PbcModule.MEMBER_PROPERTY_SETTER)) {
+                    PbcModule.Function function = functionId >= 0 && functionId < module.functions().size()
+                            ? module.functions().get(functionId) : null;
+                    return function != null && function.parameterCount() > 0 && !function.localSlots().isEmpty()
+                            && "self".equals(decodedName(function.localSlots().get(0).nameIndex()));
+                }
+            }
+            return false;
+        }
+
+        private boolean isClassFunction(int functionId) {
+            for (PbcModule.ClassRecord classRecord : module.classes()) {
+                if (classRecord != null && classRecord.classFunctionId() == functionId) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         private boolean isTerminal(List<PbcInstruction> nodes, long offset) {
             for (PbcInstruction instruction : nodes) {
                 if (instruction.offset() == offset) {
@@ -2038,9 +2506,10 @@ public final class PbcVerifier {
             Set<Long> reachable = new HashSet<>();
             Map<Long, Integer> maximums = new HashMap<>();
             ArrayDeque<Long> work = new ArrayDeque<>();
-            int[] maximumStack = {0};
+            int entryHeight = isClassFunction(info.id) ? 1 : 0;
+            int[] maximumStack = {entryHeight};
             long entry = info.function.codeOffset();
-            heights.put(entry, 0);
+            heights.put(entry, entryHeight);
             work.add(entry);
             while (!work.isEmpty()) {
                 long offset = work.removeFirst();
@@ -2202,7 +2671,7 @@ public final class PbcVerifier {
             long operand = instruction.operand();
             return switch (instruction.opcode()) {
                 case LOAD_CONST, LOAD_NONE, LOAD_LOCAL, LOAD_CELL, LOAD_FREE, LOAD_GLOBAL, LOAD_BUILTIN,
-                        IMPORT_MODULE -> increment(height, 1);
+                        IMPORT_MODULE, LOAD_CLASS, LOAD_SUPER -> increment(height, 1);
                 case MAKE_FUNCTION -> {
                     if (module.header().formatVersion() != PbcModule.FORMAT_V2) {
                         yield increment(height, 1);
@@ -2217,10 +2686,30 @@ public final class PbcVerifier {
                     int defaults = signature.defaultCount();
                     yield height >= defaults ? height - defaults + 1 : -1;
                 }
-                case POP, STORE_LOCAL, STORE_CELL, STORE_GLOBAL -> decrement(height, 1);
+                case POP, STORE_LOCAL, STORE_CELL, STORE_GLOBAL, STORE_CLASS_MEMBER -> decrement(height, 1);
+                case BUILD_CLASS -> decrement(height, 1);
+                case MAKE_METHOD -> {
+                    if (!indexValid(operand, module.members().size())) {
+                        yield -1;
+                    }
+                    PbcModule.MemberRecord member = module.members().get((int) operand);
+                    if (member == null || member.functionId() < 0
+                            || !indexValid(member.functionId(), module.signatures().size())) {
+                        yield -1;
+                    }
+                    PbcModule.FunctionSignature signature = module.signatures().get((int) member.functionId());
+                    if (signature == null) {
+                        yield -1;
+                    }
+                    int defaults = signature.defaultCount();
+                    yield height >= defaults ? height - defaults + 1 : -1;
+                }
+                case STORE_OBJECT_ATTR -> height >= 2 ? height - 2 : -1;
+                case LOAD_OBJECT_ATTR -> height;
                 case YIELD_VALUE -> {
                     if (module.header().formatVersion() != PbcModule.FORMAT_V2
-                            || module.header().languageVersion() != PbcModule.FORMAT_V2) {
+                            || module.header().languageVersion() != PbcModule.FORMAT_V2
+                            && module.header().languageVersion() != PbcModule.LANGUAGE_OOP) {
                         yield -1;
                     }
                     yield decrement(height, 1);
@@ -2301,6 +2790,10 @@ public final class PbcVerifier {
                 return -1;
             }
             return left * right;
+        }
+
+        private static int boundedInt(long value) {
+            return value >= 0 && value <= Integer.MAX_VALUE ? (int) value : -1;
         }
 
         private static boolean u32(long value) {

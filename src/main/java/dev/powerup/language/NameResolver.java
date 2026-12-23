@@ -42,6 +42,8 @@ public final class NameResolver {
         private final List<ResolvedReference> resolvedReferences = new ArrayList<>();
         private final Map<FunctionDefinition, ScopeBuilder> functionScopes = new IdentityHashMap<>();
         private final Map<ScopeBuilder, FunctionDefinition> functionDefinitions = new IdentityHashMap<>();
+        private final Map<ClassDefinition, ScopeBuilder> classScopes = new IdentityHashMap<>();
+        private final Map<MethodDefinition, ScopeBuilder> methodScopes = new IdentityHashMap<>();
         private final Set<ScopeBuilder> lambdaScopes = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
         private final Map<String, SymbolBuilder> syntheticGlobals = new LinkedHashMap<>();
         private ScopeBuilder builtinScope;
@@ -97,6 +99,9 @@ public final class NameResolver {
                 switch (statement) {
                     case Assignment assignment -> declare(scope, assignment.target(), SymbolKind.VARIABLE);
                     case FunctionDefinition function -> declare(scope, function.name(), SymbolKind.FUNCTION);
+                    case ClassDefinition classDefinition -> declare(scope, classDefinition.name(), SymbolKind.CLASS);
+                    case AttributeAssignment assignment -> {
+                    }
                     case IfStatement ifStatement -> {
                         collectDeclarations(ifStatement.thenBody(), scope);
                         for (ElifBranch branch : ifStatement.elifBranches()) {
@@ -156,6 +161,40 @@ public final class NameResolver {
                         collectDeclarations(function.body(), child);
                         buildChildScopes(function.body(), child);
                     }
+                    case ClassDefinition classDefinition -> {
+                        ScopeBuilder classScope = newScope(ScopeKind.CLASS, scope, classDefinition.location());
+                        scope.children.add(classScope);
+                        classScopes.put(classDefinition, classScope);
+                        functionScopes.put(classDefinition.classBody(), classScope);
+                        functionDefinitions.put(classScope, classDefinition.classBody());
+                        for (ClassItem item : classDefinition.items()) {
+                            switch (item) {
+                                case FieldDeclaration field -> declare(classScope, field.name(), SymbolKind.FIELD);
+                                case ClassAttribute attribute ->
+                                        declare(classScope, attribute.name(), SymbolKind.CLASS_ATTRIBUTE);
+                                case MethodDefinition method -> {
+                                    declare(classScope, method.function().name(), SymbolKind.METHOD);
+                                    ScopeBuilder methodScope = newScope(ScopeKind.FUNCTION, classScope,
+                                            method.function().location());
+                                    classScope.children.add(methodScope);
+                                    methodScopes.put(method, methodScope);
+                                    functionScopes.put(method.function(), methodScope);
+                                    functionDefinitions.put(methodScope, method.function());
+                                    for (Name parameter : method.function().parameters()) {
+                                        if (methodScope.declarations.containsKey(parameter.name())) {
+                                            report(parameter.location(), INVALID_BINDING_STRUCTURE,
+                                                    "Duplicate method parameter '" + parameter.name() + "'.");
+                                        }
+                                        declare(methodScope, parameter, SymbolKind.PARAMETER);
+                                    }
+                                    collectDeclarations(method.function().body(), methodScope);
+                                    buildChildScopes(method.function().body(), methodScope);
+                                }
+                                case ClassPass ignored -> {
+                                }
+                            }
+                        }
+                    }
                     case IfStatement ifStatement -> {
                         buildChildScopes(ifStatement.thenBody(), scope);
                         for (ElifBranch branch : ifStatement.elifBranches()) {
@@ -204,10 +243,55 @@ public final class NameResolver {
                         return;
                     }
                     resolveName(function.name(), scope, BindingRole.DECLARATION);
+                    for (Optional<Expression> defaultValue : function.defaults()) {
+                        defaultValue.ifPresent(value -> resolveExpression(value, scope));
+                    }
                     for (Name parameter : function.parameters()) {
                         resolveName(parameter, functionScope, BindingRole.DECLARATION);
                     }
                     resolveStatements(function.body(), functionScope);
+                }
+                case ClassDefinition classDefinition -> {
+                    ScopeBuilder classScope = classScopes.get(classDefinition);
+                    if (classScope == null) {
+                        report(classDefinition.location(), RESOLUTION_CONSISTENCY_ERROR,
+                                "Class definition has no constructed scope.");
+                        return;
+                    }
+                    resolveName(classDefinition.name(), scope, BindingRole.DECLARATION);
+                    classDefinition.base().ifPresent(base -> resolveExpression(base, scope));
+                    for (ClassItem item : classDefinition.items()) {
+                        switch (item) {
+                            case FieldDeclaration field -> resolveName(field.name(), classScope,
+                                    BindingRole.DECLARATION);
+                            case ClassAttribute attribute -> {
+                                resolveName(attribute.name(), classScope, BindingRole.WRITE);
+                                resolveExpression(attribute.value(), classScope);
+                            }
+                            case MethodDefinition method -> {
+                                ScopeBuilder methodScope = methodScopes.get(method);
+                                if (methodScope == null) {
+                                    report(method.location(), RESOLUTION_CONSISTENCY_ERROR,
+                                            "Method definition has no constructed scope.");
+                                    continue;
+                                }
+                                resolveName(method.function().name(), classScope, BindingRole.DECLARATION);
+                                for (Optional<Expression> defaultValue : method.function().defaults()) {
+                                    defaultValue.ifPresent(value -> resolveExpression(value, classScope));
+                                }
+                                for (Name parameter : method.function().parameters()) {
+                                    resolveName(parameter, methodScope, BindingRole.DECLARATION);
+                                }
+                                resolveStatements(method.function().body(), methodScope);
+                            }
+                            case ClassPass ignored -> {
+                            }
+                        }
+                    }
+                }
+                case AttributeAssignment assignment -> {
+                    resolveExpression(assignment.target().object(), scope);
+                    resolveExpression(assignment.value(), scope);
                 }
                 case IfStatement ifStatement -> {
                     resolveExpression(ifStatement.condition(), scope);
@@ -288,6 +372,11 @@ public final class NameResolver {
                     for (Expression argument : call.arguments()) {
                         resolveExpression(argument, scope);
                     }
+                    for (KeywordArgument keyword : call.keywords()) {
+                        resolveExpression(keyword.value(), scope);
+                    }
+                    call.positionalExpansion().ifPresent(value -> resolveExpression(value, scope));
+                    call.keywordExpansion().ifPresent(value -> resolveExpression(value, scope));
                 }
                 case AttributeAccess access -> resolveExpression(access.object(), scope);
                 case ListLiteral list -> {
@@ -304,6 +393,8 @@ public final class NameResolver {
                 case Subscript subscript -> {
                     resolveExpression(subscript.object(), scope);
                     resolveExpression(subscript.index(), scope);
+                }
+                case SuperExpression ignored -> {
                 }
                 case LambdaExpression lambda -> {
                     FunctionDefinition definition = lambda.definition();
@@ -334,15 +425,21 @@ public final class NameResolver {
             resolvedReferences.add(new ResolvedReference(name, scope, symbol, role));
             if (symbol.scope.kind == ScopeKind.FUNCTION && symbol.scope != scope) {
                 registerCapture(scope, symbol, name.location());
+            } else if (symbol.scope.kind == ScopeKind.CLASS && symbol.scope != scope) {
+                report(name.location(), UNSUPPORTED_BINDING_FORM,
+                        "Class member '" + name.name() + "' is only accessible in its class body.");
             }
         }
 
         private SymbolBuilder lookup(ScopeBuilder scope, String name) {
             ScopeBuilder current = scope;
+            boolean skipClassScope = scope.kind == ScopeKind.FUNCTION;
             while (current != null) {
-                SymbolBuilder declared = current.declarations.get(name);
-                if (declared != null) {
-                    return declared;
+                if (!(skipClassScope && current.kind == ScopeKind.CLASS)) {
+                    SymbolBuilder declared = current.declarations.get(name);
+                    if (declared != null) {
+                        return declared;
+                    }
                 }
                 if (current == builtinScope) {
                     return null;
@@ -365,13 +462,15 @@ public final class NameResolver {
         }
 
         private void registerCapture(ScopeBuilder referenceScope, SymbolBuilder symbol, SourceLocation location) {
-            if (referenceScope.kind != ScopeKind.FUNCTION) {
+            if (referenceScope.kind != ScopeKind.FUNCTION && referenceScope.kind != ScopeKind.CLASS) {
                 return;
             }
             ScopeBuilder declaringScope = symbol.scope;
             ScopeBuilder current = referenceScope;
+            boolean skipClassScope = referenceScope.kind == ScopeKind.FUNCTION;
             while (current != null && current != declaringScope) {
-                if (current.kind == ScopeKind.FUNCTION) {
+                if ((current.kind == ScopeKind.FUNCTION || current.kind == ScopeKind.CLASS)
+                        && !(skipClassScope && current.kind == ScopeKind.CLASS)) {
                     current.freeVariables.add(symbol);
                 }
                 current = current.parent;
@@ -409,7 +508,9 @@ public final class NameResolver {
                 }
                 if (reference.symbol.scope.kind == ScopeKind.FUNCTION
                         && reference.symbol.scope != reference.scope
-                        && !isAncestor(reference.symbol.scope, reference.scope)) {
+                        && !isAncestor(reference.symbol.scope, reference.scope)
+                        || reference.symbol.scope.kind == ScopeKind.CLASS
+                        && reference.symbol.scope != reference.scope) {
                     report(reference.node.location(), INVALID_SCOPE_RELATIONSHIP,
                             "Reference does not resolve to an enclosing function scope.");
                 }
@@ -476,6 +577,9 @@ public final class NameResolver {
         private AccessCategory category(ScopeBuilder referenceScope, SymbolBuilder symbol) {
             if (symbol.scope == builtinScope) {
                 return AccessCategory.BUILTIN;
+            }
+            if (symbol.scope.kind == ScopeKind.CLASS) {
+                return AccessCategory.CLASS_MEMBER;
             }
             if (symbol.scope.kind == ScopeKind.MODULE) {
                 return AccessCategory.GLOBAL;

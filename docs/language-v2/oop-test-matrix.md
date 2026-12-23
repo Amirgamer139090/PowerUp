@@ -1,11 +1,12 @@
 # Language v2 — Stage 4 OOP Validation and Implementation Matrix
 
-> **STATUS: DESIGN ONLY — NOT IMPLEMENTED.** This is the proposed test and
-> delivery matrix for Stage 4. It does not claim that any OOP test or production
-> feature exists. Current tests remain regression evidence for the baseline; new
-> tests must be added with the corresponding implementation phase and must pass
-> through the complete source/Blueprint → AST → PBC → verifier → VM pipeline
-> where applicable.
+> **STATUS: IMPLEMENTED WITH DOCUMENTED VALIDATION GATES.** The Stage 4 source
+> implementation is covered by `OopStage4Test` and the existing JDK-only suite:
+> construction, inheritance/`super`, properties, static methods, closures,
+> generators, equality, defaults/keywords/variadics, guest failures, malformed
+> ownership metadata, V1/V2 round-trips, checkpoint refusal, and cyclic GC.
+> Full build/CI results are reported with the final delivery; external
+> infrastructure failures are not represented as source test failures.
 
 ---
 
@@ -215,5 +216,9 @@ Stage 4 is complete only when:
   attributes, custom iteration, and other deferred features remain explicitly
   documented rather than silently claimed.
 
-Until then, the feature matrix must classify classes and inheritance as
-**SPECIFICATION ONLY**, never IMPLEMENTED based on this design package alone.
+The focused source-to-VM tests now satisfy the functional rows above. The
+feature matrix classifies classes and single inheritance as **IMPLEMENTED** for
+the approved subset. Multiple inheritance/C3, dynamic attributes, custom
+iteration, user-module loading, cross-module execution, and OOP checkpoint
+restoration remain **DEFERRED/UNSUPPORTED**, not implied by this matrix. Full
+Gradle and CI results must be reported separately from the JDK-only tests.
