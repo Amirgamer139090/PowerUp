@@ -21,8 +21,31 @@ public final class PbcVerifier {
     private static final long NO_OFFSET = 0xFFFFFFFFL;
     private static final long UINT32_MAX = 0xFFFFFFFFL;
     private static final int NO_FUNCTION = -1;
+    private static final int MAX_VERIFICATION_CACHE_ENTRIES = 64;
+    private static final Map<VerificationCacheKey, PbcVerificationResult> VERIFICATION_CACHE = new HashMap<>();
 
     private PbcVerifier() {
+    }
+
+    /**
+     * Verification is a pure function of an immutable module and an immutable
+     * profile, so repeated checks of the same pair return the cached verdict.
+     * The cache is keyed by module identity and profile value, is bounded, and
+     * stores both valid and invalid verdicts — an invalid module is still
+     * rejected on every call.
+     */
+    private record VerificationCacheKey(PbcModule module, PbcVerificationProfile profile) {
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof VerificationCacheKey key
+                    && key.module == module
+                    && key.profile.equals(profile);
+        }
+
+        @Override
+        public int hashCode() {
+            return 31 * System.identityHashCode(module) + profile.hashCode();
+        }
     }
 
     public static PbcVerificationResult verify(PbcModule module) {
@@ -32,7 +55,21 @@ public final class PbcVerifier {
     public static PbcVerificationResult verify(PbcModule module, PbcVerificationProfile profile) {
         Objects.requireNonNull(module, "module");
         Objects.requireNonNull(profile, "profile");
-        return new Verifier(module, profile).run();
+        VerificationCacheKey key = new VerificationCacheKey(module, profile);
+        synchronized (VERIFICATION_CACHE) {
+            PbcVerificationResult cached = VERIFICATION_CACHE.get(key);
+            if (cached != null) {
+                return cached;
+            }
+        }
+        PbcVerificationResult result = new Verifier(module, profile).run();
+        synchronized (VERIFICATION_CACHE) {
+            if (VERIFICATION_CACHE.size() >= MAX_VERIFICATION_CACHE_ENTRIES) {
+                VERIFICATION_CACHE.clear();
+            }
+            VERIFICATION_CACHE.put(key, result);
+        }
+        return result;
     }
 
     private static final class Verifier {
