@@ -1,11 +1,13 @@
 # Language v2 — Runtime Architecture
 
 > **Status:** L0 audit + L2.7 Phase A runtime foundation + L2.8 independent
-> audit/hardening + L3.0 generator design + L3.1 generator frontend/verifier
-> foundation. The custom stack VM and deterministic model are **preserved**.
-> Yield AST/classification and V2 `YIELD_VALUE` verification are implemented;
-> generator objects, frame suspension, compiler migration, and foreign-module or
-> checkpoint support remain explicit limitations. See [generators.md](generators.md).
+> audit/hardening + L3.0 generator design + L3.1 frontend/verifier foundation +
+> the Stage 3 generator runtime foundation. The custom stack VM and deterministic
+> model are **preserved**. Verified V2 fixtures execute lazy generators, frame
+> suspension/resumption, `next`/`iter`/`close`, exception cleanup, GC ownership,
+> scheduler pauses, and resource limits. Normal compiler migration, foreign-module
+> execution, and V2 checkpoint restoration remain explicit limitations. See
+> [generators.md](generators.md).
 
 ---
 
@@ -23,8 +25,8 @@ serialization in the execution path.
 - Concrete types: `NoneValue`, `BooleanValue`, `IntValue` (i64),
   `FloatValue` (f64), `StringValue`, `ListValue`, `DictValue` (insertion-ordered),
   `RangeValue`, `IteratorValue` (+ `ListIterator`/`DictIterator`/`StringIterator`/
-  `RangeIterator`), and `ReferenceValue` (closures, builtins, modules, device
-  functions, exceptions).
+  `RangeIterator`/`VmGenerator`), and `ReferenceValue` (closures, builtins, modules,
+  device functions, exceptions).
 - **Equality** (`Values.equal`) is value-based and **cycle-safe**; **identity**
   (`Values.identical`) is reference-based. Int/float equality is exact
   (`exactIntegerFloatEquals`).
@@ -46,6 +48,11 @@ serialization in the execution path.
   `VmCaptureEnvironment` (a chain of `VmCell` maps), its defining `VmModuleView`,
   and a dense default array. `LOAD_FREE` walks the capture chain by depth.
   Captured locals become heap cells.
+- **Generators:** `VmGenerator` implements `IteratorValue` and owns a private
+  invocation-frame stack. `VmGeneratorRuntime` attaches/detaches those frames for
+  `next`, `for` iteration, and `close`, preserving locals, cells, exception
+  regions, and pending actions. Suspended frames do not count as active recursion;
+  resumes share the caller's execution budget and context.
 - **Globals/builtins:** module-level `VmGlobal[]` and builtin slots; synthetic
   (undeclared) globals cannot be assigned (`storeGlobal` guard).
 - **Incremental execution:** `runSlice(maxInstructions)` supports cooperative
@@ -75,9 +82,11 @@ serialization in the execution path.
 - **Bounded work:** `maxObjects` (default 1,000,000) and `maxMarkWork`
   (default 8,000,000); exceeding limits raises a collection failure rather than
   hanging the host.
-- Frames, closures, environments, and exception regions register reference
-  sources so liveness is precise. Closure default values are included in mark
-  traversal and logical memory accounting.
+- Frames, closures, environments, exception regions, and generators register
+  reference sources so liveness is precise. Closure default values are included
+  in mark traversal and logical memory accounting. Generator/frame cleanup
+  callbacks perform resource-only teardown for unreachable allocations; GC never
+  executes guest `finally` suites.
 
 ### 1.5 Scheduler (`runtime/scheduler/Scheduler.java`)
 
@@ -122,7 +131,7 @@ serialization in the execution path.
 | Gap | Guidance |
 |---|---|
 | ~~Collection opcodes unimplemented~~ | **Resolved in L1:** `BUILD_LIST`, `BUILD_DICT`, `GET_ITEM`, `SET_ITEM` are implemented in `VmExecutionContext.execute()` and emitted by the compiler. `APPEND_LIST`/`REMOVE_ITEM`/`GET_SLICE`/`BUILD_SLICE` remain deferred. |
-| Generator suspension | **L3.1 frontend/verifier complete; execution deferred:** yield AST/classification and V2 `YIELD_VALUE` verification exist, but generator-owned invocation frames and suspension are not implemented. Scheduler `YIELD` is unchanged, and abandoned-frame GC still needs cleanup-aware teardown. See [generators.md](generators.md). |
+| Generator source/checkpoint gates | **Runtime foundation implemented for verified V2 fixtures:** lazy lifecycle, suspension/resumption, `next`/`iter`/`close`, exception/`finally` preservation, resource-only GC cleanup, scheduler pauses, and 64/64 limits work. Normal compiler emission remains rejected with `GENERATOR_EXECUTION_UNAVAILABLE`; V2 checkpoint restoration and cross-module execution remain unavailable. See [generators.md](generators.md). |
 | No object model | Add an object value kind + attribute storage + method dispatch before classes. |
 | No source maps | Add a PBC v2 source-map section for debugger/diagnostics. |
 | Scheduler is host-only | Expose task spawn/wait at the language level after generators stabilize. |
@@ -161,25 +170,28 @@ serialization in the execution path.
 
 ---
 
-## 6. L3.0 design and L3.1 frontend/verifier foundation
+## 6. Stage 3 generator runtime foundation
 
-- **L3.0 design only:** generator values would implement the existing
-  `IteratorValue` protocol. A generator call would return a lazy object; `next()`
-  would drive a private invocation-frame stack, while `iter(generator)` returns
-  the same object. See [generators.md](generators.md).
-- **L3.0 design only:** the lifecycle is `CREATED`, `RUNNING`, `SUSPENDED`,
-  `COMPLETED`, `FAILED`, and `CLOSED`. A yield would transfer the popped value to
-  the caller and preserve the remaining frame, locals, cells, exception regions,
-  and pending actions.
-- Scheduler `YIELD` remains unchanged. The design keeps generator yield separate
-  from instruction-budget resets and asynchronous tasks; quantum pauses would
-  resume the attached session automatically.
-- The current GC sweep does not call `VmFrame.close()` and does not independently
-  account for operand-slot records. Abandoned-generator collection therefore
-  requires a cleanup-aware teardown phase or an equivalent eager abandonment
-  mechanism; dropping roots alone is not considered safe.
-- L3.1 implements statement yield parsing/AST classification and V2-only
+- The frontend implements statement yield parsing/AST classification and V2-only
   `YIELD_VALUE = 0x92` decoding, stack verification, and derived generator IDs.
-  The VM rejects `YIELD_VALUE` execution explicitly; it does not suspend frames.
-  Full suspension stack maps, generator lifecycle, GC teardown, compiler V2
-  emission, and V2 generator checkpoint restoration remain future work.
+- `VmGenerator` implements the existing `IteratorValue` protocol. A generator call
+  returns a lazy object; `next()` drives its private invocation-frame stack, while
+  `iter(generator)` returns the same object. `hasNext()` only queries lifecycle
+  state and never executes the body.
+- The lifecycle is `CREATED`, `RUNNING`, `SUSPENDED`, `COMPLETED`, `FAILED`, and
+  `CLOSED`. A yield transfers the popped value to the caller and preserves the
+  remaining frames, locals, cells, exception regions, and pending actions.
+- `close(iterator)` is implemented as a builtin. Closing a suspended generator
+  injects non-ordinary `GeneratorExit` control flow so required `finally` regions
+  run; GC abandonment uses resource-only cleanup and never executes guest code.
+- Scheduler `YIELD` remains unchanged. Generator yield is separate from instruction-
+  budget resets and asynchronous tasks; quantum pauses resume the attached session
+  automatically without changing the generator to `SUSPENDED`.
+- `VmGeneratorRuntime` enforces 64 suspended generators and 64 nested drivers.
+  Suspended frames are deactivated for active-recursion accounting and reactivated
+  on resume. The complete JDK-only suite currently passes 903 tests, including 26
+  focused generator runtime tests.
+- **Remaining gates:** normal compiler V2 emission and source-level generator
+  acceptance require separate approval; V2 checkpoint restoration and cross-module
+  execution remain unavailable. The verifier does not yet statically prove every
+  generator return is `None`; the runtime rejects violations with `RUNTIME_ERROR`.

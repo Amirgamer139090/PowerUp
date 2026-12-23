@@ -1,12 +1,13 @@
 # Language v2 — PBC v2 Architecture & Migration Design
 
 > **Status: architecture approved (L2.5/L2.6); Phase A runtime foundation
-> implemented in L2.7 and independently audited/hardened in L2.8.** This document
-> remains the authoritative format and semantics specification. L2.7 implements
-> verified V2 decoding, verification, and execution for function signatures,
-> defaults, variadics, and `CALL_V2`; L2.8 records adversarial findings and
-> fixes. The normal compiler still emits PBC v1.0. Cross-module loader execution
-> and V2 checkpoint restore remain limited as described in §16. PBC v1.0
+> implemented in L2.7, independently audited/hardened in L2.8, and extended by
+> the Stage 3 generator runtime foundation.** This document remains the
+> authoritative format and semantics specification. L2.7 implements verified V2
+> decoding, verification, and execution for function signatures, defaults,
+> variadics, and `CALL_V2`; L2.8 records adversarial findings and fixes. The
+> normal compiler still emits PBC v1.0. Cross-module loader execution and V2
+> checkpoint restore remain limited as described in §16. PBC v1.0
 > (`formatVersion = 0x0100`) is frozen and remains permanently supported.
 >
 > The authoritative v1 contract is
@@ -14,8 +15,9 @@
 > This document supersedes the L2.5 proposals where source review found a
 > conflict. The L2.6 architecture was approved for Phase A; later compiler,
 > module-loader, and checkpoint extensions still require their own milestones.
-> L3.1 additionally reserves V2-only `YIELD_VALUE = 0x92` and implements its
-> verified frontend metadata without enabling generator execution or V2 compiler output.
+> L3.1 reserves V2-only `YIELD_VALUE = 0x92` and implements its verified frontend
+> metadata; the Stage 3 runtime foundation executes that opcode in verified V2
+> fixtures without enabling normal V2 compiler output.
 
 ---
 
@@ -150,8 +152,9 @@ stack effect `[value] -> []`. V1 decoding rejects it as unknown/reserved;
 scheduler `YIELD = 0x90` and `HALT = 0x91` are unchanged. Generator function IDs
 are derived from each non-module function's own verified instructions and returned
 in `PbcVerificationResult`; no caller-controlled generator flag or reserved field
-is introduced. Feature bit `0x08` remains scheduler-only. The VM rejects
-`YIELD_VALUE` execution explicitly, and the normal compiler does not emit it.
+is introduced. Feature bit `0x08` remains scheduler-only. Verified V2 fixtures
+execute `YIELD_VALUE` through the Stage 3 runtime foundation; the normal compiler
+does not emit it.
 
 ## 3. Container, header, and version dispatch
 
@@ -874,7 +877,8 @@ future implementation must include at least:
 - **D4:** Add only `CALL_V2` (`0x63`, U32 descriptor index) for keyword and
   expansion calls; its necessity is demonstrated by the existing CALL operand
   and VM call path. L3.1 separately reserves the generator-only `YIELD_VALUE`
-  (`0x92`) without enabling its execution.
+  (`0x92`); the Stage 3 runtime foundation subsequently enabled its verified-V2
+  execution without enabling normal compiler output.
 - **D5:** Use dense signature records with an extended/non-extended flag,
   separate declared and positional parameter counts, and per-parameter flags;
   preserve the existing function record's positional `parameterCount` meaning
@@ -911,13 +915,15 @@ future implementation must include at least:
 - Initial default expressions are synchronous/non-yielding. Suspended default
   evaluation remains deferred rather than being given ambiguous semantics.
 
-**L2.7 authorizes only the backward-compatible Phase A runtime foundation.
-L3.1 authorizes only the generator frontend/verifier foundation. Compiler-wide
-V2 emission, L3.2+ work, releases, and merges remain unauthorized.**
+**L2.7 authorized the backward-compatible Phase A runtime foundation. L3.1
+authorized the generator frontend/verifier foundation, and the Stage 3 runtime
+milestone authorized the verified-V2 generator runtime foundation. Compiler-wide
+V2 emission, checkpoint restoration, cross-module execution, releases, and
+merges remain unauthorized.**
 
 ---
 
-## 16. L2.7/L2.8/L3.1 implementation status and audit boundary
+## 16. L2.7/L2.8/L3.1 and Stage 3 implementation status and audit boundary
 
 The following behavior is implemented and covered by JDK-only tests:
 
@@ -938,7 +944,10 @@ The following behavior is implemented and covered by JDK-only tests:
   fixtures.
 - L3.1 implements V2-only `YIELD_VALUE = 0x92` decoding, `[value] -> []`
   verification, module/version rejection, and verified generator-function IDs.
-  Generator source compilation and VM execution remain explicitly unavailable.
+  The Stage 3 runtime foundation executes lazy generator creation, suspension,
+  resumption, iteration, close, exception/`finally` handling, GC ownership, and
+  resource limits for verified V2 fixtures. Generator source compilation and
+  compiler-wide V2 emission remain explicitly unavailable.
 
 Explicit limitations:
 
@@ -951,8 +960,9 @@ Explicit limitations:
   `CHECKPOINT_NOT_ELIGIBLE`, and V2 restore is rejected before graph
   interpretation. No default or module identity is silently omitted.
 - Source grammar/compiler support for advanced argument syntax and V2 emission
-  is not part of Phase A. Generator objects, suspension, cleanup, and checkpoint
-  restoration also remain outside L3.1.
+  is not part of Phase A or the Stage 3 runtime foundation. Generator checkpoint
+  restoration remains outside the implemented runtime foundation; the runtime
+  rejects unsupported suspended state rather than omitting it.
 - L2.8 confirmed and fixed partial capture-cleanup, normalized-call-limit
   precedence, and legacy-adapter diagnostic-precedence defects. See
   [pbc-v2-audit.md](pbc-v2-audit.md) for evidence and the complete adversarial

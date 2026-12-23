@@ -60,15 +60,17 @@ public final class ManagedHeap {
         private final boolean heapObject;
         private final ValueKind kind;
         private final ReferenceSource source;
+        private final Runnable cleanup;
         private boolean active = true;
         private boolean marked;
 
-        private Allocation(Object owner, long bytes, boolean heapObject, ReferenceSource source) {
+        private Allocation(Object owner, long bytes, boolean heapObject, ReferenceSource source, Runnable cleanup) {
             this.owner = owner;
             this.bytes = bytes;
             this.heapObject = heapObject;
             this.kind = owner instanceof Value value ? value.kind() : null;
             this.source = source;
+            this.cleanup = cleanup;
         }
     }
 
@@ -146,6 +148,11 @@ public final class ManagedHeap {
     }
 
     public void registerAllocated(Object owner, long bytes, boolean heapObject, ReferenceSource source) {
+        registerAllocated(owner, bytes, heapObject, source, null);
+    }
+
+    public void registerAllocated(Object owner, long bytes, boolean heapObject, ReferenceSource source,
+                                  Runnable cleanup) {
         if (collecting) {
             throw new CollectionException(CollectionFailure.INVALID_HEAP,
                     "Allocation cannot be registered during collection");
@@ -161,7 +168,7 @@ public final class ManagedHeap {
             throw new MemoryError("Managed heap object limit exceeded: " + maxObjects,
                     accounting.limitBytes(), accounting.usedBytes(), maxObjects - activeCount);
         }
-        Allocation allocation = new Allocation(owner, bytes, heapObject, source);
+        Allocation allocation = new Allocation(owner, bytes, heapObject, source, cleanup);
         byOwner.put(owner, allocation);
         records.add(allocation);
         activeCount++;
@@ -396,6 +403,11 @@ public final class ManagedHeap {
     }
 
     private CollectionResult sweep() {
+        for (Allocation allocation : records) {
+            if (allocation.active && !allocation.marked && allocation.cleanup != null) {
+                allocation.cleanup.run();
+            }
+        }
         int markedObjects = 0;
         long releaseBytes = 0;
         for (Allocation allocation : records) {

@@ -1,10 +1,11 @@
 # Language v2 — Implementation Roadmap
 
 > **Status:** L0 plan with implementation history through L2.8, L3.0 generator
-> design, and the L3.1 generator frontend/verifier foundation. **No dates are
-> estimated.** L3.1 implements yield syntax/classification and V2 verifier
-> metadata; generator execution, compiler-wide V2 emission, cross-module loading,
-> and V2 checkpoint restore remain gated follow-up work.
+> design, L3.1 frontend/verifier foundation, and the Stage 3 generator runtime
+> foundation. **No dates are estimated.** Verified V2 fixtures execute lazy
+> generators, suspension, iteration, close, GC, scheduler integration, and limits;
+> compiler-wide V2 emission, cross-module loading, and V2 checkpoint restore
+> remain gated follow-up work. Stage 3 is not complete.
 
 ---
 
@@ -192,22 +193,23 @@ L1 Control Flow & Collections (foundation)
 - **Acceptance:** documentation validated and pushed. **No generator source,
   opcode, compiler, VM, module-loader, or checkpoint implementation has started.**
 
-### L3.1–L3.6 — Generator implementation stages — **L3.1 COMPLETE; L3.2–L3.6 PLANNED**
+### L3.1–L3.6 — Generator implementation stages — **L3.1 COMPLETE; L3.2–L3.4 RUNTIME FOUNDATION IMPLEMENTED; L3.5–L3.6 PLANNED**
 
 | Stage | Scope and dependencies | Expected modules and required specifications | Test strategy, compatibility, and acceptance |
 |---|---|---|---|
-| **L3.1 Frontend and verifier foundation — COMPLETE** | Depends on L3.0 and the audited V2 opcode allocation. Implements yield AST/parser/static generator analysis, V2-only `YIELD_VALUE` decoding, derived generator IDs, and stack/control-flow verification. | `language/ast/Ast.java`, `GeneratorAnalysis.java`, `Parser.java`, `Validator.java`, `NameResolver.java`, `CompilerEngine.java`, PBC opcode/verifier/result; focused frontend and malformed-PBC tests. | 22 focused tests and full JDK-only suite pass; V1 golden compatibility retained. Generator compilation fails explicitly; no normal V2 output, generator objects, or suspension. |
-| **L3.2 Generator value and lifecycle** | Depends on L3.1. Add lazy generator values, centralized call adaptation, `next`/`close`, and the six-state machine. | `runtime/IteratorValue.java`, new generator value/driver, `VmBuiltins.java`, `VmExecutionContext.java`; `generators.md` §§2–4. | Lazy call, first/repeated yield, completion/return, close, and reentrancy integration tests. V1 behavior unchanged. |
-| **L3.3 Suspension, exceptions, and GC** | Depends on L3.2. Add private frame-stack detach/attach, pending-finally preservation, and cleanup-aware abandoned-generator teardown. | `VmFrame.java`, `OperandStack.java`, `VmExceptionRegion.java`, `ManagedHeap.java`, generator ownership; `generators.md` §§5–8. | Suspension/finally/close tests, GC cycles and abandonment tests, exact allocation accounting, malformed-state rejection. No leaked frames or charges. |
-| **L3.4 Nested execution and resource limits** | Depends on L3.3. Add nested/recursive resume chains, suspended count/depth limits, scheduler integration, and safe-point checks. | `VmExecutionContext.java`, `runtime/scheduler/`, execution profiles; `generators.md` §9. | Budget, fairness, recursion, nested-depth, memory-exhaustion, and device-safe-point tests. Existing task and capability boundaries remain intact. |
+| **L3.1 Frontend and verifier foundation — COMPLETE** | Depends on L3.0 and the audited V2 opcode allocation. Implements yield AST/parser/static generator analysis, V2-only `YIELD_VALUE` decoding, derived generator IDs, and stack/control-flow verification. | `language/ast/Ast.java`, `GeneratorAnalysis.java`, `Parser.java`, `Validator.java`, `NameResolver.java`, `CompilerEngine.java`, PBC opcode/verifier/result; focused frontend and malformed-PBC tests. | Frontend/verifier tests and the full JDK-only suite pass; V1 golden compatibility retained. Generator compilation fails explicitly; no normal V2 output. |
+| **L3.2 Generator value and lifecycle — RUNTIME FOUNDATION IMPLEMENTED** | Depends on L3.1. Adds lazy generator values, centralized call adaptation, `next`/`close`, and the six-state machine. Source acceptance depends on the explicit V2 compiler path. | `runtime/IteratorValue.java`, `VmGenerator.java`, `VmGeneratorRuntime.java`, `VmBuiltins.java`, `VmExecutionContext.java`; `generators.md` §§2–4. | Lazy call, first/repeated yield, completion/return, close, and reentrancy tests pass through verified V2 VM fixtures. V1 behavior unchanged; source-to-VM integration remains pending. |
+| **L3.3 Suspension, exceptions, and GC — RUNTIME FOUNDATION IMPLEMENTED** | Depends on L3.2. Adds private frame-stack detach/attach, pending-finally preservation, and resource-only abandoned-generator teardown. | `VmFrame.java`, `OperandStack.java`, `VmExceptionRegion.java`, `ManagedHeap.java`, generator ownership; `generators.md` §§5–8. | Suspension/finally/close tests, GC cycles and abandonment tests, and heap accounting checks pass. Persistent resume-map validation remains future work. |
+| **L3.4 Nested execution and resource limits — RUNTIME FOUNDATION IMPLEMENTED** | Depends on L3.3. Adds nested/recursive resume chains, suspended count/depth limits, scheduler integration, and shared instruction budgets. Device-safe-point and source acceptance remain gated. | `VmExecutionContext.java`, `runtime/scheduler/`, execution profiles; `generators.md` §9. | Budget, recursion, nested-depth, scheduler, and resource-exhaustion tests pass. Existing task and capability boundaries remain intact. |
 | **L3.5 Explicit V2 compiler path** | Depends on L3.4 and separate owner approval. Enable versioned generator compilation without automatic migration of existing data. | `CompilerEngine.java`, PBC encoder, versioned compiler profile; `generators.md` §§7 and 10 and `bytecode-evolution.md`. | V1 golden compatibility and V2 source → AST → PBC → verifier → VM integration tests. Normal V1 output remains available. |
 | **L3.6 Checkpoint extension, if requested** | Separate owner approval and checkpoint design; not implied by PBC V2. Define generator-aware checkpoint versioning and restoration. | `VmCheckpointCodec.java`, `VmCheckpointGraph.java`, `VmCheckpointRestorer.java`, scheduler checkpoints; `generators.md` §10. | Exact module/profile identity, malformed-state rejection, no partial mutation, V1 checkpoint compatibility. No restoration before this gate. |
 
 Generator expressions, `yield from`, send/throw channels, custom guest iterable
 objects, and cross-module generator execution remain later, separately specified
-features. L3.2–L3.6 have not started. Each implementation stage must include
-positive, negative, boundary, resource-limit, security, and determinism tests;
-no stage is complete on syntax alone.
+features. L3.5 and L3.6 have not started; the L3.2–L3.4 runtime foundation is
+implemented only for verified V2 fixtures and is not source-complete. Each
+implementation stage must include positive, negative, boundary, resource-limit,
+security, and determinism tests; no stage is complete on syntax alone.
 
 ### L4 — Object-Oriented Programming
 - **Scope:** `class`, `__init__`, methods, attributes, single inheritance

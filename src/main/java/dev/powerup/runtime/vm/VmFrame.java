@@ -22,6 +22,7 @@ final class VmFrame {
     private final ArrayDeque<VmExceptionRegion> exceptionRegions = new ArrayDeque<>();
     private int ip;
     private boolean closed;
+    private boolean callCounted;
 
     VmFrame(VmExecutionContext context, VmFunction function, VmModuleView moduleView, OperandStack stack,
             Value[] locals, boolean[] localInitialized, VmCell[] cells, VmCaptureEnvironment parentEnvironment,
@@ -84,6 +85,18 @@ final class VmFrame {
 
     void ip(int ip) {
         this.ip = ip;
+    }
+
+    void markCallCounted() {
+        callCounted = true;
+    }
+
+    boolean callCounted() {
+        return callCounted;
+    }
+
+    void clearCallCounted() {
+        callCounted = false;
     }
 
     Value loadLocal(int slot) {
@@ -187,6 +200,18 @@ final class VmFrame {
         stack.clear();
         context.accounting().objectReleased(resourceBytes);
         context.heap().unregister(this);
+    }
+
+    void cleanupForSweep() {
+        if (closed) {
+            return;
+        }
+        closed = true;
+        for (VmExceptionRegion region : exceptionRegions) {
+            region.markReleased();
+        }
+        exceptionRegions.clear();
+        stack.clear();
     }
 
     void collectReferences(ManagedHeap.ReferenceSink sink) {

@@ -7,7 +7,7 @@ import java.util.Objects;
 import java.util.Set;
 
 final class VmBuiltin implements ReferenceValue {
-    static final Set<String> SUPPORTED = Set.of("int", "iter", "len", "next", "range", "print", "Exception", "RuntimeError",
+    static final Set<String> SUPPORTED = Set.of("int", "iter", "len", "next", "close", "range", "print", "Exception", "RuntimeError",
             "TypeError", "ValueError", "NameError", "UnboundLocalError", "ZeroDivisionError", "OverflowError",
             "IndexError", "KeyError", "ImportError", "PermissionError", "MemoryError", "RecursionError",
             "StopIteration");

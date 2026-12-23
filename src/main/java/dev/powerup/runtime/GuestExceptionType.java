@@ -17,7 +17,8 @@ public enum GuestExceptionType {
     MEMORY_ERROR(EXCEPTION, true, "MemoryError"),
     RECURSION_ERROR(EXCEPTION, true, "RecursionError"),
     STOP_ITERATION(EXCEPTION, true, "StopIteration"),
-    CANCELLED_ERROR(BASE_EXCEPTION, false, "CancelledError");
+    CANCELLED_ERROR(BASE_EXCEPTION, false, "CancelledError"),
+    GENERATOR_EXIT(BASE_EXCEPTION, false, "GeneratorExit");
 
     private final GuestExceptionType parent;
     private final boolean ordinary;

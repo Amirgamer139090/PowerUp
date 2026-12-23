@@ -121,6 +121,23 @@ public final class PbcV2Fixtures {
     public static PbcModule build(List<PbcModule.Constant> constants, List<PbcModule.Text> names,
                                   List<FunctionSpec> specs, List<PbcModule.FunctionSignature> signatures,
                                   List<PbcModule.CallDescriptor> descriptors, int languageVersion) {
+        return buildWithExceptions(constants, names, specs, signatures, descriptors, List.of(), languageVersion);
+    }
+
+    public static PbcModule buildWithExceptions(List<PbcModule.Constant> constants, List<PbcModule.Text> names,
+                                                List<FunctionSpec> specs, List<PbcModule.FunctionSignature> signatures,
+                                                List<PbcModule.CallDescriptor> descriptors,
+                                                List<PbcModule.ExceptionRecord> exceptionRecords, int languageVersion) {
+        return buildWithExceptionsAndMaxStacks(constants, names, specs, signatures, descriptors, exceptionRecords,
+                List.of(), languageVersion);
+    }
+
+    public static PbcModule buildWithExceptionsAndMaxStacks(List<PbcModule.Constant> constants, List<PbcModule.Text> names,
+                                                            List<FunctionSpec> specs,
+                                                            List<PbcModule.FunctionSignature> signatures,
+                                                            List<PbcModule.CallDescriptor> descriptors,
+                                                            List<PbcModule.ExceptionRecord> exceptionRecords,
+                                                            List<Long> maxStackOverrides, int languageVersion) {
         Objects.requireNonNull(specs, "specs");
         if (specs.isEmpty()) {
             throw new IllegalArgumentException("A module function is required");
@@ -133,14 +150,25 @@ public final class PbcV2Fixtures {
             FunctionSpec spec = specs.get(id);
             byte[] functionCode = spec.code();
             int offset = code.size();
-            long maxStack = linearMaximumStack(functionCode, id, signatures, descriptors);
+            long maxStack = id < maxStackOverrides.size() ? maxStackOverrides.get(id)
+                    : exceptionRecords.isEmpty() ? linearMaximumStack(functionCode, id, signatures, descriptors) : 2;
             long resourceFlags = resourceFlags(spec, functionCode);
             featureFlags |= resourceFlags;
+            long exceptionStart = NO_NAME;
+            int exceptionCount = 0;
+            for (int recordIndex = 0; recordIndex < exceptionRecords.size(); recordIndex++) {
+                if (exceptionRecords.get(recordIndex).functionId() == id) {
+                    if (exceptionCount == 0) {
+                        exceptionStart = recordIndex;
+                    }
+                    exceptionCount++;
+                }
+            }
             PbcModule.Function function = new PbcModule.Function(spec.flags(), spec.parentFunctionId(),
                     spec.parameterCount(), 0, spec.nameIndex(), offset, functionCode.length,
                     spec.localSlots().size(), spec.cellSlots().size(), spec.freeVariables().size(),
                     spec.globalSlots().size(), spec.builtinSlots().size(), maxStack, id == 0 ? 0 : 64,
-                    resourceFlags, NO_NAME, 0, 0, spec.localSlots(), spec.cellSlots(), spec.freeVariables(),
+                    resourceFlags, exceptionStart, exceptionCount, 0, spec.localSlots(), spec.cellSlots(), spec.freeVariables(),
                     spec.globalSlots(), spec.builtinSlots());
             functions.add(function);
             code.writeBytes(functionCode);
@@ -148,14 +176,15 @@ public final class PbcV2Fixtures {
         }
         byte[] instructions = code.toByteArray();
         long headerSize = 32L + 20L * 8;
-        long[] lengths = {constantSize(constants), nameSize(names), functionSize(functions), 0, 0,
+        long exceptionSize = exceptionRecords.size() * 28L;
+        long[] lengths = {constantSize(constants), nameSize(names), functionSize(functions), 0, exceptionSize,
                 instructions.length, signatureSize(signatures), descriptorSize(descriptors)};
         long fileSize = headerSize + 8;
         for (long length : lengths) {
             fileSize += length;
         }
         int[] ids = {1, 2, 3, 4, 5, 6, PbcModule.SECTION_SIGNATURES, PbcModule.SECTION_CALL_DESCRIPTORS};
-        long[] counts = {constants.size(), names.size(), functions.size(), 0, 0, instructionCount,
+        long[] counts = {constants.size(), names.size(), functions.size(), 0, exceptionRecords.size(), instructionCount,
                 signatures.size(), descriptors.size()};
         List<PbcModule.Section> sections = new ArrayList<>();
         long offset = headerSize;
@@ -165,8 +194,8 @@ public final class PbcV2Fixtures {
         }
         PbcModule.Header header = new PbcModule.Header(PbcModule.FORMAT_V2, languageVersion, 0x0100, 0,
                 featureFlags, headerSize, 8, 20, 0, 0);
-        return new PbcModule(header, fileSize, sections, constants, names, functions, List.of(), List.of(), instructions,
-                instructionCount, signatures, descriptors);
+        return new PbcModule(header, fileSize, sections, constants, names, functions, List.of(), exceptionRecords,
+                instructions, instructionCount, signatures, descriptors);
     }
 
     public static PbcModule verified(PbcModule module) {
@@ -221,7 +250,7 @@ public final class PbcV2Fixtures {
                 case RAISE -> height - 1;
                 case JUMP, SETUP_EXCEPT, SETUP_FINALLY, END_FINALLY, YIELD, LOAD_ATTR -> height;
                 case JUMP_IF_FALSE, JUMP_IF_TRUE -> height - 1;
-                case FOR_ITER -> throw new IllegalArgumentException("Branching fixture is not supported");
+                case FOR_ITER -> height + 1;
             };
             if (height < 0) {
                 throw new IllegalArgumentException("Fixture stack underflow in function " + functionId);

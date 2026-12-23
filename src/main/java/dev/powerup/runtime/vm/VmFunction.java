@@ -1,6 +1,7 @@
 package dev.powerup.runtime.vm;
 
 import dev.powerup.runtime.pbc.PbcModule;
+import dev.powerup.runtime.pbc.PbcOpcode;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -45,6 +46,15 @@ final class VmFunction {
 
     int instructionCount() {
         return instructions.size();
+    }
+
+    boolean generator() {
+        for (VmInstruction instruction : instructions) {
+            if (instruction.opcode() == PbcOpcode.YIELD_VALUE) {
+                return true;
+            }
+        }
+        return false;
     }
 
     int targetIndex(VmInstruction instruction) {

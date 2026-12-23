@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dev.powerup.runtime.IteratorValue;
 import dev.powerup.runtime.pbc.PbcV2Fixtures.FunctionSpec;
 import dev.powerup.runtime.vm.VmExecutionResult;
 import dev.powerup.runtime.vm.VmExecutionStatus;
@@ -175,13 +176,11 @@ class PbcGeneratorVerifierTest {
     }
 
     @Test
-    void vmRejectsGeneratorExecutionWithoutSuspendingFrames() {
+    void vmReturnsLazyGeneratorForRequestedGeneratorFunction() {
         VmExecutionResult result = VirtualMachine.executeFunction(generatorModule(PbcModule.FORMAT_V2), "f", List.of());
 
-        assertEquals(VmExecutionStatus.UNSUPPORTED_FEATURE, result.status());
-        assertTrue(result.diagnostics().stream()
-                .anyMatch(diagnostic -> diagnostic.code().equals("GENERATOR_EXECUTION_UNAVAILABLE")),
-                result.diagnostics().toString());
+        assertEquals(VmExecutionStatus.COMPLETED, result.status(), result.diagnostics().toString());
+        assertTrue(result.valueOrThrow() instanceof IteratorValue);
     }
 
     private static PbcModule generatorModule(int languageVersion) {

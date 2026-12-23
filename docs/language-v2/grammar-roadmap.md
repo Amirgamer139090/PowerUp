@@ -1,10 +1,10 @@
 # Language v2 — Grammar Roadmap
 
 > **Status:** grammar audit with L2.7/L2.8 runtime-status notes, L3.0 generator
-> design, and the L3.1 generator frontend/verifier foundation. Statement `yield`
-> and its AST/classification are implemented; generator execution and normal V2
-> compiler emission remain deferred. See [generators.md](generators.md) and
-> [feature-matrix.md](feature-matrix.md).
+> design, L3.1 frontend/verifier foundation, and the Stage 3 runtime foundation.
+> Statement `yield` and its AST/classification are implemented; verified V2
+> fixtures execute generators, while normal V2 compiler emission remains deferred.
+> See [generators.md](generators.md) and [feature-matrix.md](feature-matrix.md).
 
 ---
 
@@ -55,7 +55,7 @@ work is parser + AST + compiler + VM, not lexing.
 | `import` / `from` | `IMPORT` `FROM` `AS` | **no** | **no** | `IMPORT_MODULE` throws |
 | `class` / methods / inheritance | `CLASS` `(` `)` | **no** | **no** | no object model |
 | `lambda` | `LAMBDA` | **yes (L2)** | **yes (L2)** | desugars to synthetic `FunctionDefinition` + `MAKE_FUNCTION` (v1.0) |
-| `yield` / generators | `YIELD` | **statement form (L3.1)** | **yes; `YieldStatement` + derived function classification** | V2 `YIELD_VALUE` verifier foundation; execution and normal V2 emission deferred |
+| `yield` / generators | `YIELD` | **statement form (L3.1)** | **yes; `YieldStatement` + derived function classification** | V2 `YIELD_VALUE` verified-V2 runtime foundation implemented; normal V2 emission remains deferred |
 | `global` / `nonlocal` | `GLOBAL` `NONLOCAL` | **no** | **no** | scope model exists |
 | `assert` | `ASSERT` | **no** | **no** | — |
 | `del` | `DEL` | **no** | **no** | — |
@@ -91,8 +91,9 @@ support. The order below follows dependency, not syntax convenience.
 6. **`global` / `nonlocal`** — resolver + compiler store-category changes.
 7. **Modules: `import` / `from`** — module loader + `IMPORT_MODULE` + allow-list.
 8. **Generators (`yield`)** — L3.1 implements the statement frontend and V2
-   verifier foundation; L3.2–L3.6 implement execution and the explicit V2
-   compiler path before async/await. See [generators.md](generators.md).
+   verifier foundation; the Stage 3 runtime foundation executes verified V2
+   fixtures. The explicit V2 compiler path and source-level acceptance remain
+   gated before async/await. See [generators.md](generators.md).
 9. **Classes & inheritance** — object value kind, `__init__`, method dispatch,
    attribute opcodes. *Depends on:* collections + generator iteration + modules.
 10. **Decorators** — built on functions + classes.

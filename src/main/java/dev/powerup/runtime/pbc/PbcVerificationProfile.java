@@ -10,7 +10,7 @@ import java.util.TreeSet;
 public record PbcVerificationProfile(PbcLimits limits, Set<String> builtinNames, Set<String> exceptionNames,
                                      Set<String> grantedCapabilities,
                                      Map<String, PbcModuleRegistration> moduleRegistry) {
-    private static final Set<String> DEFAULT_BUILTINS = Set.of("int", "iter", "len", "next", "range", "print", "Exception",
+    private static final Set<String> DEFAULT_BUILTINS = Set.of("int", "iter", "len", "next", "close", "range", "print", "Exception",
             "RuntimeError", "TypeError", "ValueError", "NameError", "UnboundLocalError", "ZeroDivisionError",
             "OverflowError", "IndexError", "KeyError", "ImportError", "PermissionError", "MemoryError",
             "RecursionError", "StopIteration", "powerup");

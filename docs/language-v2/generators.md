@@ -1,13 +1,17 @@
 # Language v2 — Generators and Resumable Iteration
 
-> **Status: L3.0 architecture plus the implemented L3.1 frontend/verifier
-> foundation.** Statement `yield`, immutable yield AST nodes, per-function
-> generator classification, V2-only `YIELD_VALUE = 0x92` decoding/verification,
-> and verified generator-function IDs are implemented. Generator objects,
-> lifecycle execution, frame suspension, cleanup, checkpoints, and compiler-wide
-> V2 emission are not implemented. The normal compiler remains PBC v1.0 and
-> rejects generator source explicitly. PBC v1.0 and all existing non-generator
-> behavior remain unchanged.
+> **Status: Stage 3 runtime foundation implemented with explicit limitations.**
+> Statement `yield`, immutable yield AST nodes, per-function generator
+> classification, V2-only `YIELD_VALUE = 0x92` decoding/verification, and verified
+> generator-function IDs are implemented. Verified V2 fixtures also execute lazy
+> generator objects, the six-state lifecycle, frame suspension/resumption,
+> `next`/`iter`/`close`, nested generators, exception/`finally` handling, GC
+> ownership, scheduler pauses, and the approved resource limits. The normal
+> compiler remains PBC v1.0 and rejects generator source explicitly with
+> `GENERATOR_EXECUTION_UNAVAILABLE`; compiler-wide V2 emission, V2 checkpoint
+> restoration, and cross-module generator execution remain gated. PBC v1.0 and
+> all existing non-generator behavior remain unchanged. Stage 3 is not complete
+> until those source-level and persistence gates are resolved.
 
 ---
 
@@ -18,18 +22,18 @@ existing iterator or scheduler APIs already provide generator suspension.
 
 | Area | Verified current behavior | Consequence for generators |
 |---|---|---|
-| Frontend | L3.1 adds `YieldStatement`, statement parsing, source locations, and `GeneratorAnalysis`; nested function bodies are excluded from each function's own classification. | Generator source is validated and classified, but compilation fails explicitly until the V2 execution path exists. |
-| Iterators | `IteratorValue` extends `IterableValue` with host-side `next()` and `hasNext()`. `ValueRuntime.iterator` returns an iterator itself or asks an `IterableValue` for one. Lists, dictionaries, strings, and ranges have concrete iterators. | A generator can implement the existing iterator interface, but its `next()` must drive a guest execution domain. `hasNext()` cannot be an exact lookahead without executing the body. |
-| `for` loops | `GET_ITER` obtains an iterator. `FOR_ITER` calls `next()` and catches only `StopIteration` as normal exhaustion; other failures propagate. | The same `next()`/normal-exhaustion protocol can be shared by collections and generators. Generator failures must not be mistaken for normal completion. |
-| Scheduler yield | PBC `YIELD` (`0x90`) has no operand and no stack effect. In a scheduler-controlled session it sets `yieldRequested`; `runSlice` returns `YIELDED` and resumes at the next instruction. Legacy execution reports `SCHEDULER_UNAVAILABLE`. | This is scheduler suspension, not a generator yield. It must retain its existing meaning. |
-| Frames | `VmFrame` owns an instruction pointer, `OperandStack`, locals and initialization flags, cells, parent/own capture environments, and active `VmExceptionRegion` objects. `VmExecutionContext` owns the active call stack, module state, active-call counts, instruction counter, and GC roots. | A generator needs ownership and detach/attach of its invocation frames, not a copy of the whole execution context. |
-| Exceptions | `VmExceptionRegion` stores protected/finally state and pending exception, return, jump, or normal actions. `dispatchException` unwinds frames and runs required cleanup. | Suspension must preserve region state and pending actions. A yield is not an exception and does not exit a protected region. |
-| GC | `ManagedHeap` performs bounded mark-and-sweep. `VmFrame.close()` releases exception regions, clears operand slots, releases frame bytes, and unregisters the frame. `ManagedHeap.sweep()` does not call `VmFrame.close()`, and operand-slot charges are not independent heap allocation records. | Simply dropping roots for a detached generator frame is not a safe reclamation design. Abandoned-generator cleanup requires an explicit cleanup-aware mechanism. |
-| Checkpoints | Checkpoint version 1 supports stable V1 scheduler sessions. `VmCheckpointCodec` rejects V2 encoding and decoding with `CHECKPOINT_NOT_ELIGIBLE`; V2 restore is rejected before graph decoding. | Generator-containing V2 states must be rejected explicitly. No generator state may be omitted to make a checkpoint appear valid. |
-| Budgets | `VmExecutionProfile` bounds total instructions, call depth, operand stack, logical memory, collection elements, and arguments. `SchedulerProfile` bounds task count, quanta, cycle work, and scheduler memory. | Generator resumes share the owning execution domain's budgets. A generator yield does not reset or transfer an instruction budget. |
+| Frontend | The L3.1 frontend adds `YieldStatement`, statement parsing, source locations, and `GeneratorAnalysis`; nested function bodies are excluded from each function's own classification. | Generator source is validated and classified, but the normal compiler still fails explicitly until the separately approved V2 compiler path exists. |
+| Iterators | `IteratorValue` extends `IterableValue` with host-side `next()` and `hasNext()`. `ValueRuntime.iterator` returns an iterator itself or asks an `IterableValue` for one. Lists, dictionaries, strings, and ranges have concrete iterators. `VmGenerator` implements the same interface. | A generator's guest `next()` drives its owned execution domain. `hasNext()` is only a state query and never executes the body. |
+| `for` loops | `GET_ITER` obtains an iterator. `FOR_ITER` calls `next()` and catches only `StopIteration` as normal exhaustion; other failures propagate. The VM routes generator iteration through its driver. | Collections and generators share the canonical protocol. Generator failures are not mistaken for normal completion. |
+| Scheduler yield | PBC `YIELD` (`0x90`) has no operand and no stack effect. In a scheduler-controlled session it sets `yieldRequested`; `runSlice` returns `YIELDED` and resumes at the next instruction. Legacy execution reports `SCHEDULER_UNAVAILABLE`. | This is scheduler suspension, not a generator yield. It retains its existing meaning and can pause a running generator without changing its state. |
+| Frames | `VmFrame` owns an instruction pointer, `OperandStack`, locals and initialization flags, cells, parent/own capture environments, and active `VmExceptionRegion` objects. `VmExecutionContext` owns the active call stack, module state, active-call counts, instruction counter, and GC roots. `VmGeneratorRuntime` owns private generator frame stacks and drivers. | A generator owns its invocation frames and detaches/reattaches them as needed; it does not copy the caller frames or the whole execution context. |
+| Exceptions | `VmExceptionRegion` stores protected/finally state and pending exception, return, jump, or normal actions. `dispatchException` unwinds frames and runs required cleanup. The generator driver preserves and restores those regions. | Suspension preserves region state and pending actions. A yield is not an exception and does not exit a protected region. |
+| GC | `ManagedHeap` performs bounded mark-and-sweep. Generator and frame allocations have reference sources and resource-only cleanup callbacks. `VmFrame.cleanupForSweep()` releases exception regions and operand slots without executing guest code. | Abandoned generators are reclaimed without running guest `finally` suites. Explicit `close()` remains the guest-cleanup operation. |
+| Checkpoints | Checkpoint version 1 supports stable V1 scheduler sessions. `VmCheckpointCodec` rejects V2 encoding and decoding with `CHECKPOINT_NOT_ELIGIBLE`; V2 restore is rejected before graph decoding. The context also requires generator drivers and suspended generators to be idle. | Generator-containing V2 states are rejected explicitly. No generator state may be omitted to make a checkpoint appear valid. |
+| Budgets | `VmExecutionProfile` bounds total instructions, call depth, operand stack, logical memory, collection elements, and arguments. `SchedulerProfile` bounds task count, quanta, cycle work, and scheduler memory. `VmGeneratorRuntime` enforces 64 suspended generators and 64 nested generator drivers. | Generator resumes share the owning execution domain's budgets. A generator yield does not reset or transfer an instruction budget. |
 
-The smallest safe architecture is therefore: **a generator value with its own
-invocation-frame stack, a reusable frame runner, and a verified V2 generator-yield
+The implemented architecture is **a generator value with its own
+invocation-frame stack, a reusable frame driver, and a verified V2 generator-yield
 instruction**. It is not a second VM, a thread, or an asynchronous task.
 
 ---
@@ -148,18 +152,20 @@ A generator completes when its body returns after required `finally` cleanup:
 
 - `return` and implicit end-of-body completion produce a completion value of
   `None`.
-- `return expression` is rejected by the L3.1 validator while the owner’s
-  non-`None` completion-value restriction is active; it is a future runtime
-  semantic, not currently accepted generator behavior.
+- Source-level `return expression` in a generator is rejected by the frontend
+  while the owner’s non-`None` completion-value restriction is active.
+- For verified V2 fixtures, the runtime also rejects a non-`None` return with a
+  guest `RUNTIME_ERROR` (`Generator return values must be None`) and transitions
+  the generator to `FAILED`. The verifier does not yet statically prove this
+  restriction for every possible control-flow path.
 - Completion releases the invocation frames and transitions to `COMPLETED`.
 - The next `next()` raises normal `StopIteration`; `for` treats that as normal
   loop termination and ignores the completion value.
 - Repeated `next()` calls on a completed generator remain completed and produce
   the same deterministic exhaustion behavior. They never restart the body.
 
-The owner has initially restricted generator return values to `None`; L3.1
-enforces this with `GENERATOR_RETURN_VALUE_UNSUPPORTED`. The abstract
-iterator protocol may carry an optional completion value on normal
+The owner has initially restricted generator return values to `None`. The
+abstract iterator protocol may carry an optional completion value on normal
 `StopIteration`, but the guest surface is deferred until a dedicated
 `StopIteration.value` adapter is separately approved. The current
 `GuestExceptionValue` contains only type, message, and context, and current
@@ -237,10 +243,10 @@ from looking like an empty successful iterator.
 
 ### 3.3 Explicit close
 
-The recommended source-level operation is a proposed `close(iterator)` builtin,
-because the current language has no general object-method model. Other iterator
-types reject it with `TypeError`. The semantic close operation is required even
-if a different surface spelling is approved later.
+The runtime foundation implements the approved `close(iterator)` builtin because
+the current language has no general object-method model. Other iterator types
+reject it with `TypeError` (`close expects a generator`). The builtin is available
+to verified V2 callers; source compiler enablement remains a separate gate.
 
 For a suspended generator, close injects an internal, non-ordinary
 `GeneratorExit` at the suspended yield's source origin. Ordinary `except
@@ -249,8 +255,9 @@ in their normal nested order:
 
 - successful cleanup releases all frames and transitions to `CLOSED`;
 - a cleanup exception transitions to `FAILED` and propagates that exception;
-- a `YIELD_VALUE` during close is rejected with `RuntimeError`, transitions to
-  `FAILED`, and prevents a partially closed state;
+- a `YIELD_VALUE` during close is a hard VM failure with a guest-visible
+  `RuntimeError` diagnostic, transitions to `FAILED`, and cannot be suppressed by
+  an ordinary `except` handler;
 - hard resource and cancellation failures follow the existing VM failure rules.
 
 Closing `CREATED` performs no body execution. Closing an already completed,
@@ -293,18 +300,20 @@ closure semantics.
 A generator object owns a **private invocation-frame stack** and its execution
 state. The caller's frames are never copied into that stack. On first resume, the
 VM creates the generator function frame from the closure and normalized arguments;
-on later resumes it reattaches the same frames.
+on later resumes it reattaches the same frames. `VmGeneratorRuntime` implements
+this ownership with `NEXT`, `FOR_ITER`, and `CLOSE` drivers.
 
-The execution loop must support a driver that temporarily attaches a generator's
-private stack and then restores the caller's stack. This can reuse the existing
-`VmFrame`, `OperandStack`, `VmCell`, `VmCaptureEnvironment`, and
-`VmExceptionRegion` objects. It must not duplicate the entire `VmExecutionContext`.
-Module globals, constants, builtin adapters, capability checks, and the instruction
-counter remain shared execution-domain services.
+The execution loop temporarily attaches a generator's private stack and then
+restores the caller's stack. It reuses the existing `VmFrame`, `OperandStack`,
+`VmCell`, `VmCaptureEnvironment`, and `VmExceptionRegion` objects without
+duplicating the entire `VmExecutionContext`. Module globals, constants, builtin
+adapters, capability checks, and the instruction counter remain shared
+execution-domain services.
 
 The current single-module restriction remains: a generator can resume only in
-its defining execution context. A future module loader must define how defining
-module state, globals, closures, and capabilities are isolated before cross-module
+its defining execution context. Foreign-context resumes are rejected with a
+guest `RuntimeError`. A future module loader must define how defining module
+state, globals, closures, and capabilities are isolated before cross-module
 generator calls are allowed.
 
 ### 5.2 State preserved at a yield
@@ -320,10 +329,12 @@ generator calls are allowed.
 | Execution domain | Preserve the owning context, module view, active-call/recursion accounting, capability adapters, and instruction/memory counters. |
 | Device state | A yield is allowed only at the same safe-point standard as checkpointing: no ambiguous in-flight device side effect may be hidden. |
 
-Before detaching frames, the VM validates the saved IP, stack height, local and
-cell references, exception records, module identity, and resource counters against
-the verified module. A mismatch fails closed; it never publishes a partially
-initialized suspended generator.
+Before detaching frames, the runtime checks driver/frame ownership, attached
+frame count, and frame membership against the active call stack. The verified
+module supplies the instruction and exception metadata used by the existing VM.
+A mismatch fails closed rather than publishing a partially initialized suspended
+generator. Persistent resume-map validation and cross-module state validation
+remain future checkpoint/module-loader work.
 
 ### 5.3 Resume and quantum boundaries
 
@@ -391,24 +402,23 @@ stack: [value] -> []
 
 The collision audit found no existing assignment for `0x92`; `0x90` remains
 scheduler `YIELD`, `0x91` remains `HALT`, and V1 decoding rejects `0x92` as an
-unknown/reserved opcode. L3.1 implements decoding, stack verification, and
-derived generator metadata only. The VM explicitly reports generator execution
-as unavailable; it does not suspend or resume frames.
+unknown/reserved opcode. The frontend/verifier foundation and the verified-V2
+runtime now implement decoding, stack verification, derived generator metadata,
+and execution.
 
-The future runtime instruction will pop the yielded value and transfer it to the
-active generator caller. Its verified normal resume fallthrough has stack height
-`inputHeight - 1`; L3.1 checks that stack contract without executing it. The
-future V2 compiler lowering will be:
+At runtime, `YIELD_VALUE` pops the yielded value and transfers it to the active
+generator caller. Its verified normal resume fallthrough has stack height
+`inputHeight - 1`. The approved V2 compiler lowering will be:
 
 ```text
 yield expression  => evaluate expression; YIELD_VALUE
 yield             => LOAD_NONE; YIELD_VALUE
 ```
 
-There is no trailing `POP`: the instruction itself consumes the value. L3.1 does
-not emit this lowering; the normal compiler rejects generator source explicitly.
-The verifier checks the ordinary control-flow heights needed by a later suspended
-frame implementation.
+There is no trailing `POP`: the instruction itself consumes the value. The
+runtime foundation does not enable this lowering; the normal compiler rejects
+generator source explicitly. The verifier checks the ordinary control-flow
+heights used by the suspended-frame implementation.
 
 ### 7.3 Function metadata and feature flags
 
@@ -447,14 +457,16 @@ The verifier requirements are:
   instruction;
 - reject malformed generator metadata before any frame can execute.
 
-L3.1 implements the opcode/version, module-boundary, stack-effect, terminal, and
-ordinary CFG checks and returns verified generator IDs. Full suspended cleanup-path
-and persistent resume-map validation belongs to L3.3; no frame is executed by this
-milestone.
+The verifier implements opcode/version, module-boundary, stack-effect, terminal,
+and ordinary CFG checks and returns verified generator IDs. The runtime preserves
+active exception regions and pending actions at suspension. Full static proof of
+every suspended cleanup path, persistent resume-map validation, and the related
+non-`None` return proof remain future verifier work; the runtime fails closed when
+it cannot safely complete an operation.
 
-No new PBC stack-map section is needed initially. The verifier's derived
-per-instruction height map and exception records are sufficient for in-memory
-suspension validation. A future persistent suspended-frame format must define its
+No new PBC stack-map section is needed for in-memory execution. The verifier's
+derived per-instruction height map and exception records supply the ordinary
+control-flow contract. A future persistent suspended-frame format must define its
 own versioned stack-map/checkpoint representation; it must not alter PBC v1.0 or
 silently add fields to existing function records.
 
@@ -471,8 +483,9 @@ silently add fields to existing function records.
 | Host `next`/`iter` | Use the canonical iterator adapter; never expose a raw frame or host callable to guest code. |
 | Device bridge | Receives only already-produced guest values. It must not gain generator resume or raw-frame access. |
 
-Normal compiler output remains V1. V2 generator fixtures may be built for design
-validation, but compiler-wide V2 emission requires a separate approved milestone.
+Normal compiler output remains V1. Verified V2 generator fixtures execute through
+decode → verify → VM, including lazy calls, iteration, suspension, close, and GC.
+Compiler-wide V2 emission still requires the separately approved compiler path.
 
 ---
 
@@ -493,30 +506,23 @@ through the active caller stack. Active driver frames remain ordinary context
 roots. Generator cycles, including generator → closure → cell → generator, use the
 existing identity-based, bounded mark traversal.
 
-### 8.2 Required abandoned-generator cleanup
+### 8.2 Implemented abandoned-generator cleanup
 
-The current GC has an important limitation: `ManagedHeap.sweep()` releases registered
-allocation records but does not invoke `VmFrame.close()`. Operand-stack slot charges
-are accounting entries rather than independent heap records. Therefore, merely
-making a generator unreachable is not enough to reclaim a detached frame safely.
+`ManagedHeap` now supports allocation cleanup callbacks. Unreachable generator and
+frame allocations are processed with **resource-only teardown** before their
+records are swept:
 
-L3 must add a **cleanup-aware teardown phase** before sweeping unreachable
-generator graphs, or an equivalent eager abandonment queue at a VM safe point.
-The mechanism must:
+1. unreachable generator graphs are identified without running guest code;
+2. frame teardown releases exception regions and operand slots idempotently;
+3. generator invocation references and frame/accounting charges are released once;
+4. caller-owned values and all live generator graphs remain rooted;
+5. active generators cannot be collected, and cleanup failures remain bounded and
+   deterministic.
 
-1. identify unreachable generator graphs without running guest code;
-2. perform idempotent frame/resource teardown, including operand slots and
-   exception regions, with bounded work;
-3. release every charge exactly once before or during the sweep;
-4. preserve caller-owned values and all live generator graphs;
-5. fail bounded and deterministically if cleanup cannot complete.
-
-The recommended abandonment policy is **resource-only teardown**: garbage
-collection does not execute guest `finally` suites. Explicit `close()` is the
-operation that runs guest cleanup. If the owner requires `finally` execution on
-abandonment, it must be scheduled as a bounded cleanup task at a safe point, not
-run inside GC. This policy difference must be approved and documented before
-implementation.
+Garbage collection does **not** execute guest `finally` suites or arbitrary guest
+code. Explicit `close()` is the operation that runs guest cleanup. This policy was
+approved for the runtime foundation and is covered by live/abandoned generator GC
+tests, including heap validation and suspended-count accounting.
 
 ### 8.3 Measurable invariants
 
@@ -559,12 +565,13 @@ capabilities, and budgets.
 - Scheduled tasks retain deterministic round-robin fairness because instruction
   charges and quantum checks remain in the existing scheduler loop.
 
-The owner approved initial limits of 64 suspended generators and 64 nested
-generator levels (`maxSuspendedGenerators` and `maxGeneratorDepth`). They are
-constraints for the later runtime stages, not constants implemented by L3.1.
-The total suspended frame bytes remain constrained by `maxMemoryBytes`; active
-frame depth continues to use `maxCallDepth`. Allocation and resume paths must
-enforce the limits before creating objects or attaching frames.
+The owner-approved initial limits of 64 suspended generators and 64 nested
+generator levels are implemented as `MAX_SUSPENDED_GENERATORS` and
+`MAX_GENERATOR_DEPTH` in `VmGeneratorRuntime`. The total suspended frame bytes
+remain constrained by `maxMemoryBytes`; active frame depth continues to use
+`maxCallDepth`. Allocation and resume paths enforce the limits before creating
+objects or attaching frames, and violations surface as deterministic guest
+`RUNTIME_ERROR` diagnostics.
 
 Async/await may later build on generator suspension, but it must retain a separate
 task model and must not confuse a yielded iterator value with a scheduled task
@@ -574,15 +581,15 @@ suspension.
 
 ## 10. Checkpoints and compatibility
 
-V2 checkpoint restoration remains unsupported after L3.1. Any
-generator-containing V2 execution state must be rejected with
-`CHECKPOINT_NOT_ELIGIBLE` during encoding and before graph decoding during
-restoration. Rejection must not advance, close, or partially mutate the running
-session. No suspended frame, generator object, closure default, or module identity
-may be silently omitted.
+V2 checkpoint restoration remains unsupported. Any generator-containing V2
+execution state is rejected with `CHECKPOINT_NOT_ELIGIBLE` during encoding and
+before graph decoding during restoration. The context also requires all generator
+drivers and suspended generators to be idle before checkpoint eligibility. Rejection
+does not advance, close, or partially mutate the running session. No suspended
+frame, generator object, closure default, or module identity may be silently omitted.
 
-V1 modules cannot contain the proposed generator instruction, so existing V1
-programs and checkpoint version 1 behavior remain unchanged.
+V1 modules cannot contain `YIELD_VALUE`, so existing V1 programs and checkpoint
+version 1 behavior remain unchanged.
 
 A future checkpoint version must independently define generator state restoration,
 including exact module/profile identity, function code and signature identity,
@@ -596,6 +603,12 @@ operation, never a RAM-saving side effect of suspension.
 ---
 
 ## 11. Testing strategy
+
+The runtime foundation currently has 26 focused `GeneratorRuntimeTest` tests plus
+the frontend/verifier tests. The complete JDK-only suite passes with 903 tests.
+The table below records the full target matrix; source-level compiler integration,
+persistent checkpoint restoration, and cross-module execution remain future
+acceptance work.
 
 | Area | Required cases |
 |---|---|
@@ -619,18 +632,18 @@ ownership after abandoned-generator collection, not merely object reachability.
 
 ## 12. Implementation roadmap
 
-L3.1 is complete for frontend and verifier foundations. L3.2–L3.6 remain
-**planned and not started**; no generator execution or compiler-wide V2 path is
-implemented.
+L3.1 is complete for frontend and verifier foundations. The Stage 3 runtime
+foundation for L3.2–L3.4 is implemented and tested with verified V2 fixtures;
+it is **not yet source-complete**. L3.5 and L3.6 remain planned and gated.
 
 | Milestone | Scope and dependencies | Required evidence / acceptance |
 |---|---|---|
-| L3.1 Frontend and verifier foundation | **Complete:** yield AST/parser/static analysis, V2-only `YIELD_VALUE` decoding, derived generator IDs, stack/control-flow verification, and adversarial fixtures. | 22 focused tests plus the full JDK-only suite; V1 golden tests unchanged; generator compilation fails explicitly and no normal V2 output is emitted. |
-| L3.2 Generator value and lifecycle | Depends on L3.1. Add iterator value, lazy call adapter, `next`/`close`, six-state machine, basic frame creation and terminal cleanup. | Lazy/first-yield/completion/return/reentrancy tests through source-to-VM integration where the V2 compiler path is enabled. |
-| L3.3 Suspension, exceptions, and GC | Depends on L3.2. Add private frame-stack detach/attach, pending-finally preservation, cleanup-aware abandoned-generator teardown, and accounting tests. | Suspension/finally/close/GC/adversarial tests prove no leaked frames or charges. |
-| L3.4 Nested execution and resource limits | Depends on L3.3. Add nested/recursive resume chains, suspended count/depth limits, scheduler integration, and device-safe-point checks. | Budget, fairness, recursion, nesting, and resource-exhaustion tests pass. |
-| L3.5 Explicit V2 compiler path | Depends on L3.4 and separate owner approval. Enable versioned generator compilation without changing normal V1 output or migrating saved data automatically. | Golden V1 compatibility, V2 source-to-PBC-to-VM tests, explicit migration documentation. |
-| L3.6 Checkpoint extension, if requested | Separate owner approval and checkpoint design. Define generator-aware checkpoint versioning and restoration; do not infer it from PBC V2. | Exact-identity restore, malformed-state rejection, no partial mutation, V1 compatibility. |
+| L3.1 Frontend and verifier foundation | **Complete:** yield AST/parser/static analysis, V2-only `YIELD_VALUE` decoding, derived generator IDs, stack/control-flow verification, and adversarial fixtures. | Frontend/verifier tests pass; V1 golden tests remain unchanged; generator compilation fails explicitly and no normal V2 output is emitted. |
+| L3.2 Generator value and lifecycle | **Runtime foundation implemented:** iterator value, lazy call adapter, `next`/`close`, six-state machine, frame creation, and terminal cleanup. Source acceptance depends on L3.5. | Lazy/first-yield/completion/return/reentrancy tests pass through verified V2 VM fixtures; source-to-VM integration remains pending. |
+| L3.3 Suspension, exceptions, and GC | **Runtime foundation implemented:** private frame-stack detach/attach, pending-finally preservation, resource-only abandoned-generator teardown, and accounting tests. | Suspension/finally/close/GC tests pass; no leaked frames or charges in the focused heap checks. |
+| L3.4 Nested execution and resource limits | **Runtime foundation implemented:** nested resume chains, suspended count/depth limits, scheduler integration, and shared instruction budgets. Device-safe-point and source acceptance remain gated. | Budget, recursion, nesting, scheduler, and resource-exhaustion tests pass in the JDK-only suite. |
+| L3.5 Explicit V2 compiler path | Depends on the runtime foundation and separate owner approval. Enable versioned generator compilation without changing normal V1 output or migrating saved data automatically. | Golden V1 compatibility, V2 source-to-PBC-to-VM tests, and explicit migration documentation are still required. |
+| L3.6 Checkpoint extension, if requested | Separate owner approval and checkpoint design. Define generator-aware checkpoint versioning and restoration; do not infer it from PBC V2. | Exact-identity restore, malformed-state rejection, no partial mutation, and V1 compatibility are still required. |
 
 Generator expressions, `yield from`, send/throw channels, custom guest iterable
 objects, and cross-module generator execution remain later, separately specified
@@ -640,22 +653,22 @@ features.
 
 ## 13. Owner decisions and remaining gates
 
-L3.1 applies these approved constraints:
+The approved constraints applied by the runtime foundation are:
 
 1. `YIELD_VALUE = 0x92` is reserved for V2 after the collision audit; scheduler
    `YIELD = 0x90` is unchanged.
 2. Generator return values are initially restricted to `None`; a future
-   `StopIteration.value` surface needs separate approval.
-3. Abandoned-generator GC cleanup must never execute guest code.
-4. The initial suspended-generator and nested-depth limits are 64 each, to be
-   enforced when the runtime stages arrive.
-5. `close(iterator)` is the initial builtin API; `hasNext()` must not execute a
+   `StopIteration.value` surface needs separate approval. The runtime guard is
+   implemented, but static verifier proof remains pending.
+3. Abandoned-generator GC cleanup never executes guest code.
+4. The suspended-generator and nested-depth limits are 64 each and are enforced.
+5. `close(iterator)` is the initial builtin API; `hasNext()` does not execute a
    generator speculatively.
 6. Generators remain restricted to their current execution context until a
    module loader exists.
 
-Remaining implementation gates are the L3.2 lifecycle, L3.3 suspension/GC,
-L3.4 resource integration, L3.5 explicit V2 compiler path, and optional L3.6
-checkpoint extension. A future feature-bit allocation, non-`None` completion
-payload, cross-module execution, or checkpoint restoration requires a separate
-owner decision; none is inferred from this frontend milestone.
+Remaining implementation gates are the explicit V2 compiler path, source-level
+integration acceptance, optional checkpoint extension, cross-module execution,
+and stronger static verifier proofs. A future feature-bit allocation, non-`None`
+completion payload, cross-module execution, or checkpoint restoration requires
+a separate owner decision; none is inferred from the runtime foundation.

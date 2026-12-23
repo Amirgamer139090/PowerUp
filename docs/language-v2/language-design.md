@@ -155,14 +155,16 @@ more complete language, runtime, and toolchain. Goals:
 
 - **Current state:** host-driven cooperative scheduler (`Scheduler`) with
   tasks, ready queue, wait/cancel, instruction budgets, and checkpointing. The
-  VM supports incremental `runSlice` and cooperative `YIELD` (opcode only).
+  VM supports incremental `runSlice` and cooperative `YIELD`; verified V2
+  fixtures also execute synchronous generator suspension with shared budgets.
 - **Direction:**
   - Keep **cooperative, deterministic** scheduling. No preemptive threads in
     the guest.
   - Add language-level `async`/`await` (or `spawn`/`join`) only after generators
     and the scheduler surface stabilize; map them onto the existing task model.
-  - `yield`/generators require resumable frames — design together with the
-    generator milestone.
+  - `yield`/generators use resumable frames in the verified-V2 runtime foundation;
+    normal source compiler emission and checkpoint/cross-module support remain
+    separately gated.
 
 ## 12. Memory and resource model
 

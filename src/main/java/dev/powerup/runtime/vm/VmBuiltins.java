@@ -26,6 +26,7 @@ final class VmBuiltins {
             case "iter" -> iter(arguments);
             case "len" -> len(arguments);
             case "next" -> next(arguments);
+            case "close" -> close(arguments);
             case "range" -> range(arguments);
             case "print" -> print(arguments);
             default -> {
@@ -88,7 +89,18 @@ final class VmBuiltins {
         if (!(arguments.get(0) instanceof IteratorValue iterator)) {
             throw typeError("next expects an iterator");
         }
+        if (iterator instanceof VmGenerator generator) {
+            return context.nextFromGenerator(generator);
+        }
         return iterator.next();
+    }
+
+    private Value close(List<Value> arguments) {
+        requireArity(arguments, 1, "close");
+        if (!(arguments.get(0) instanceof VmGenerator generator)) {
+            throw typeError("close expects a generator");
+        }
+        return generator.close();
     }
 
     private Value range(List<Value> arguments) {

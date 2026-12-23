@@ -1,10 +1,12 @@
 # Language v2 — Security Model
 
 > **Status:** L0 audit + L2.7 Phase A hardening + L2.8 adversarial validation
-> + L3.0 generator design + L3.1 frontend/verifier foundation. The deterministic,
-> capability-based, default-deny sandbox is **preserved**. V2 metadata and call
-> binding receive pre-execution validation; unsupported checkpoint/module states
-> fail closed. Generator execution security remains deferred to L3.2–L3.4; see
+> + L3.0 generator design + L3.1 frontend/verifier foundation + the Stage 3
+> generator runtime foundation. The deterministic, capability-based, default-deny
+> sandbox is **preserved**. V2 metadata and call binding receive pre-execution
+> validation; unsupported checkpoint/module states fail closed. Verified-V2
+> generator resumes share the existing budgets and boundaries; compiler emission,
+> cross-module execution, and checkpoint restoration remain gated. See
 > [generators.md](generators.md).
 
 ---
@@ -68,7 +70,9 @@ Enforced per execution (`VmExecutionProfile` defaults):
 | Memory (logical bytes) | 4,194,304 | `ResourceAccounting` |
 | Collection elements | 1,000,000 | `ResourceAccounting` |
 | Call arguments | 64 | `call` / `validateArguments` |
-| Recursion (per function) | declared (≤64) | `invokeClosure` |
+| Recursion (per function) | declared (≤64) | `invokeClosure` / generator resume checks |
+| Suspended generators | 64 | `VmGeneratorRuntime` |
+| Nested generator drivers | 64 | `VmGeneratorRuntime` |
 | Exception nesting | 64 | `setupException` |
 
 Scheduler adds per-cycle instruction/work budgets and task/queue limits
@@ -84,9 +88,10 @@ Scheduler adds per-cycle instruction/work budgets and task/queue limits
   module calls are rejected rather than executed with the wrong module state.
 - Dictionary keys are restricted to int/str/bool/None on restore
   (`ValueRuntime.restoreDictionaryContents`). Generator-containing V2 execution
-  states are also refused rather than serialized with omitted frames. The L2.8
-  adversarial evidence and remaining module/checkpoint boundaries are recorded in
-  [pbc-v2-audit.md](pbc-v2-audit.md).
+  states are also refused rather than serialized with omitted frames, and the
+  context requires generator drivers/suspended generators to be idle for checkpoint
+  eligibility. The L2.8 adversarial evidence and remaining module/checkpoint
+  boundaries are recorded in [pbc-v2-audit.md](pbc-v2-audit.md).
 
 ### 2.5 Host access restrictions
 
@@ -123,24 +128,24 @@ Any new host capability (e.g. a new device API, file access, network) must:
 
 ---
 
-## 5. Generator security design and L3.1 boundary
+## 5. Generator security and runtime boundary
 
-- Future generators will be guest `Value`/`IteratorValue` objects. Suspended
-  frames, captured cells, closures, and module identity must stay inside the
-  managed VM boundary; no raw frame or host callable may be exposed to guest code.
-- Generator resumes will share the owning context's instruction, memory,
-  call-depth, recursion, and capability limits. The owner approved initial
-  suspended-generator and nested-depth limits of 64 each for the later runtime
-  stages; L3.1 does not implement those runtime counters or an unlimited mode.
-- Current `ManagedHeap.sweep()` does not invoke `VmFrame.close()` and operand
-  slots are not independent heap records. Abandoned generators require a
-  cleanup-aware teardown phase or eager abandonment queue before collection;
-  dropping roots alone is not a safe security or accounting strategy.
+- Generators are guest `Value`/`IteratorValue` objects. Suspended frames,
+  captured cells, closures, and module identity stay inside the managed VM
+  boundary; no raw frame or host callable is exposed to guest code.
+- Generator resumes share the owning context's instruction, memory, call-depth,
+  recursion, and capability limits. The runtime enforces 64 suspended generators
+  and 64 nested generator drivers before allocation/attachment; there is no
+  unlimited-generator mode.
+- `ManagedHeap` cleanup callbacks perform resource-only teardown for unreachable
+  generator and frame allocations. GC never executes guest `finally` suites or
+  arbitrary guest code; explicit `close()` is the guest-cleanup operation.
 - Generator yield is not scheduler cancellation or async task suspension. It
-  preserves the existing deterministic budget and capability model.
+  preserves the existing deterministic budget and capability model, and
+  `hasNext()` never executes a generator speculatively.
 - Generator-containing V2 checkpoint states remain rejected with
   `CHECKPOINT_NOT_ELIGIBLE`; no suspended frame or generator state is silently
-  omitted. V1 checkpoint behavior is unchanged. L3.1 adds verifier rejection of
-  V1 `YIELD_VALUE`, module-function yield, and invalid stack/control flow, while
-  the VM explicitly refuses generator execution. See [generators.md](generators.md)
-  §§7–10 for the complete design and open gates.
+  omitted. V1 checkpoint behavior is unchanged. The verifier rejects V1
+  `YIELD_VALUE`, module-function yield, and invalid stack/control flow; verified
+  V2 fixtures execute through the same managed VM boundary. See
+  [generators.md](generators.md) §§7–10 for the complete design and open gates.

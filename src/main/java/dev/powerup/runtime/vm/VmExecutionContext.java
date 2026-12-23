@@ -49,6 +49,7 @@ final class VmExecutionContext {
     private final VmOperators operators;
     private final VmBuiltins builtins;
     private final VmArgumentBinder argumentBinder;
+    private final VmGeneratorRuntime generators = new VmGeneratorRuntime(this);
     private final ArrayDeque<VmFrame> callStack = new ArrayDeque<>();
     private final Map<Integer, Integer> activeCalls = new HashMap<>();
     private final Map<String, VmBuiltin> builtinCache = new LinkedHashMap<>();
@@ -71,6 +72,9 @@ final class VmExecutionContext {
     private boolean yieldRequested;
     private int currentFunctionId = -1;
     private long currentOffset = -1;
+    private VmInstruction currentInstruction;
+    private int currentNextIndex = -1;
+    private boolean executingInstruction;
     private long executedInstructions;
     private boolean exceptionTransition;
     private final VmDeviceBridge deviceBridge;
@@ -198,6 +202,7 @@ final class VmExecutionContext {
                             "Internal VM failure: " + error.getClass().getSimpleName()), snapshotGlobals());
         } finally {
             terminated = true;
+            generators.abortForFailure();
         }
     }
 
@@ -233,6 +238,7 @@ final class VmExecutionContext {
                     Math.toIntExact(executedInstructions - startingInstructions), Optional.empty());
         } catch (UnhandledGuestException signal) {
             terminated = true;
+            generators.abortForFailure();
             if (cancellationException != null) {
                 return cancelledSlice(signal, startingInstructions);
             }
@@ -240,11 +246,13 @@ final class VmExecutionContext {
                     Math.toIntExact(executedInstructions - startingInstructions), Optional.of(guestFailure(signal)));
         } catch (VmFailure failure) {
             terminated = true;
+            generators.abortForFailure();
             return VmExecutionSlice.of(VmSliceStatus.FAILED,
                     Math.toIntExact(executedInstructions - startingInstructions),
                     Optional.of(VmExecutionResult.failure(failure.status(), failure.diagnostic(), snapshotGlobals())));
         } catch (MemoryError error) {
             terminated = true;
+            generators.abortForFailure();
             return VmExecutionSlice.of(VmSliceStatus.FAILED,
                     Math.toIntExact(executedInstructions - startingInstructions),
                     Optional.of(VmExecutionResult.failure(VmExecutionStatus.MEMORY_LIMIT_EXCEEDED,
@@ -252,10 +260,12 @@ final class VmExecutionContext {
                                     error.getMessage()), snapshotGlobals())));
         } catch (RuntimeError error) {
             terminated = true;
+            generators.abortForFailure();
             return VmExecutionSlice.of(VmSliceStatus.FAILED,
                     Math.toIntExact(executedInstructions - startingInstructions), Optional.of(runtimeFailure(error)));
         } catch (ManagedHeap.CollectionException error) {
             terminated = true;
+            generators.abortForFailure();
             String code = error.failure() == ManagedHeap.CollectionFailure.WORK_LIMIT_EXCEEDED
                     ? "GC_WORK_LIMIT_EXCEEDED" : "GC_COLLECTION_FAILED";
             return VmExecutionSlice.of(VmSliceStatus.FAILED,
@@ -264,6 +274,7 @@ final class VmExecutionContext {
                             diagnostic(VmExecutionStatus.FAILED, code, error.getMessage()), snapshotGlobals())));
         } catch (ArithmeticException error) {
             terminated = true;
+            generators.abortForFailure();
             return VmExecutionSlice.of(VmSliceStatus.FAILED,
                     Math.toIntExact(executedInstructions - startingInstructions),
                     Optional.of(VmExecutionResult.failure(VmExecutionStatus.FAILED,
@@ -271,6 +282,7 @@ final class VmExecutionContext {
                             snapshotGlobals())));
         } catch (RuntimeException error) {
             terminated = true;
+            generators.abortForFailure();
             return VmExecutionSlice.of(VmSliceStatus.FAILED,
                     Math.toIntExact(executedInstructions - startingInstructions),
                     Optional.of(VmExecutionResult.failure(VmExecutionStatus.INTERNAL_ERROR,
@@ -324,12 +336,96 @@ final class VmExecutionContext {
         return runtime;
     }
 
+    Value nextFromGenerator(VmGenerator generator) {
+        return generators.nextFromGenerator(generator);
+    }
+
+    Value closeFromGenerator(VmGenerator generator) {
+        return generators.closeFromGenerator(generator);
+    }
+
+    void generatorCollectedForSweep(VmGenerator generator) {
+        generators.generatorCollectedForSweep(generator);
+    }
+
+    ArrayDeque<VmFrame> callStack() {
+        return callStack;
+    }
+
+    boolean executingInstruction() {
+        return executingInstruction;
+    }
+
+    VmInstruction currentInstruction() {
+        return currentInstruction;
+    }
+
+    int currentNextIndex() {
+        return currentNextIndex;
+    }
+
+    void checkGeneratorCallDepth() {
+        if (callStack.size() - 1 >= profile.maxCallDepth()) {
+            throw failure(VmExecutionStatus.CALL_DEPTH_EXCEEDED, "CALL_DEPTH_EXCEEDED",
+                    "VM call-frame depth limit is exhausted");
+        }
+    }
+
+    void checkGeneratorRecursion(VmClosure closure) {
+        VmFunction function = closure.moduleView().function(closure.functionId());
+        int recursionLimit = Math.toIntExact(function.metadata().recursionLimit());
+        int active = activeCalls.getOrDefault(function.id(), 0);
+        if (active >= recursionLimit) {
+            throw failure(VmExecutionStatus.FAILED, "RECURSION_ERROR", "Function recursion limit is exhausted");
+        }
+    }
+
+    void activeCallStarted(VmFrame frame) {
+        if (frame.function().id() > 0) {
+            activeCalls.merge(frame.function().id(), 1, Integer::sum);
+            frame.markCallCounted();
+        }
+    }
+
+    void deactivateFrame(VmFrame frame) {
+        if (!frame.callCounted()) {
+            return;
+        }
+        int functionId = frame.function().id();
+        int active = activeCalls.getOrDefault(functionId, 0);
+        if (active <= 1) {
+            activeCalls.remove(functionId);
+        } else {
+            activeCalls.put(functionId, active - 1);
+        }
+        frame.clearCallCounted();
+    }
+
+    void markGeneratorTransition() {
+        exceptionTransition = true;
+    }
+
+    int suspendedGeneratorCount() {
+        return generators.suspendedGeneratorCount();
+    }
+
+    int generatorDepth() {
+        return generators.generatorDepth();
+    }
+
     VmFailure failure(VmExecutionStatus status, String code, String message) {
         return new VmFailure(status, diagnostic(status, code, message));
     }
 
+    VmFailure hardFailure(VmExecutionStatus status, String code, String message) {
+        return new VmFailure(status, diagnostic(status, code, message), false);
+    }
+
     private boolean advanceOne() {
         while (true) {
+            if (generators.injectClose()) {
+                return true;
+            }
             if (cancellationRequested && cancellationException == null) {
                 beginCancellation();
             }
@@ -340,7 +436,7 @@ final class VmExecutionContext {
             if (requestedFunction != null && !requestedFunctionStarted) {
                 VmClosure closure = requestedClosure();
                 invokeClosure(closure, VmCallArguments.positional(
-                        requestedArguments == null ? List.of() : requestedArguments), true);
+                        requestedArguments == null ? List.of() : requestedArguments), true, null);
                 requestedFunctionStarted = true;
                 continue;
             }
@@ -379,6 +475,8 @@ final class VmExecutionContext {
         int nextIndex = frame.ip() + 1;
         currentFunctionId = frame.function().id();
         currentOffset = instruction.offset();
+        currentInstruction = instruction;
+        currentNextIndex = nextIndex;
         frame.ip(nextIndex);
         if (executedInstructions >= profile.maxInstructions()) {
             throw failure(VmExecutionStatus.INSTRUCTION_LIMIT_EXCEEDED, "INSTRUCTION_LIMIT_EXCEEDED",
@@ -387,47 +485,54 @@ final class VmExecutionContext {
         executedInstructions++;
         exceptionTransition = false;
         yieldRequested = false;
+        executingInstruction = true;
         try {
-            execute(frame, instruction);
-        } catch (VmFailure failure) {
-            GuestExceptionType type = guestExceptionType(failure);
-            if (type == null) {
-                throw failure;
+            try {
+                execute(frame, instruction);
+            } catch (VmFailure failure) {
+                GuestExceptionType type = guestExceptionType(failure);
+                if (type == null) {
+                    generators.abortForFailure();
+                    throw failure;
+                }
+                if (cancellationException != null) {
+                    dispatchException(cancellationException, origin(frame));
+                } else {
+                    dispatchException(activeFinallyContext(runtime.guestException(type, failure.diagnostic().message()), frame),
+                            origin(frame));
+                }
+                exceptionTransition = true;
+            } catch (RuntimeError error) {
+                if (error instanceof MemoryError) {
+                    generators.abortForFailure();
+                    throw error;
+                }
+                if (cancellationException != null) {
+                    dispatchException(cancellationException, origin(frame));
+                } else {
+                    dispatchException(activeFinallyContext(runtimeException(error), frame), origin(frame));
+                }
+                exceptionTransition = true;
+            } catch (ArithmeticException error) {
+                if (cancellationException != null) {
+                    dispatchException(cancellationException, origin(frame));
+                } else {
+                    dispatchException(activeFinallyContext(runtime.guestException(GuestExceptionType.OVERFLOW_ERROR,
+                            "Integer arithmetic overflow"), frame), origin(frame));
+                }
+                exceptionTransition = true;
             }
-            if (cancellationException != null) {
-                dispatchException(cancellationException, origin(frame));
-            } else {
-                dispatchException(activeFinallyContext(runtime.guestException(type, failure.diagnostic().message()), frame),
-                        origin(frame));
+            if (cancellationException == null && !exceptionTransition && callStack.peek() == frame) {
+                reconcileNormal(frame, instruction, nextIndex);
             }
-            exceptionTransition = true;
-        } catch (RuntimeError error) {
-            if (error instanceof MemoryError) {
-                throw error;
+            if (yieldRequested) {
+                yieldRequested = false;
+                throw new YieldSignal();
             }
-            if (cancellationException != null) {
-                dispatchException(cancellationException, origin(frame));
-            } else {
-                dispatchException(activeFinallyContext(runtimeException(error), frame), origin(frame));
-            }
-            exceptionTransition = true;
-        } catch (ArithmeticException error) {
-            if (cancellationException != null) {
-                dispatchException(cancellationException, origin(frame));
-            } else {
-                dispatchException(activeFinallyContext(runtime.guestException(GuestExceptionType.OVERFLOW_ERROR,
-                        "Integer arithmetic overflow"), frame), origin(frame));
-            }
-            exceptionTransition = true;
+            exceptionTransition = false;
+        } finally {
+            executingInstruction = false;
         }
-        if (cancellationException == null && !exceptionTransition && callStack.peek() == frame) {
-            reconcileNormal(frame, instruction, nextIndex);
-        }
-        if (yieldRequested) {
-            yieldRequested = false;
-            throw new YieldSignal();
-        }
-        exceptionTransition = false;
     }
 
     private void execute(VmFrame frame, VmInstruction instruction) {
@@ -473,18 +578,31 @@ final class VmExecutionContext {
                 if (!(value instanceof dev.powerup.runtime.IteratorValue iterator)) {
                     throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR", "ITER_NEXT requires an iterator");
                 }
-                stack.push(iterator.next());
+                if (iterator instanceof VmGenerator generator) {
+                    generators.requestForInstruction(generator, frame, instruction, currentNextIndex, false);
+                } else {
+                    stack.push(iterator.next());
+                }
             }
             case FOR_ITER -> {
                 Value value = stack.peek();
                 if (!(value instanceof dev.powerup.runtime.IteratorValue iterator)) {
                     throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR", "FOR_ITER requires an iterator");
                 }
-                try {
-                    stack.push(iterator.next());
-                } catch (StopIteration exhausted) {
-                    stack.pop();
-                    frame.ip(instruction.targetIndex());
+                if (iterator instanceof VmGenerator generator) {
+                    try {
+                        generators.requestForInstruction(generator, frame, instruction, currentNextIndex, true);
+                    } catch (StopIteration exhausted) {
+                        stack.pop();
+                        frame.ip(instruction.targetIndex());
+                    }
+                } else {
+                    try {
+                        stack.push(iterator.next());
+                    } catch (StopIteration exhausted) {
+                        stack.pop();
+                        frame.ip(instruction.targetIndex());
+                    }
                 }
             }
             case BUILD_LIST -> {
@@ -590,8 +708,7 @@ final class VmExecutionContext {
                 }
                 yieldRequested = true;
             }
-            case YIELD_VALUE -> throw failure(VmExecutionStatus.UNSUPPORTED_FEATURE,
-                    "GENERATOR_EXECUTION_UNAVAILABLE", "Generator suspension is not implemented");
+            case YIELD_VALUE -> generators.yieldValue(frame);
             case SETUP_EXCEPT -> setupException(frame, Math.toIntExact(operand), false);
             case SETUP_FINALLY -> setupException(frame, Math.toIntExact(operand), true);
             case RAISE -> raise(frame);
@@ -691,11 +808,11 @@ final class VmExecutionContext {
         return exception;
     }
 
-    private VmExceptionOrigin origin(VmFrame frame) {
+    VmExceptionOrigin origin(VmFrame frame) {
         return new VmExceptionOrigin(frame.function().id(), sourceOffset(frame));
     }
 
-    private void dispatchException(GuestExceptionValue exception, VmExceptionOrigin origin) {
+    void dispatchException(GuestExceptionValue exception, VmExceptionOrigin origin) {
         exceptionTransition = true;
         VmFrame frame = callStack.peek();
         while (frame != null) {
@@ -735,6 +852,14 @@ final class VmExecutionContext {
                 throw new UnhandledGuestException(exception, origin);
             }
             unwindFrame(frame);
+            VmGeneratorRuntime.GeneratorUnwind generatorUnwind = generators.unwindFrame(frame, exception, origin);
+            if (generatorUnwind != null) {
+                if (generatorUnwind.closed()) {
+                    return;
+                }
+                exception = generatorUnwind.exception();
+                origin = generatorUnwind.origin();
+            }
             frame = callStack.peek();
         }
         throw new UnhandledGuestException(exception, origin);
@@ -783,7 +908,7 @@ final class VmExecutionContext {
                 && offset < record.protectedStart() + record.protectedLength();
     }
 
-    private long sourceOffset(VmFrame frame) {
+    long sourceOffset(VmFrame frame) {
         int index = frame.ip() - 1;
         if (index < 0) {
             return frame.function().metadata().codeOffset();
@@ -798,7 +923,7 @@ final class VmExecutionContext {
         return frame.function().metadata().codeOffset() + frame.function().metadata().codeLength();
     }
 
-    private void reconcileNormal(VmFrame frame, VmInstruction instruction, int nextIndex) {
+    void reconcileNormal(VmFrame frame, VmInstruction instruction, int nextIndex) {
         while (true) {
             VmExceptionRegion region = frame.peekExceptionRegion();
             if (region == null) {
@@ -917,7 +1042,7 @@ final class VmExecutionContext {
     }
 
     private GuestExceptionType guestExceptionType(VmFailure failure) {
-        if (failure.status() != VmExecutionStatus.FAILED) {
+        if (failure.status() != VmExecutionStatus.FAILED || !failure.guestCatchable()) {
             return null;
         }
         return switch (failure.diagnostic().code()) {
@@ -933,6 +1058,7 @@ final class VmExecutionContext {
             case "IMPORT_ERROR" -> GuestExceptionType.IMPORT_ERROR;
             case "PERMISSION_ERROR" -> GuestExceptionType.PERMISSION_ERROR;
             case "RECURSION_ERROR" -> GuestExceptionType.RECURSION_ERROR;
+            case "GENERATOR_LIMIT_EXCEEDED" -> GuestExceptionType.RUNTIME_ERROR;
             case "STOP_ITERATION" -> GuestExceptionType.STOP_ITERATION;
             default -> null;
         };
@@ -1368,9 +1494,12 @@ final class VmExecutionContext {
                 throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR",
                         "Built-in functions do not accept keyword arguments");
             }
-            caller.stack().push(builtins.call(builtin, arguments.positional()));
+            Value result = builtins.call(builtin, arguments.positional());
+            if (result != null) {
+                caller.stack().push(result);
+            }
         } else if (callable instanceof VmClosure closure) {
-            invokeClosure(closure, arguments, false);
+            invokeClosure(closure, arguments, false, caller);
         } else if (callable instanceof VmDeviceFunctionValue functionValue) {
             if (deviceBridge == null) {
                 throw failure(VmExecutionStatus.UNSUPPORTED_FEATURE,
@@ -1410,7 +1539,7 @@ final class VmExecutionContext {
         };
     }
 
-    private void invokeClosure(VmClosure closure, VmCallArguments arguments, boolean requested) {
+    private void invokeClosure(VmClosure closure, VmCallArguments arguments, boolean requested, VmFrame caller) {
         VmModuleView definingModule = closure.moduleView();
         if (definingModule != moduleView) {
             throw failure(VmExecutionStatus.UNSUPPORTED_FEATURE, "MODULE_IMPORT_UNAVAILABLE",
@@ -1433,6 +1562,19 @@ final class VmExecutionContext {
                     "Function recursion limit is exhausted");
         }
         List<Value> bound = argumentBinder.bind(closure, arguments);
+        if (function.generator()) {
+            VmGenerator generator = generators.create(closure, bound);
+            if (requested) {
+                requestedResult = generator;
+                requestedFrame = null;
+                requestedFunctionCompleted = true;
+            } else if (caller != null) {
+                caller.stack().push(generator);
+            } else {
+                requestedResult = generator;
+            }
+            return;
+        }
         VmFrame frame = createFrame(function, definingModule, closure.environment());
         try {
             for (int index = 0; index < bound.size(); index++) {
@@ -1443,7 +1585,7 @@ final class VmExecutionContext {
             throw error;
         }
         callStack.push(frame);
-        activeCalls.merge(function.id(), 1, Integer::sum);
+        activeCallStarted(frame);
         if (requested) {
             requestedFrame = frame;
         }
@@ -1489,18 +1631,14 @@ final class VmExecutionContext {
             dispatchException(cancellationException, origin(frame));
             return;
         }
+        if (generators.completeReturn(frame, result)) {
+            return;
+        }
         if (callStack.peek() != frame) {
             throw failure(VmExecutionStatus.INTERNAL_ERROR, "INTERNAL_ERROR", "Return frame is not active");
         }
         callStack.pop();
-        if (frame.function().id() > 0) {
-            int active = activeCalls.get(frame.function().id());
-            if (active <= 1) {
-                activeCalls.remove(frame.function().id());
-            } else {
-                activeCalls.put(frame.function().id(), active - 1);
-            }
-        }
+        deactivateFrame(frame);
         frame.close();
         if (frame == requestedFrame) {
             requestedResult = result;
@@ -1521,14 +1659,7 @@ final class VmExecutionContext {
             throw failure(VmExecutionStatus.INTERNAL_ERROR, "INTERNAL_ERROR", "Unwind frame is not active");
         }
         callStack.pop();
-        if (frame.function().id() > 0) {
-            int active = activeCalls.get(frame.function().id());
-            if (active <= 1) {
-                activeCalls.remove(frame.function().id());
-            } else {
-                activeCalls.put(frame.function().id(), active - 1);
-            }
-        }
+        deactivateFrame(frame);
         frame.close();
         if (frame == requestedFrame) {
             requestedFrame = null;
@@ -1563,7 +1694,7 @@ final class VmExecutionContext {
         throw failure(VmExecutionStatus.FAILED, "NAME_ERROR", "Function '" + requestedFunction + "' does not exist");
     }
 
-    private VmFrame createFrame(VmFunction function, VmModuleView moduleView, VmCaptureEnvironment parentEnvironment) {
+    VmFrame createFrame(VmFunction function, VmModuleView moduleView, VmCaptureEnvironment parentEnvironment) {
         PbcModule.Function metadata = function.metadata();
         int localCount = Math.toIntExact(metadata.localCount());
         int cellCount = Math.toIntExact(metadata.cellCount());
@@ -1600,7 +1731,7 @@ final class VmExecutionContext {
             frameAllocated = true;
             frame = new VmFrame(this, function, moduleView, new OperandStack(this, profile.maxOperandStack()), locals,
                     initialized, cells, parentEnvironment, ownEnvironment, frameBytes);
-            heap.registerAllocated(frame, frameBytes, false, frame::collectReferences);
+            heap.registerAllocated(frame, frameBytes, false, frame::collectReferences, frame::cleanupForSweep);
             return frame;
         } catch (RuntimeException | Error error) {
             if (frame != null) {
@@ -1659,7 +1790,7 @@ final class VmExecutionContext {
 
     boolean checkpointEligible() {
         return schedulerControlled && !terminated && !cancellationRequested && cancellationException == null
-                && !yieldRequested && !exceptionTransition;
+                && !yieldRequested && !exceptionTransition && generators.isIdle();
     }
 
     ContextState checkpointState() {
@@ -1731,6 +1862,7 @@ final class VmExecutionContext {
         if (!terminated) {
             throw new IllegalStateException("Cannot release an active VM execution session");
         }
+        generators.releaseAll();
         heap.setRootProvider(null);
         for (VmFrame frame : new ArrayList<>(callStack)) {
             frame.close();
@@ -1769,6 +1901,7 @@ final class VmExecutionContext {
                 sink.accept(argument);
             }
         }
+        generators.collectRoots(sink);
     }
 
     private VmExecutionResult runtimeFailure(RuntimeError error) {
