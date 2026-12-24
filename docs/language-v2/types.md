@@ -312,6 +312,26 @@ rejects:
 - Out-of-bounds name indices
 - Truncated descriptors
 
+### 6.5 Runtime identity
+
+At runtime, `valueToTypeDescriptor()` produces module-qualified `ClassRef`
+values when the defining class's module view has a module name:
+
+- **Primary module**: module name is empty → local `ClassRef(className)`
+- **Imported modules**: module name is set to the import name at load
+  time → module-qualified `ClassRef(className, Optional.of(moduleName))`
+
+This ensures runtime type checks agree with compile-time expectations:
+- A `Player` object from the `entities` module produces
+  `ClassRef("Player", Optional.of("entities"))`
+- A `Player` object from the primary module produces
+  `ClassRef("Player", Optional.empty())`
+- Same-named classes from different modules are distinct at runtime
+
+Module identity is set when the module is loaded by the module loader and
+remains stable for the lifetime of the session. It does not depend on
+transient module cache indexes.
+
 ---
 
 ## 7. Security and Limits
@@ -335,10 +355,10 @@ rejects:
 | `TypeAnnotationParserTest` | 9 | Parameter, return, variable, union, nullable, collection annotations |
 | `TypeCheckerTest` | 31 | Static assignment, return, call-arg, keyword-arg, override, fall-through, union, nullable checks |
 | `TypeCheckerIntegrationTest` | 7 | Public compiler-path integration |
-| `TypeMetadataTest` | 12 | PBC embedding, codec round-trip, ClassRef identity (incl. module-qualified), malformed rejection |
+| `TypeMetadataTest` | 16 | PBC embedding, codec round-trip, ClassRef identity (incl. module-qualified), adversarial malformed rejection |
 | `RuntimeTypeEnforcementTest` | 27 | Parameter/return/global/field/local checks, unions, nullable, widening, dynamic fallback |
 
-Total: **86 type-system tests**, all passing. Full suite: **1039/1042**
+Total: **90 type-system tests**, all passing. Full suite: **1043/1046**
 passing (3 pre-existing OS resource failures unrelated to Stage 6;
 these pass in CI where the OS package resource is available).
 
@@ -358,15 +378,17 @@ these pass in CI where the OS package resource is available).
 - **Module-qualified class identity**: canonical `ClassRef` with
   defining module name, dotted type syntax, PBC kind=6 encoding,
   compiler import resolution to defining module
+- **Runtime canonical identity**: `valueToTypeDescriptor()` produces
+  module-qualified `ClassRef` for objects/classes from imported modules;
+  primary module classes remain local
 
 ### Requires Owner Approval (PBC format / architectural change)
 
-1. **VM runtime module identity** — Runtime type checks (`valueToTypeDescriptor`)
-   currently produce non-qualified `ClassRef`. To fully enforce
-   module-qualified identity at runtime, the VM needs the defining
-   module's identity at class construction time. This requires threading
-   module identity through `VmModuleView` and the module loader, which
-   is a runtime architecture change.
+1. **Multi-hop re-export identity resolution** — The compiler resolves
+   direct imports via `importedNameToModule`. Multi-hop re-export chains
+   (e.g., `middle` re-exports from `original`) require the module loader
+   to resolve the original defining module through the re-export graph.
+   This requires module loader architecture changes.
 
 ### Deferred (documented limitations)
 
