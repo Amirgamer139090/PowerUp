@@ -257,16 +257,60 @@ V1 output remains byte-for-byte identical.
 
 ### 6.1 ClassRef identity
 
-`ClassRef` descriptors are serialized using name-table indices. The
-encoder **fails with a compilation error** if a class name is not present
+`ClassRef` descriptors carry canonical class identity: a class name plus
+an optional defining module name.
+
+```java
+ClassRef("Player", Optional.empty())           // local class "Player"
+ClassRef("Player", Optional.of("entities"))    // "entities.Player"
+ClassRef("Player", Optional.of("enemies"))     // "enemies.Player"
+```
+
+Two `ClassRef` values are equal (and therefore assignable) only when both
+the class name and module name match. Same-named classes from different
+modules are **distinct types**.
+
+### 6.2 Module-qualified type syntax
+
+Type annotations support dotted module-qualified names:
+
+```python
+value: entities.Player = make_player()
+other: enemies.Player = make_enemy()
+```
+
+The parser accepts dotted identifiers; the TypeResolver splits on the
+last dot to produce a module-qualified `ClassRef`.
+
+### 6.3 Import resolution
+
+When a class is imported via `from module import Class`, the compiler
+resolves the annotation to the **defining module's** canonical identity:
+
+```python
+from entities import Player
+value: Player = make_player()   # resolved to entities.Player
+```
+
+The compiler uses its import table (`importedNameToModule`) to map the
+imported binding name to the source module. Re-exports preserve the
+original defining module identity.
+
+### 6.4 PBC encoding
+
+`ClassRef` descriptors are serialized using name-table indices:
+
+| Kind | Encoding | Description |
+|------|----------|-------------|
+| `3` | `u32 nameIndex` | Local class reference (backward compatible) |
+| `6` | `u32 moduleNameIndex, u32 classNameIndex` | Module-qualified class reference (new) |
+
+The encoder **fails with a compilation error** if a name is not present
 in the names table — it never emits an unresolved sentinel. The decoder
 rejects:
 - The `0xFFFFFFFF` sentinel index
 - Out-of-bounds name indices
 - Truncated descriptors
-
-This guarantees that every emitted `ClassRef` has a stable, verifiable
-reference.
 
 ---
 
@@ -291,10 +335,10 @@ reference.
 | `TypeAnnotationParserTest` | 9 | Parameter, return, variable, union, nullable, collection annotations |
 | `TypeCheckerTest` | 31 | Static assignment, return, call-arg, keyword-arg, override, fall-through, union, nullable checks |
 | `TypeCheckerIntegrationTest` | 7 | Public compiler-path integration |
-| `TypeMetadataTest` | 8 | PBC embedding, codec round-trip, ClassRef identity, malformed rejection |
+| `TypeMetadataTest` | 12 | PBC embedding, codec round-trip, ClassRef identity (incl. module-qualified), malformed rejection |
 | `RuntimeTypeEnforcementTest` | 27 | Parameter/return/global/field/local checks, unions, nullable, widening, dynamic fallback |
 
-Total: **82 type-system tests**, all passing. Full suite: **1027/1030**
+Total: **86 type-system tests**, all passing. Full suite: **1039/1042**
 passing (3 pre-existing OS resource failures unrelated to Stage 6;
 these pass in CI where the OS package resource is available).
 
@@ -311,18 +355,18 @@ these pass in CI where the OS package resource is available).
 - Runtime enforcement for typed instance fields and class attributes
 - Runtime enforcement for function-local variables (per-instruction)
 - ClassRef identity hardening (no `<unresolved>` sentinel)
+- **Module-qualified class identity**: canonical `ClassRef` with
+  defining module name, dotted type syntax, PBC kind=6 encoding,
+  compiler import resolution to defining module
 
 ### Requires Owner Approval (PBC format / architectural change)
 
-1. **Cross-module class type identity** — Canonical module-qualified
-   ClassRef references (e.g., `module.ClassName`) with module identity
-   in the PBC. Currently ClassRef uses name-table indices within a
-   single module. Supporting cross-module identity requires:
-   - Module-qualified type reference encoding in PBC sections
-   - Module loader integration for resolving cross-module references
-   - Canonical module identity (not just class name) in descriptors
-   - Re-export chain resolution for type references
-   This is a PBC format change and must not be made silently.
+1. **VM runtime module identity** — Runtime type checks (`valueToTypeDescriptor`)
+   currently produce non-qualified `ClassRef`. To fully enforce
+   module-qualified identity at runtime, the VM needs the defining
+   module's identity at class construction time. This requires threading
+   module identity through `VmModuleView` and the module loader, which
+   is a runtime architecture change.
 
 ### Deferred (documented limitations)
 
