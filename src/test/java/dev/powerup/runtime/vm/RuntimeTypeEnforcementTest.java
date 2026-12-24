@@ -100,6 +100,43 @@ class RuntimeTypeEnforcementTest {
         assertTrue(result.isSuccess(), result.diagnostics().toString());
     }
 
+    @Test
+    void annotatedGlobalAcceptsCorrectType() {
+        VmExecutionResult result = execute("value: int = 42\nresult = value\n");
+        assertTrue(result.isSuccess(), result.diagnostics().toString());
+        assertEquals(42, intGlobal(result, "result"));
+    }
+
+    @Test
+    void annotatedGlobalRejectsWrongTypeAtRuntime() {
+        VmExecutionResult result = execute(
+                "value: int = 0\ndef dynamic():\n    return \"hello\"\nvalue = dynamic()\n");
+        assertFalse(result.isSuccess(), "Expected runtime type error");
+        assertTrue(result.diagnostics().stream().anyMatch(d -> d.code().equals("TYPE_ERROR")),
+                "Expected TYPE_ERROR, got: " + result.diagnostics());
+    }
+
+    @Test
+    void annotatedGlobalUnionAcceptsEitherType() {
+        VmExecutionResult result = execute(
+                "value: int | str = 42\nresult = value\n");
+        assertTrue(result.isSuccess(), result.diagnostics().toString());
+    }
+
+    @Test
+    void annotatedGlobalNullableAcceptsNone() {
+        VmExecutionResult result = execute(
+                "value: int | None = None\nresult = value\n");
+        assertTrue(result.isSuccess(), result.diagnostics().toString());
+    }
+
+    @Test
+    void unannotatedGlobalHasNoRuntimeCheck() {
+        VmExecutionResult result = execute(
+                "value = 42\ndef dynamic():\n    return \"hello\"\nvalue = dynamic()\nresult = value\n");
+        assertTrue(result.isSuccess(), result.diagnostics().toString());
+    }
+
     private static VmExecutionResult execute(String source) {
         PbcModule module = compile(source);
         VmSessionCreationResult sessionResult = VirtualMachine.createSession(module,

@@ -54,6 +54,7 @@ final class VmExecutionContext {
     private final VmArgumentBinder argumentBinder;
     private final VmGeneratorRuntime generators = new VmGeneratorRuntime(this);
     private Map<Integer, dev.powerup.runtime.pbc.TypeMetadata.FunctionTypes> functionTypeMetadata = Map.of();
+    private Map<Integer, dev.powerup.language.types.TypeDescriptor> globalTypeMetadata = Map.of();
     private final Set<VmObjectValue> pendingObjects = Collections.newSetFromMap(new IdentityHashMap<>());
     private final ArrayDeque<VmFrame> callStack = new ArrayDeque<>();
     private final Map<Integer, Integer> activeCalls = new HashMap<>();
@@ -1177,6 +1178,15 @@ final class VmExecutionContext {
             throw failure(VmExecutionStatus.FAILED, "NAME_ERROR",
                     "Cannot assign to synthetic global '" + global.name + "'");
         }
+        dev.powerup.language.types.TypeDescriptor expectedType = globalTypeMetadata.get(slot);
+        if (expectedType != null && !expectedType.isUnknown()) {
+            dev.powerup.language.types.TypeDescriptor actual = valueToTypeDescriptor(value);
+            if (!actual.isUnknown() && !expectedType.isAssignableFrom(actual)) {
+                throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR",
+                        "Cannot assign " + actual.displayName() + " to global '" + global.name
+                                + "' of type " + expectedType.displayName());
+            }
+        }
         global.value = value;
     }
 
@@ -1184,19 +1194,31 @@ final class VmExecutionContext {
         byte[] typePayload = module.optionalSectionPayloads().get(PbcModule.SECTION_TYPES);
         if (typePayload == null) {
             functionTypeMetadata = Map.of();
+        } else {
+            try {
+                List<dev.powerup.runtime.pbc.TypeMetadata.FunctionTypes> records =
+                        dev.powerup.runtime.pbc.TypeMetadata.decode(typePayload, module.names());
+                Map<Integer, dev.powerup.runtime.pbc.TypeMetadata.FunctionTypes> map = new HashMap<>();
+                for (dev.powerup.runtime.pbc.TypeMetadata.FunctionTypes record : records) {
+                    map.put(record.functionId(), record);
+                }
+                functionTypeMetadata = Map.copyOf(map);
+            } catch (RuntimeException error) {
+                throw failure(VmExecutionStatus.FAILED, "TYPE_METADATA_INVALID",
+                        "Invalid type metadata: " + error.getMessage());
+            }
+        }
+        byte[] globalTypePayload = module.optionalSectionPayloads().get(PbcModule.SECTION_GLOBAL_TYPES);
+        if (globalTypePayload == null) {
+            globalTypeMetadata = Map.of();
             return;
         }
         try {
-            List<dev.powerup.runtime.pbc.TypeMetadata.FunctionTypes> records =
-                    dev.powerup.runtime.pbc.TypeMetadata.decode(typePayload, module.names());
-            Map<Integer, dev.powerup.runtime.pbc.TypeMetadata.FunctionTypes> map = new HashMap<>();
-            for (dev.powerup.runtime.pbc.TypeMetadata.FunctionTypes record : records) {
-                map.put(record.functionId(), record);
-            }
-            functionTypeMetadata = Map.copyOf(map);
+            globalTypeMetadata = dev.powerup.runtime.pbc.GlobalTypeMetadata.decode(
+                    globalTypePayload, module.names());
         } catch (RuntimeException error) {
             throw failure(VmExecutionStatus.FAILED, "TYPE_METADATA_INVALID",
-                    "Invalid type metadata: " + error.getMessage());
+                    "Invalid global type metadata: " + error.getMessage());
         }
     }
 

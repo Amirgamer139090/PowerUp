@@ -83,7 +83,7 @@ public final class TypeMetadata {
         return List.copyOf(records);
     }
 
-    private static void writeTypeDescriptor(ByteArrayOutputStream out, TypeDescriptor type,
+    static void writeTypeDescriptor(ByteArrayOutputStream out, TypeDescriptor type,
             List<PbcModule.Text> names) {
         if (type instanceof TypeDescriptor.Primitive p) {
             out.write(0);
@@ -134,7 +134,7 @@ public final class TypeMetadata {
                 "Class name '" + fullName + "' is not present in the PBC names table");
     }
 
-    private static TypeDescriptor readTypeDescriptor(byte[] data, int[] pos, List<PbcModule.Text> names) {
+    static TypeDescriptor readTypeDescriptor(byte[] data, int[] pos, List<PbcModule.Text> names) {
         if (pos[0] >= data.length) {
             throw new IllegalArgumentException("Truncated type descriptor");
         }
