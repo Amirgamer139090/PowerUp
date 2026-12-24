@@ -73,7 +73,7 @@ Storage and checkpoint services surround the VM; they are not part of the curren
 | `range` iteration | Lazy ranges and their iterator protocol are implemented; existing `for` syntax executes them in the bounded VM. | No new `for` grammar is required. |
 | `global` and `nonlocal` | Tokens exist but these features are intentionally excluded from v1. | No parser work unless the language requirements change. |
 
-Classes, decorators, lambdas, generators, asynchronous syntax, comprehensions, and arbitrary host imports remain outside v1.
+Classes, decorators, lambdas, generators, comprehensions, and arbitrary host imports remain outside v1. Asynchronous syntax is implemented separately for verified PBC V2 modules; see [the async runtime specification](runtime/async-specification.md).
 
 ## 4. Language-level contracts
 

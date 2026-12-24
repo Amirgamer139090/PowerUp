@@ -56,6 +56,7 @@ final class VmExecutionContext {
     private final VmBuiltins builtins;
     private final VmArgumentBinder argumentBinder;
     private final VmGeneratorRuntime generators = new VmGeneratorRuntime(this);
+    private final VmAsyncRuntime asyncRuntime = new VmAsyncRuntime(this);
     private Map<Integer, dev.powerup.runtime.pbc.TypeMetadata.FunctionTypes> functionTypeMetadata = Map.of();
     private Map<Integer, dev.powerup.language.types.TypeDescriptor> globalTypeMetadata = Map.of();
     private Map<dev.powerup.runtime.pbc.FieldTypeMetadata.Key, dev.powerup.language.types.TypeDescriptor> fieldTypeMetadata = Map.of();
@@ -78,6 +79,7 @@ final class VmExecutionContext {
     private final String requestedFunction;
     private List<Value> requestedArguments;
     private VmFrame requestedFrame;
+    private VmTask requestedAsyncTask;
     private Value requestedResult;
     private boolean requestedFunctionStarted;
     private boolean requestedFunctionCompleted;
@@ -147,6 +149,7 @@ final class VmExecutionContext {
         this.moduleFrame = createFrame(moduleView.function(0), moduleView, moduleEnvironment);
         primaryState.moduleFrame(moduleFrame);
         callStack.push(moduleFrame);
+        asyncRuntime.initializeRoot(callStack);
         heap.setRootProvider(this::collectRoots);
     }
 
@@ -373,6 +376,7 @@ final class VmExecutionContext {
         } finally {
             terminated = true;
             generators.abortForFailure();
+            asyncRuntime.abortForFailure();
         }
     }
 
@@ -409,6 +413,7 @@ final class VmExecutionContext {
         } catch (UnhandledGuestException signal) {
             terminated = true;
             generators.abortForFailure();
+            asyncRuntime.abortForFailure();
             if (cancellationException != null) {
                 return cancelledSlice(signal, startingInstructions);
             }
@@ -417,12 +422,14 @@ final class VmExecutionContext {
         } catch (VmFailure failure) {
             terminated = true;
             generators.abortForFailure();
+            asyncRuntime.abortForFailure();
             return VmExecutionSlice.of(VmSliceStatus.FAILED,
                     Math.toIntExact(executedInstructions - startingInstructions),
                     Optional.of(VmExecutionResult.failure(failure.status(), failure.diagnostic(), snapshotGlobals())));
         } catch (MemoryError error) {
             terminated = true;
             generators.abortForFailure();
+            asyncRuntime.abortForFailure();
             return VmExecutionSlice.of(VmSliceStatus.FAILED,
                     Math.toIntExact(executedInstructions - startingInstructions),
                     Optional.of(VmExecutionResult.failure(VmExecutionStatus.MEMORY_LIMIT_EXCEEDED,
@@ -431,11 +438,13 @@ final class VmExecutionContext {
         } catch (RuntimeError error) {
             terminated = true;
             generators.abortForFailure();
+            asyncRuntime.abortForFailure();
             return VmExecutionSlice.of(VmSliceStatus.FAILED,
                     Math.toIntExact(executedInstructions - startingInstructions), Optional.of(runtimeFailure(error)));
         } catch (ManagedHeap.CollectionException error) {
             terminated = true;
             generators.abortForFailure();
+            asyncRuntime.abortForFailure();
             String code = error.failure() == ManagedHeap.CollectionFailure.WORK_LIMIT_EXCEEDED
                     ? "GC_WORK_LIMIT_EXCEEDED" : "GC_COLLECTION_FAILED";
             return VmExecutionSlice.of(VmSliceStatus.FAILED,
@@ -445,6 +454,7 @@ final class VmExecutionContext {
         } catch (ArithmeticException error) {
             terminated = true;
             generators.abortForFailure();
+            asyncRuntime.abortForFailure();
             return VmExecutionSlice.of(VmSliceStatus.FAILED,
                     Math.toIntExact(executedInstructions - startingInstructions),
                     Optional.of(VmExecutionResult.failure(VmExecutionStatus.FAILED,
@@ -453,6 +463,7 @@ final class VmExecutionContext {
         } catch (RuntimeException error) {
             terminated = true;
             generators.abortForFailure();
+            asyncRuntime.abortForFailure();
             return VmExecutionSlice.of(VmSliceStatus.FAILED,
                     Math.toIntExact(executedInstructions - startingInstructions),
                     Optional.of(VmExecutionResult.failure(VmExecutionStatus.INTERNAL_ERROR,
@@ -476,6 +487,7 @@ final class VmExecutionContext {
     void requestCancellation() {
         if (!terminated) {
             cancellationRequested = true;
+            cancelOtherGuestTasks();
         }
     }
 
@@ -512,6 +524,51 @@ final class VmExecutionContext {
 
     Value closeFromGenerator(VmGenerator generator) {
         return generators.closeFromGenerator(generator);
+    }
+
+    boolean requestedAsyncAwait() {
+        return requestedAsyncTask != null;
+    }
+
+    void completeRequestedAsync(Value result) {
+        requestedAsyncTask = null;
+        requestedResult = result;
+        requestedFrame = null;
+        requestedFunctionCompleted = true;
+        if (moduleHalted) {
+            asyncRuntime.completeRoot();
+        }
+    }
+
+    void failRequestedAsync(GuestExceptionValue exception, VmExceptionOrigin origin) {
+        requestedAsyncTask = null;
+        requestedFrame = null;
+        requestedFunctionCompleted = true;
+        throw new UnhandledGuestException(exception, origin);
+    }
+
+    Value spawnTask(Value value) {
+        return asyncRuntime.spawn(value);
+    }
+
+    Value cancelTask(Value value) {
+        return asyncRuntime.cancel(value);
+    }
+
+    int guestTaskCount() {
+        return asyncRuntime.taskCount();
+    }
+
+    void cancelGuestTasks() {
+        asyncRuntime.cancelAll();
+    }
+
+    void cancelOtherGuestTasks() {
+        asyncRuntime.cancelAllExceptCurrent();
+    }
+
+    void taskCollectedForSweep(VmTask task) {
+        asyncRuntime.taskCollectedForSweep(task);
     }
 
     void generatorCollectedForSweep(VmGenerator generator) {
@@ -583,6 +640,16 @@ final class VmExecutionContext {
         return generators.generatorDepth();
     }
 
+    static final class AwaitFailure extends RuntimeException {
+        private final GuestExceptionValue exception;
+        private final VmExceptionOrigin origin;
+
+        AwaitFailure(GuestExceptionValue exception, VmExceptionOrigin origin) {
+            this.exception = exception;
+            this.origin = origin;
+        }
+    }
+
     VmFailure failure(VmExecutionStatus status, String code, String message) {
         return new VmFailure(status, diagnostic(status, code, message));
     }
@@ -599,7 +666,20 @@ final class VmExecutionContext {
             if (cancellationRequested && cancellationException == null) {
                 beginCancellation();
             }
+            if (asyncRuntime.injectCancellation()) {
+                continue;
+            }
+            if (asyncRuntime.injectResume()) {
+                continue;
+            }
+            if (asyncRuntime.needsDispatch() && !asyncRuntime.dispatchNext()) {
+                return false;
+            }
             if (!moduleHalted) {
+                step();
+                return true;
+            }
+            if (asyncRuntime.currentIsGuestTask()) {
                 step();
                 return true;
             }
@@ -614,6 +694,9 @@ final class VmExecutionContext {
                 step();
                 return true;
             }
+            if (asyncRuntime.hasOutstandingWork() && asyncRuntime.dispatchNext()) {
+                continue;
+            }
             return false;
         }
     }
@@ -622,7 +705,10 @@ final class VmExecutionContext {
         if (!moduleHalted) {
             return false;
         }
-        return requestedFunction == null || requestedFunctionCompleted;
+        if (requestedFunction != null && !requestedFunctionCompleted) {
+            return false;
+        }
+        return asyncRuntime.isIdle();
     }
 
     private void step() {
@@ -641,6 +727,13 @@ final class VmExecutionContext {
         if (frame.ip() >= frame.function().instructionCount()) {
             throw failure(VmExecutionStatus.FAILED, "CFG_INVALID", "Instruction pointer left the function");
         }
+        if (asyncRuntime.currentIsGuestTask()
+                && asyncRuntime.current().instructions() >= profile.maxInstructionsPerTask()) {
+            GuestExceptionValue exception = runtime.guestException(GuestExceptionType.RUNTIME_ERROR,
+                    "Task instruction budget is exhausted");
+            asyncRuntime.failCurrentTask(exception, origin(frame));
+            return;
+        }
         VmInstruction instruction = frame.function().instruction(frame.ip());
         int nextIndex = frame.ip() + 1;
         currentFunctionId = frame.function().id();
@@ -653,12 +746,19 @@ final class VmExecutionContext {
                     "Executed instruction budget is exhausted");
         }
         executedInstructions++;
+        if (asyncRuntime.currentIsGuestTask()) {
+            asyncRuntime.current().instructions(asyncRuntime.current().instructions() + 1);
+            asyncRuntime.current().instructionsSinceSwitch(asyncRuntime.current().instructionsSinceSwitch() + 1);
+        }
         exceptionTransition = false;
         yieldRequested = false;
         executingInstruction = true;
         try {
             try {
                 execute(frame, instruction);
+            } catch (AwaitFailure failure) {
+                dispatchException(failure.exception, failure.origin);
+                exceptionTransition = true;
             } catch (VmFailure failure) {
                 GuestExceptionType type = guestExceptionType(failure);
                 if (type == null) {
@@ -698,6 +798,11 @@ final class VmExecutionContext {
             if (yieldRequested) {
                 yieldRequested = false;
                 throw new YieldSignal();
+            }
+            if (asyncRuntime.currentIsGuestTask() && !exceptionTransition && cancellationException == null
+                    && callStack.peek() == frame && generators.generatorDepth() == 0
+                    && asyncRuntime.current().instructionsSinceSwitch() >= profile.instructionsPerQuantum()) {
+                asyncRuntime.yieldCurrent();
             }
             exceptionTransition = false;
         } finally {
@@ -863,6 +968,7 @@ final class VmExecutionContext {
                 yieldRequested = true;
             }
             case YIELD_VALUE -> generators.yieldValue(frame);
+            case AWAIT -> asyncRuntime.await(frame);
             case SETUP_EXCEPT -> setupException(frame, Math.toIntExact(operand), false);
             case SETUP_FINALLY -> setupException(frame, Math.toIntExact(operand), true);
             case RAISE -> raise(frame);
@@ -925,11 +1031,13 @@ final class VmExecutionContext {
     }
 
     private void beginCancellation() {
+        if (cancellationException == null) {
+            cancellationException = runtime.controlException(GuestExceptionType.CANCELLED_ERROR, "Task cancelled");
+        }
         VmFrame frame = callStack.peek();
         if (frame == null) {
             throw new UnhandledGuestException(cancellationException, null);
         }
-        cancellationException = runtime.controlException(GuestExceptionType.CANCELLED_ERROR, "Task cancelled");
         dispatchException(activeFinallyContext(cancellationException, frame), origin(frame));
         exceptionTransition = true;
     }
@@ -1026,6 +1134,10 @@ final class VmExecutionContext {
                 origin = generatorUnwind.origin();
             }
             frame = callStack.peek();
+        }
+        if (asyncRuntime.currentIsGuestTask()) {
+            asyncRuntime.failCurrentTask(exception, origin);
+            return;
         }
         throw new UnhandledGuestException(exception, origin);
     }
@@ -2220,6 +2332,22 @@ final class VmExecutionContext {
             bound = argumentBinder.bind(closure, arguments);
             validateArgumentTypes(closure.functionId(), bound);
         }
+        if (classRecord == null && function.async()) {
+            VmTask task = asyncRuntime.create(closure, bound);
+            if (requested) {
+                requestedAsyncTask = task;
+                requestedResult = null;
+                requestedFrame = null;
+                requestedFunctionCompleted = false;
+                asyncRuntime.spawn(task);
+                asyncRuntime.awaitRequested(task);
+            } else if (caller != null) {
+                caller.stack().push(task);
+            } else {
+                requestedResult = task;
+            }
+            return;
+        }
         if (classRecord == null && function.generator()) {
             VmGenerator generator = generators.create(closure, bound);
             if (requested) {
@@ -3198,6 +3326,13 @@ final class VmExecutionContext {
         if (generators.completeReturn(frame, result)) {
             return;
         }
+        if (asyncRuntime.isCurrentTaskFrame(frame)) {
+            if (frame.function().id() > 0) {
+                validateReturnType(frame.function().id(), result);
+            }
+            asyncRuntime.completeReturn(frame, result);
+            return;
+        }
         if (callStack.peek() != frame) {
             throw failure(VmExecutionStatus.INTERNAL_ERROR, "INTERNAL_ERROR", "Return frame is not active");
         }
@@ -3234,6 +3369,10 @@ final class VmExecutionContext {
             }
         } else {
             requestedResult = result;
+        }
+        if (moduleHalted && requestedFunctionCompleted) {
+            asyncRuntime.completeRoot();
+            return;
         }
         if (!callStack.isEmpty()) {
             reconcileNormal(callStack.peek(), null, -1);
@@ -3276,6 +3415,9 @@ final class VmExecutionContext {
             throw failure(VmExecutionStatus.FAILED, "TERMINAL_INVALID", "Invalid module HALT state");
         }
         moduleHalted = true;
+        if (requestedFunction == null) {
+            asyncRuntime.completeRoot();
+        }
     }
 
     private VmClosure requestedClosure() {
@@ -3391,7 +3533,7 @@ final class VmExecutionContext {
 
     boolean checkpointEligible() {
         return schedulerControlled && !terminated && !cancellationRequested && cancellationException == null
-                && !yieldRequested && !exceptionTransition && generators.isIdle();
+                && !yieldRequested && !exceptionTransition && generators.isIdle() && asyncRuntime.isIdle();
     }
 
     ContextState checkpointState() {
@@ -3433,6 +3575,7 @@ final class VmExecutionContext {
         moduleEnvironment = state.moduleEnvironment;
         callStack.clear();
         callStack.addAll(state.callStack);
+        asyncRuntime.restoreRoot(callStack);
         if (state.globalValues.size() != globals.length || state.constants.length != constants.length
                 || state.constantLoaded.length != constantLoaded.length) {
             throw new IllegalArgumentException("Checkpoint module state does not match the module");
@@ -3464,6 +3607,7 @@ final class VmExecutionContext {
             throw new IllegalStateException("Cannot release an active VM execution session");
         }
         generators.releaseAll();
+        asyncRuntime.releaseAll();
         heap.setRootProvider(null);
         for (VmFrame frame : new ArrayList<>(callStack)) {
             frame.close();
@@ -3495,6 +3639,7 @@ final class VmExecutionContext {
         }
         sink.accept(moduleFrame);
         sink.accept(requestedFrame);
+        sink.accept(requestedAsyncTask);
         sink.accept(requestedResult);
         sink.accept(moduleEnvironment);
         if (requestedArguments != null) {
@@ -3503,6 +3648,7 @@ final class VmExecutionContext {
             }
         }
         generators.collectRoots(sink);
+        asyncRuntime.collectRoots(sink);
         for (VmObjectValue object : pendingObjects) {
             sink.accept(object);
         }

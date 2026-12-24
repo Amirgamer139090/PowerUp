@@ -368,6 +368,7 @@ final class CompilerEngine {
             }
             case Name name -> collectName(name);
             case UnaryExpression unary -> collectExpression(unary.operand());
+            case AwaitExpression await -> collectExpression(await.operand());
             case BinaryExpression binary -> {
                 collectExpression(binary.left());
                 collectExpression(binary.right());
@@ -1004,7 +1005,7 @@ final class CompilerEngine {
                 }
             }
             plan.relocated = plan.emitter.relocate();
-            if (plan.functionId > 0 && plan.definition.generator()) {
+            if (plan.functionId > 0 && plan.definition.generator() && !plan.definition.async()) {
                 if (!containsGeneratorYield(plan)) {
                     plan.emitter.prependGeneratorAnchor(plan.definition.location());
                     plan.relocated = plan.emitter.relocate();
@@ -1528,6 +1529,10 @@ final class CompilerEngine {
                 emitExpression(unary.operand(), plan);
                 emitter.emit(unary.operator() == UnaryOperator.MINUS ? PbcOpcode.NEGATE : PbcOpcode.NOT,
                         unary.location());
+            }
+            case AwaitExpression await -> {
+                emitExpression(await.operand(), plan);
+                emitter.emit(PbcOpcode.AWAIT, await.location());
             }
             case BinaryExpression binary -> emitBinary(binary, plan);
             case ComparisonExpression comparison -> {
@@ -2184,7 +2189,7 @@ final class CompilerEngine {
 
     private boolean hasGeneratorFunctions() {
         for (FunctionPlan plan : allPlans) {
-            if (plan.functionId > 0 && plan.definition.generator()) {
+            if (plan.functionId > 0 && (plan.definition.generator() || plan.definition.async())) {
                 return true;
             }
         }
@@ -2353,7 +2358,7 @@ final class CompilerEngine {
             }
         }
         long nameIndex = module ? NO_NAME : tables.nameIndex(plan.definition.name().name());
-        return new PbcModule.Function(module ? 1 : 0, plan.parentFunctionId,
+        return new PbcModule.Function(module ? 1 : plan.definition.async() ? 2 : 0, plan.parentFunctionId,
                 positionalParameters, 0, nameIndex, codeOffset,
                 encoded.code().length, localSlots.size(), cellSlots.size(), freeVariables.size(),
                 globalSlots.size(), builtinSlots.size(), encoded.maxStack(),

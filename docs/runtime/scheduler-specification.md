@@ -1,6 +1,6 @@
 # Power Up! cooperative scheduler specification
 
-> **Status:** the JDK-only cooperative scheduler, incremental VM sessions, versioned checkpoint/restore for ready and waiting tasks, host-side device execution contexts, and bounded NeoForge computer tick integration are implemented for verified PBC modules. The scheduler is host-driven and deterministic; the runtime uses no Java threads, executors, wall clock, or real device adapters. The M20 Blueprint editor compiles on the server and installs stopped programs without adding tick-time disk I/O. Source-level `yield`, event waits, priorities, asynchronous device operations, guest device bindings, and asynchronous persistence adapters remain deferred.
+> **Status:** the JDK-only cooperative scheduler, incremental VM sessions, versioned checkpoint/restore for ready and waiting tasks, host-side device execution contexts, bounded NeoForge computer tick integration, and the guest cooperative async runtime are implemented for verified PBC modules. The scheduler is host-driven and deterministic; the runtime uses no Java threads, executors, wall clock, or real device adapters. The M20 Blueprint editor compiles on the server and installs stopped programs without adding tick-time disk I/O. Source-level `yield`, event waits, priorities, asynchronous device operations, guest device bindings, and asynchronous persistence adapters remain deferred. See [the guest async specification](async-specification.md).
 
 ## 1. Execution model
 
@@ -27,7 +27,7 @@ A slice has status `RUNNING`, `YIELDED`, `COMPLETED`, `FAILED`, or `CANCELLED`, 
 | `FAILED` | Verification, guest failure, resource failure, unsupported execution, or internal failure; terminal state. |
 | `CANCELLED` | Cancellation unwinding completed; terminal state. |
 
-There is no separate `SUSPENDED` or `PERSISTED` task state. Suspension is a retained `READY` session after a quantum or `YIELD`; a waiting task remains `WAITING`. Checkpoint records preserve that state externally and restoration publishes it as `READY` or `WAITING` only after validation.
+Host scheduler tasks have no separate `SUSPENDED` or `PERSISTED` state: suspension is a retained `READY` session after a quantum or `YIELD`, and a waiting task remains `WAITING`. Guest async tasks have their own explicit `CREATED`, `RUNNABLE`, `RUNNING`, `SUSPENDED`, `COMPLETED`, `FAILED`, and `CANCELLED` states inside one VM session; these are distinct from the host states above. Checkpoint records preserve host state externally and restoration publishes it as `READY` or `WAITING` only after validation. Async V2 guest state is not represented by the existing V1 checkpoint format.
 
 ## 3. State transitions
 
@@ -85,6 +85,12 @@ Logical time advances once per scheduler cycle. A task cannot run before its dea
 
 Cancellation is requested through `cancel(taskId)` and is delivered at the next VM safe point. `CancelledError` is an internal, non-ordinary control exception, not a constructible ordinary guest exception. Required `finally` cleanup may execute under the existing instruction and memory budgets. Ordinary `except` handlers, `return`, `break`, `continue`, jumps, `HALT`, or an exception raised by cleanup cannot suppress cancellation. A cancelled task executes no further ordinary continuation after cancellation and finishes as `CANCELLED` with a structured `CANCELLED_ERROR` diagnostic.
 
+## 5A. Guest async tasks
+
+A VM session may also contain guest tasks created by `async def` and scheduled with `spawn`. They share that session's module state and managed heap, but each has an independent frame stack and explicit guest lifecycle. The guest runtime uses a bounded FIFO runnable queue, quantum dispatch, event-driven waiter wakeup, dependency-cycle detection, cancellation, and GC roots. It does not create a host scheduler task or Java thread per guest task. The host still advances progress only through `runSlice` or `Scheduler.advanceCycle()`.
+
+Guest task limits and semantics are defined in [the async specification](async-specification.md). Host scheduler admission limits apply to registered sessions; guest task limits apply inside each session and are configured by `VmExecutionProfile`.
+
 ## 6. Admission, memory, and isolation
 
 Registration verifies the module through `VirtualMachine.createSession` before a task can execute. Invalid modules produce a failed task snapshot with the original diagnostics and no active session. Each task has an independent VM profile and managed heap; one task's ordinary failure does not terminate another task.
@@ -111,7 +117,7 @@ The following remain planned and must not be inferred from the implemented sched
 
 - source-level `yield`, sleep, event waits, and asynchronous device operations;
 - priority/weighted scheduling and aging;
-- explicit suspension states beyond READY/WAITING, shutdown recovery, and disk swapping;
+- host-side suspension states beyond READY/WAITING, shutdown recovery, and disk swapping (guest async SUSPENDED is implemented separately);
 - Java threads, executors, and background workers;
 - robot, networking, real device persistence APIs, guest device bindings, and non-computer real device capability adapters.
 

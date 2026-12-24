@@ -244,7 +244,7 @@ public final class PbcV2Fixtures {
                     }
                     yield height - 1 + (int) (operand & 0xFFFF);
                 }
-                case NEGATE, NOT, GET_ITER, ITER_NEXT -> height;
+                case NEGATE, NOT, GET_ITER, ITER_NEXT, AWAIT -> height;
                 case BUILD_LIST -> height - (int) operand + 1;
                 case BUILD_DICT -> height - (int) operand * 2 + 1;
                 case SET_ITEM -> height - 3;

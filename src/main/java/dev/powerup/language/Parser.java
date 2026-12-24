@@ -88,7 +88,7 @@ public final class Parser {
             case IDENTIFIER -> parseIdentifierStatement();
             case STAR -> parseUnpackAssignment();
             case LPAREN, LBRACKET -> isDelimitedUnpackAssignment() ? parseUnpackAssignment() : parseExpressionStatement();
-            case INTEGER, FLOAT, STRING, TRUE, FALSE, NONE, LBRACE, LAMBDA, PLUS, MINUS, NOT ->
+            case INTEGER, FLOAT, STRING, TRUE, FALSE, NONE, LBRACE, LAMBDA, PLUS, MINUS, NOT, AWAIT ->
                     parseExpressionStatement();
             case RETURN -> parseReturn();
             case YIELD -> parseYield();
@@ -99,6 +99,7 @@ public final class Parser {
             case WHILE -> parseWhile();
             case FOR -> parseFor();
             case DEF -> parseFunctionDefinition();
+            case ASYNC -> parseAsyncFunctionDefinition();
             case CLASS -> parseClassDefinition();
             case TRY -> parseTry();
             case RAISE -> parseRaise();
@@ -606,6 +607,14 @@ public final class Parser {
             FunctionDefinition function = parseFunctionDefinition();
             return new MethodDefinition(function, visibility, MethodKind.INSTANCE, function.location());
         }
+        if (check(TokenType.ASYNC)) {
+            advance();
+            if (!check(TokenType.DEF)) {
+                throw fail(peek(), "EXPECTED_DEF", "Expected 'def' after 'async'.");
+            }
+            FunctionDefinition function = parseFunctionDefinition(true);
+            return new MethodDefinition(function, visibility, MethodKind.INSTANCE, function.location());
+        }
         if (check(TokenType.IDENTIFIER)) {
             if (isReservedClassMemberName(peek().lexeme())) {
                 throw unsupported(peek(), "Modifier words are reserved as class member names.");
@@ -642,6 +651,18 @@ public final class Parser {
     }
 
     private FunctionDefinition parseFunctionDefinition() {
+        return parseFunctionDefinition(false);
+    }
+
+    private FunctionDefinition parseAsyncFunctionDefinition() {
+        advance();
+        if (!check(TokenType.DEF)) {
+            throw fail(peek(), "EXPECTED_DEF", "Expected 'def' after 'async'.");
+        }
+        return parseFunctionDefinition(true);
+    }
+
+    private FunctionDefinition parseFunctionDefinition(boolean async) {
         Token defToken = advance();
         Name name = parseName();
         expect(TokenType.LPAREN, "EXPECTED_TOKEN", "Expected '(' after the function name.");
@@ -778,7 +799,7 @@ public final class Parser {
         }
         List<Statement> body = parseSuite();
         return new FunctionDefinition(name, parameters, body, defToken.location(), anyDefault ? defaults : List.of(),
-                kinds, parameterAnnotations, returnAnnotation);
+                kinds, parameterAnnotations, returnAnnotation, async);
     }
 
     private List<Statement> parseSuite() {
@@ -912,6 +933,10 @@ public final class Parser {
     }
 
     private Expression parseUnary() {
+        if (check(TokenType.AWAIT)) {
+            Token await = advance();
+            return new AwaitExpression(parseUnary(), await.location());
+        }
         if (check(TokenType.PLUS) || check(TokenType.MINUS)) {
             Token operator = advance();
             UnaryOperator unaryOperator = operator.type() == TokenType.PLUS

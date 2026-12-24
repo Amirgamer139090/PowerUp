@@ -17,12 +17,13 @@ subset**:
 ```
 program     := statement*
 statement   := assignment | attribute_assignment | subscript_assignment | expr_stmt
-             | func_def | class_def | if_stmt | while_stmt | for_stmt
+             | func_def | async_func_def | class_def | if_stmt | while_stmt | for_stmt
              | return_stmt | yield_stmt | break_stmt | continue_stmt
              | pass_stmt | try_stmt | raise_stmt
 class_def   := "class" NAME ["(" expr ")"] ":" INDENT class_item+ DEDENT
 class_item  := field_decl | class_attr | method_decl | "pass" statement_end
 func_def    := "def" NAME "(" [params] ")" ":" suite
+async_func_def := "async" "def" NAME "(" [params] ")" ":" suite
 yield_stmt  := "yield" [expr] statement_end
 expr        := or_expr
 or_expr     := and_expr ("or" and_expr)*
@@ -31,7 +32,7 @@ not_expr    := "not" not_expr | comparison
 comparison  := additive (comp_op additive)?          # no chaining, no is/in
 additive    := multiplicative (("+"|"-") multiplicative)*
 multiplicative := unary (("*"|"/"|"//"|"%") unary)*
-unary       := ("+"|"-") unary | power              # unary + rejected by compiler
+unary       := ("+"|"-") unary | "await" unary | power # unary + rejected by compiler
 power       := postfix ("**" unary)?
 postfix     := primary ("." NAME | "(" args ")" | "[" expr "]")*
 primary     := NUMBER | STRING | "True"|"False"|"None" | NAME | "(" expr ")"
@@ -42,7 +43,7 @@ params      := parameter ("," parameter)*  # /, bare *, *args, and **kwargs rule
 
 **Explicitly rejected by the parser** (tokens exist, grammar does not):
 `import`/`from`/`as`, `global`, `nonlocal`, `assert`, `del`, `with`, slicing,
-chained comparisons, `is`/`in`, augmented assignment, walrus (`:=`), `async`/`await`,
+chained comparisons, `is`/`in`, augmented assignment, walrus (`:=`),
 decorators (`@`), and type annotations (`->`). Advanced argument ordering and
 invalid class/member declarations are rejected with deterministic diagnostics.
 
@@ -70,7 +71,7 @@ work is parser + AST + compiler + VM, not lexing.
 | `with` (context managers) | `WITH` | **no** | **no** | needs `__enter__`/`__exit__` |
 | Decorators `@` | `AT` | **no** | **no** | — |
 | Type annotations `->` / `:` | `ARROW` `COLON` | **no** | **no** | no type checker |
-| `async` / `await` | (soft kw) | **no** | **no** | scheduler exists |
+| `async` / `await` | `ASYNC` `AWAIT` | **yes (Stage 9)** | **yes** | V2 `AWAIT` opcode `0x93`, async function flag, cooperative task runtime implemented |
 | Bitwise `& \| ^ ~ << >>` | present | **no** (in expr) | operator enums partial | `VmOperators` partial |
 | `is` / `is not` / `in` | `IS` `IN` | **no** | `IS`/`IS_NOT` opcodes exist | VM implements `IS`/`IS_NOT` |
 | Augmented assignment `+=` … | present | **no** | **no** | desugar to binary+store |
@@ -109,8 +110,9 @@ support. The order below follows dependency, not syntax convenience.
    attributes, and cross-module OOP remain deferred.
 10. **Decorators** — built on functions + classes.
 11. **Type annotations** — parser + optional checker; independent of runtime.
-12. **`async`/`await`, `with`, `assert`, `del`, pattern matching** — later
-    milestones once their substrates exist.
+12. **`async`/`await` — DONE (Stage 9).** Cooperative guest tasks, suspension,
+    cancellation, resource limits, and V2 bytecode support are implemented.
+    `with`, `assert`, `del`, and pattern matching remain later milestones.
 
 > **Rule:** never add grammar ahead of its compiler/VM support. The current
 > codebase already shows the cost of this: many tokens exist with no grammar,

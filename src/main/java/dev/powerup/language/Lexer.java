@@ -39,6 +39,8 @@ public final class Lexer {
             Map.entry("with", TokenType.WITH),
             Map.entry("lambda", TokenType.LAMBDA),
             Map.entry("yield", TokenType.YIELD),
+            Map.entry("async", TokenType.ASYNC),
+            Map.entry("await", TokenType.AWAIT),
             Map.entry("global", TokenType.GLOBAL),
             Map.entry("nonlocal", TokenType.NONLOCAL),
             Map.entry("assert", TokenType.ASSERT),

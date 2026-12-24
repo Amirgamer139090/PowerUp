@@ -60,7 +60,7 @@ while_statement      ::= "while" expression suite
 
 for_statement        ::= "for" IDENTIFIER "in" expression suite
 
-function_definition  ::= "def" IDENTIFIER "(" parameters? ")" suite
+function_definition  ::= ["async"] "def" IDENTIFIER "(" parameters? ")" suite
 
 try_statement        ::= "try" suite (except_clause)+ ("else" suite)? ("finally" suite)?
                        | "try" suite "finally" suite
@@ -89,7 +89,7 @@ comparison_operator  ::= "==" | "!=" | "<" | "<=" | ">" | ">="
 
 additive             ::= multiplicative (("+" | "-") multiplicative)*
 multiplicative       ::= unary (("*" | "/" | "//" | "%") unary)*
-unary                ::= ("+" | "-") unary | exponentiation
+unary                ::= ("+" | "-") unary | "await" unary | exponentiation
 exponentiation       ::= postfix ("**" unary)?
 
 postfix              ::= primary ("." IDENTIFIER | "(" arguments? ")")*
@@ -132,7 +132,7 @@ From lowest to highest precedence:
 | 4 | `==`, `!=`, `<`, `<=`, `>`, `>=` | single comparison only |
 | 5 | `+`, `-` | left |
 | 6 | `*`, `/`, `//`, `%` | left |
-| 7 | unary `+`, `-` | right |
+| 7 | unary `+`, `-`, `await` | right |
 | 8 | `**` | right |
 | 9 | attribute access and function calls | left-to-right postfix chain |
 
@@ -146,7 +146,6 @@ The following are diagnosed as unsupported rather than silently accepted:
 
 - generator expressions
 - classes, decorators, lambdas, and `yield`
-- `async` and `await` syntax
 - bare `raise`, custom exception classes, exception groups, chained-exception syntax, and arbitrary imports
 - keyword arguments and variadic call arguments
 - augmented assignments and arbitrary assignment targets
@@ -155,6 +154,10 @@ The following are diagnosed as unsupported rather than silently accepted:
 - triple-quoted strings and explicit backslash line continuation
 
 Other lexer keywords outside this grammar remain lexical tokens for forward compatibility, but the parser rejects them when used as unsupported syntax. This list describes current parser behavior; the planned extensions below are not exceptions to it. Source-level `yield` remains unsupported; the scheduler API can execute a verified in-memory PBC module containing the `YIELD` opcode without adding language syntax.
+
+## Async functions and tasks
+
+`async def` and `await` are implemented through the V2 compiler, verifier, and VM. `spawn(task)` schedules a lazy async call, `await task` suspends the current root or guest task until completion, and `cancel(task)` requests cancellation. Await is valid in async functions and at module level (the module is the root async context); it is rejected in synchronous functions and lambdas. Async functions cannot also be generators. Execution is cooperative, with bounded task, queue, waiter, memory, and instruction limits. See [the async runtime specification](runtime/async-specification.md).
 
 ## Language v1 extension and implementation status
 

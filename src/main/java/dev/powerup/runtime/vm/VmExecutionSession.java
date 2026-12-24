@@ -39,6 +39,18 @@ public final class VmExecutionSession {
         return context.cancellationRequested();
     }
 
+    public int guestTaskCount() {
+        return context.guestTaskCount();
+    }
+
+    public void cancelTask(Value task) {
+        context.cancelTask(task);
+    }
+
+    public void cancelGuestTasks() {
+        context.cancelGuestTasks();
+    }
+
     public boolean isTerminated() {
         return context.isTerminated();
     }

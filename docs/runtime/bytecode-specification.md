@@ -233,7 +233,7 @@ Each function record starts with a fixed 60-byte header:
 
 | Relative offset | Size | Field | Meaning |
 | ---: | ---: | --- | --- |
-| 0 | 2 | `flags` | Bit 0 is `IS_MODULE`; all other bits are zero. |
+| 0 | 2 | `flags` | Bit 0 is `IS_MODULE`; bit 1 is `IS_ASYNC` for non-module V2 async functions; all other bits are zero. |
 | 2 | 2 | `parent_function_id` | Lexical parent function ID; `0xFFFF` only for function 0. |
 | 4 | 2 | `parameter_count` | Number of leading positional parameter slots. |
 | 6 | 2 | `reserved` | Zero. |
@@ -569,6 +569,10 @@ Exception contexts and pending return/exception/loop state are frame metadata, n
 
 `YIELD` requires `FEATURE_YIELD`. It is a checkpoint safe point only when no device operation has an ambiguous in-flight side effect. `HALT` is the module function's successful terminal instruction; module top-level `RETURN` is invalid.
 
+### 11.12 V2 async extension
+
+PBC V2 adds the non-module function flag `IS_ASYNC = 0x2` and opcode `AWAIT = 0x93` with no operands. `AWAIT` has static stack inputs `[task]` and outputs `[result]`, so its net stack height is unchanged. It may appear in an async function or in the module root async context; it is invalid in a synchronous function. V1 decoding rejects `0x93`, and async flags require V2 language semantics. Async functions cannot contain `YIELD_VALUE`. The flags field uses the existing function-record codec; no new section or PBC format version was added. See [the async specification](async-specification.md) for suspension and runtime semantics.
+
 ## 12. Control flow, frames, and closures
 
 ### 12.1 Function entry, return, and termination
@@ -752,7 +756,7 @@ The JDK-only `dev.powerup.compiler.Compiler` API accepts an immutable AST throug
 
 The compiler supports the current AST subset: assignments, expression statements, literals, names, unary minus and `not`, arithmetic, comparisons, short-circuit `and`/`or`, if/elif/else, while, for, break, continue, pass, function definitions, calls, returns, attribute access, nested functions, capture metadata, `try`/`except`/`else`/`finally`, and expression `raise`. Integer literals accept the lexer's decimal and base-prefixed forms after underscore removal and must fit signed 64 bits. Floating-point literals use decimal Binary64 parsing, including IEEE infinity results. String constants decode quoted source text with `\\`, quote, `n`, `r`, `t`, `b`, `f`, `v`, `a`, `xHH`, `uHHHH`, and `UHHHHHHHH` escapes; invalid or unsupported escapes produce `INVALID_LITERAL`. Unary plus produces `UNSUPPORTED_AST` because PBC v1.0 has no unary-plus opcode and no faithful substitute preserves type and signed-zero behavior. Collection literals, subscription, imports, `global`, `nonlocal`, bare `raise`, and advanced exception features remain unsupported by the current parser/AST. The compiler emits verified exception records and does not execute code or allocate runtime closure cells.
 
-The JDK-only `dev.powerup.runtime.vm.VirtualMachine` executes verified in-memory modules through `execute` and `executeFunction`, and creates resumable sessions through `createSession`. It uses an iterative instruction loop and explicit VM call frames, shared capture cells with filtered closure environments, the existing runtime values and iterators, and the `int`, `iter`, `len`, `next`, `range`, `print`, and closed guest-exception constructor built-ins. Every public execution entry point verifies once before execution. The VM enforces instruction, call-depth, operand-stack, logical-memory, collection, exception-nesting, and argument limits. One instruction costs one budget unit. `LOAD_ATTR` is denied without a capability adapter. Collection, import, and other unavailable opcodes produce explicit unsupported results rather than no-ops. `SETUP_EXCEPT`, `SETUP_FINALLY`, `RAISE`, and `END_FINALLY` implement ordinary guest exception dispatch and pending `finally` actions. In a scheduler-controlled session, `YIELD` returns a `YIELDED` slice and resumes at the next instruction while preserving pending exception, return, and cleanup state; legacy synchronous execution reports `SCHEDULER_UNAVAILABLE`.
+The JDK-only `dev.powerup.runtime.vm.VirtualMachine` executes verified in-memory modules through `execute` and `executeFunction`, and creates resumable sessions through `createSession`. It uses an iterative instruction loop and explicit VM call frames, shared capture cells with filtered closure environments, the existing runtime values and iterators, and the `int`, `iter`, `len`, `next`, `range`, `print`, and closed guest-exception constructor built-ins. Every public execution entry point verifies once before execution. The VM enforces instruction, call-depth, operand-stack, logical-memory, collection, exception-nesting, and argument limits. One instruction costs one budget unit. `LOAD_ATTR` is denied without a capability adapter. Collection, import, and other unavailable opcodes produce explicit unsupported results rather than no-ops. `SETUP_EXCEPT`, `SETUP_FINALLY`, `RAISE`, and `END_FINALLY` implement ordinary guest exception dispatch and pending `finally` actions. In a scheduler-controlled session, `YIELD` returns a `YIELDED` slice and resumes at the next instruction while preserving pending exception, return, and cleanup state; legacy synchronous execution reports `SCHEDULER_UNAVAILABLE`. Verified V2 async modules additionally execute `AWAIT` through the cooperative guest task runtime, with bounded task state and the same frame/exception preservation guarantees.
 
 The JDK-only `dev.powerup.runtime.scheduler.Scheduler` registers verified sessions as independent tasks and advances them with deterministic round-robin quanta and bounded cycles. It supports logical deadlines, admission/work limits, host-requested non-ordinary cancellation with required `finally` cleanup, immutable task snapshots, GC between cycles, and versioned checkpoint/restore of ready or waiting tasks. Each task has an isolated VM context and managed heap. Source-level `yield`, event/device waits, and NeoForge integration remain unimplemented.
 
@@ -778,6 +782,7 @@ No deferred item changes the requirement that untrusted PBC be bounded, verified
 - [Value model](value-model.md) — runtime values, equality, identity, collections, strings, ranges, and iterators.
 - [Name resolution](name-resolution.md) — compile-time scopes, binding categories, and capture metadata.
 - [Execution semantics](execution-semantics.md) — calls, frames, returns, control flow, and cooperative execution.
+- [Async runtime](async-specification.md) — guest tasks, scheduling, cancellation, resources, and the V2 async extension.
 - [Exception model](exception-model.md) — ordinary exceptions, unwinding, `finally`, and hard failures.
 - [Memory management](memory-management.md) — logical accounting, managed heap ownership, roots, and bounded mark-and-sweep collection.
 - [Storage specification](storage-specification.md) — persistent artifacts, atomic writes, quotas, and recovery.

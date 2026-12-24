@@ -10,7 +10,7 @@ final class VmBuiltin implements ReferenceValue {
     static final Set<String> SUPPORTED = Set.of("int", "iter", "len", "next", "close", "range", "print", "Exception", "RuntimeError",
             "TypeError", "ValueError", "NameError", "UnboundLocalError", "ZeroDivisionError", "OverflowError",
             "IndexError", "KeyError", "ImportError", "PermissionError", "MemoryError", "RecursionError",
-            "StopIteration");
+            "StopIteration", "spawn", "cancel");
     static final long BYTES = 32;
 
     private final String name;

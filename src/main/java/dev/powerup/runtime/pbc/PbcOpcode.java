@@ -68,7 +68,8 @@ public enum PbcOpcode {
     LOAD_ATTR(0x81, Operand.U32),
     YIELD(0x90, Operand.NONE),
     HALT(0x91, Operand.NONE),
-    YIELD_VALUE(0x92, Operand.NONE);
+    YIELD_VALUE(0x92, Operand.NONE),
+    AWAIT(0x93, Operand.NONE);
 
     private static final Map<Integer, PbcOpcode> BY_ID = new HashMap<>();
 
@@ -99,7 +100,7 @@ public enum PbcOpcode {
         if (opcode == null) {
             return null;
         }
-        boolean v2Only = opcode == CALL_V2 || opcode == YIELD_VALUE;
+        boolean v2Only = opcode == CALL_V2 || opcode == YIELD_VALUE || opcode == AWAIT;
         boolean oop = opcode == BUILD_CLASS || opcode == LOAD_CLASS || opcode == MAKE_METHOD
                 || opcode == STORE_CLASS_MEMBER || opcode == LOAD_SUPER || opcode == LOAD_OBJECT_ATTR
                 || opcode == STORE_OBJECT_ATTR;

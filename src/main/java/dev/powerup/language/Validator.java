@@ -24,21 +24,21 @@ public final class Validator {
         return new ValidationResult(diagnostics);
     }
 
-    private record Context(boolean inFunction, int loopDepth, boolean generator, boolean lambda) {
+    private record Context(boolean inFunction, int loopDepth, boolean generator, boolean lambda, boolean async) {
         private boolean moduleLevel() {
             return !inFunction;
         }
 
         private Context functionContext(FunctionDefinition function) {
-            return new Context(true, 0, function.generator(), false);
+            return new Context(true, 0, function.generator() && !function.async(), false, function.async());
         }
 
         private Context lambdaContext() {
-            return new Context(true, 0, false, true);
+            return new Context(true, 0, false, true, false);
         }
 
         private Context loopContext() {
-            return new Context(inFunction, loopDepth + 1, generator, lambda);
+            return new Context(inFunction, loopDepth + 1, generator, lambda, async);
         }
     }
 
@@ -46,7 +46,7 @@ public final class Validator {
         private final List<ValidationDiagnostic> diagnostics = new ArrayList<>();
 
         private ValidationResult run(Program program) {
-            validateStatements(program.statements(), new Context(false, 0, false, false));
+            validateStatements(program.statements(), new Context(false, 0, false, false, true));
             return new ValidationResult(diagnostics);
         }
 
@@ -107,6 +107,10 @@ public final class Validator {
                     }
                 }
                 case FunctionDefinition function -> {
+                    if (function.async() && function.generator()) {
+                        report(function.location(), "ASYNC_YIELD_UNSUPPORTED",
+                                "Async functions cannot also be generator functions.");
+                    }
                     for (Optional<Expression> defaultValue : function.defaults()) {
                         defaultValue.ifPresent(value -> validateExpression(value, context));
                     }
@@ -174,6 +178,13 @@ public final class Validator {
                 case Name ignored -> {
                 }
                 case UnaryExpression unary -> validateExpression(unary.operand(), context);
+                case AwaitExpression await -> {
+                    if (!context.async()) {
+                        report(await.location(), "AWAIT_OUTSIDE_ASYNC",
+                                "Await is only valid inside an async function or at module level.");
+                    }
+                    validateExpression(await.operand(), context);
+                }
                 case BinaryExpression binary -> {
                     validateExpression(binary.left(), context);
                     validateExpression(binary.right(), context);
@@ -456,12 +467,12 @@ public final class Validator {
             }
             if (function.name().name().equals("__init__")
                     && (method.kind() != MethodKind.INSTANCE || method.visibility() != Visibility.PUBLIC
-                    || function.generator())) {
-                report(method.location(), "INVALID_CONSTRUCTOR", "__init__ must be a public non-generator instance method.");
+                    || function.generator() || function.async())) {
+                report(method.location(), "INVALID_CONSTRUCTOR", "__init__ must be a public non-generator, non-async instance method.");
             }
             if ((method.kind() == MethodKind.PROPERTY_GETTER || method.kind() == MethodKind.PROPERTY_SETTER)
-                    && function.generator()) {
-                report(method.location(), "GENERATOR_PROPERTY", "Property accessors cannot be generators.");
+                    && (function.generator() || function.async())) {
+                report(method.location(), "GENERATOR_PROPERTY", "Property accessors cannot be generators or async functions.");
             }
             if (function.name().name().equals("__eq__")
                     && (method.kind() != MethodKind.INSTANCE || method.visibility() != Visibility.PUBLIC
@@ -477,6 +488,7 @@ public final class Validator {
                 case Name name -> {
                 }
                 case UnaryExpression unary -> scanExpression(unary.operand(), context);
+                case AwaitExpression await -> scanExpression(await.operand(), context);
                 case BinaryExpression binary -> {
                     scanExpression(binary.left(), context);
                     scanExpression(binary.right(), context);

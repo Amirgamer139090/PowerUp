@@ -29,6 +29,8 @@ final class VmBuiltins {
             case "close" -> close(arguments);
             case "range" -> range(arguments);
             case "print" -> print(arguments);
+            case "spawn" -> spawn(arguments);
+            case "cancel" -> cancel(arguments);
             default -> {
                 GuestExceptionType exceptionType = GuestExceptionType.fromName(builtin.name());
                 if (exceptionType == null) {
@@ -117,6 +119,16 @@ final class VmBuiltins {
                 : ((IntValue) arguments.get(1)).value();
         long step = arguments.size() == 3 ? ((IntValue) arguments.get(2)).value() : 1;
         return context.runtime().range(start, stop, step);
+    }
+
+    private Value spawn(List<Value> arguments) {
+        requireArity(arguments, 1, "spawn");
+        return context.spawnTask(arguments.get(0));
+    }
+
+    private Value cancel(List<Value> arguments) {
+        requireArity(arguments, 1, "cancel");
+        return context.cancelTask(arguments.get(0));
     }
 
     private Value print(List<Value> arguments) {

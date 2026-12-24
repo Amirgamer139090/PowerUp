@@ -423,6 +423,7 @@ public final class NameResolver {
                 }
                 case Name name -> resolveName(name, scope, BindingRole.READ);
                 case UnaryExpression unary -> resolveExpression(unary.operand(), scope);
+                case AwaitExpression await -> resolveExpression(await.operand(), scope);
                 case BinaryExpression binary -> {
                     resolveExpression(binary.left(), scope);
                     resolveExpression(binary.right(), scope);

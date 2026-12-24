@@ -594,9 +594,9 @@ objects or attaching frames, including checking call depth and recursion before
 allocating the internal `GeneratorExit` used by `close()`. Violations surface as
 deterministic guest `RUNTIME_ERROR` diagnostics.
 
-Async/await may later build on generator suspension, but it must retain a separate
-task model and must not confuse a yielded iterator value with a scheduled task
-suspension.
+Async/await uses a separate cooperative task model rather than generator
+suspension; a yielded iterator value is never confused with a scheduled task
+suspension. See [the async runtime specification](../runtime/async-specification.md).
 
 ---
 

@@ -160,12 +160,14 @@ more complete language, runtime, and toolchain. Goals:
   tasks, ready queue, wait/cancel, instruction budgets, and checkpointing. The
   VM supports incremental `runSlice` and cooperative `YIELD`; source-compiled
   generator modules and verified V2 fixtures execute synchronous generator
-  suspension with shared budgets.
+  suspension with shared budgets. Guest `async def`/`await`/`spawn`/`cancel`
+  now use a bounded cooperative task runtime in the same V2 compiler-to-VM
+  pipeline; see [the async specification](../runtime/async-specification.md).
 - **Direction:**
   - Keep **cooperative, deterministic** scheduling. No preemptive threads in
     the guest.
-  - Add language-level `async`/`await` (or `spawn`/`join`) only after generators
-    and the scheduler surface stabilize; map them onto the existing task model.
+  - Extend task-based operations and host event adapters without changing the
+    deterministic scheduling model.
   - `yield`/generators use resumable frames in the verified-V2 runtime and the
     source-to-VM V2 path; checkpoint/cross-module support and stronger static
     proofs remain separately gated.

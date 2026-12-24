@@ -36,6 +36,8 @@ public enum TokenType {
     WITH,
     LAMBDA,
     YIELD,
+    ASYNC,
+    AWAIT,
     GLOBAL,
     NONLOCAL,
     ASSERT,

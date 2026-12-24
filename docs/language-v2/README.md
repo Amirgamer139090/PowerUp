@@ -4,7 +4,7 @@
 > Phase A PBC v2 runtime foundation, L2.8 independent audit/hardening, L3.0
 > generator architecture/design, L3.1 frontend/verifier foundation, and the Stage
 > 3 generator runtime/source-to-VM path, the Stage 4 OOP and advanced-function
-> source implementations, and the Stage 5 module system. Ordinary source emits
+> source implementations, and the Stage 5 module system. Stage 9 adds the cooperative guest async runtime (`async def`, `await`, `spawn`, and `cancel`) with bounded scheduling, suspension, cancellation, GC integration, and V2 `AWAIT` bytecode. Ordinary source emits
 > PBC v1.0; generator, advanced-function, OOP, and import-containing source
 > modules emit explicitly selected PBC v2 when required. Verified V2 modules
 > support signatures, defaults, variadics, `CALL_V2`, lazy generator objects,
@@ -41,6 +41,7 @@ cite actual source files and tests, not design documents.
 | [collections.md](collections.md) | Implemented list/dict semantics (L1): construction, indexing, mutation, iteration, errors, limits, and known limitations. |
 | [functions.md](functions.md) | Function semantics and the implemented V2 source/runtime binder: lambdas, closures, defaults, keywords, positional-only/keyword-only markers, variadics, expansion, compatibility limits. |
 | [generators.md](generators.md) | Generator architecture, frontend/verifier foundation, Stage 3 runtime, and source-to-VM V2 path: lazy lifecycle, suspension, iteration, close, GC/resources, scheduler integration, and exact remaining checkpoint/cross-module/static-proof gates. |
+| [Async runtime](../runtime/async-specification.md) | Stage 9 cooperative guest async semantics, task lifecycle, scheduling, cancellation, resources, host integration, and V2 bytecode extension. |
 | [oop.md](oop.md) | Stage 4 OOP language semantics and implemented approved subset: grammar/AST, object model, lookup/binding, single inheritance, constructors, and interactions. |
 | [oop-runtime.md](oop-runtime.md) | Implemented VM/class frames, managed object values, GC roots/accounting, scheduler/checkpoint boundaries, and security invariants. |
 | [oop-pbc-v2.md](oop-pbc-v2.md) | Implemented V2 OOP language minor, class metadata section, opcode allocations, verifier rules, and compatibility. |

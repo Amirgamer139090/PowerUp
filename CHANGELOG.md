@@ -60,6 +60,7 @@ First public alpha release of Power Up! for Minecraft 1.21.11 with NeoForge 21.1
 
 ## [Unreleased]
 
+- Added cooperative guest async runtime with `async def`, `await`, `spawn`, and `cancel`, bounded task scheduling, suspension/resumption, failure propagation, cancellation, GC integration, host slicing, and V2 `AWAIT` bytecode support.
 - Added list and dictionary comprehensions with multiple clauses and filters, isolated scope, recursive targets, and existing bytecode/resource/GC integration.
 - Added nested destructuring with verified recursive unpack-pattern descriptors, atomic nested assignment, and bounded starred-capture resource accounting.
 - Release preparation: public README, release workflow, packaging and clean-install verification.

@@ -342,12 +342,14 @@ on syntax alone.
 - **Dependencies:** L4 (classes for decorators/`with`), L6.
 - **Acceptance:** each feature has parser+compiler+VM+tests.
 
-### L9 — Async/Await and Concurrency Evolution
-- **Scope:** language-level `async`/`await` (or `spawn`/`join`) mapped onto the
-  scheduler task model.
-- **Dependencies:** L3 (generators/suspension).
-- **Test strategy:** concurrency tests, scheduler fairness, cancellation.
-- **Acceptance:** async tasks schedule cooperatively and cancel cleanly.
+### L9 — Async/Await and Concurrency Evolution — **DONE (Stage 9)**
+- **Scope:** language-level `async def`/`await` with `spawn`/`cancel`, implemented
+  as a cooperative guest task runtime in the V2 compiler-to-VM pipeline.
+- **Dependencies:** L3 suspension infrastructure and the bounded VM session model.
+- **Test strategy:** end-to-end compiler/PBC/VM tests, scheduler fairness,
+  cancellation, dependency cycles, resource limits, and GC.
+- **Acceptance:** async tasks schedule cooperatively and cancel cleanly. See
+  [the async specification](../runtime/async-specification.md).
 
 ### L10 — Virtual File I/O and Serialization
 - **Scope:** `open()`-style file API over the virtual filesystem, gated by the

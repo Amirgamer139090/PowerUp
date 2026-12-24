@@ -272,17 +272,21 @@ gap is called out explicitly.
 
 - No `match` statement or structural pattern syntax.
 
-### 2.20 Async / await — **MISSING (language) / PARTIAL (host scheduler)**
+### 2.20 Async / await — **IMPLEMENTED (cooperative V2 runtime)**
 
-- `async`/`await` are rejected as soft keywords (`Parser.rejectUnsupportedSoftKeyword`).
-  There is no language-level async/await.
-- **However**, the **host-driven cooperative scheduler is implemented**
-  (`runtime/scheduler/Scheduler.java`): tasks, ready queue, wait/cancel,
-  per-quantum instruction budgets, and checkpoint/restore. The VM supports
-  incremental execution (`runSlice`) and cooperative `YIELD` for verified PBC.
-  So the *concurrency substrate* exists; the *language surface* does not.
-- **Evidence:** `language/Parser.java`, `runtime/scheduler/Scheduler.java`,
-  `runtime/vm/VmExecutionSession.java`.
+- `async def`, `await`, `spawn(task)`, and `cancel(task)` are implemented through
+  the AST/parser, validator, name resolver, compiler, PBC V2 verifier, and VM.
+  Async calls are lazy until spawned or awaited; tasks support suspension,
+  resumption, results, failure propagation, multiple waiters, cancellation,
+  dependency-cycle detection, and bounded cooperative dispatch.
+- The runtime preserves frames, operand stacks, closures, exception regions,
+  and pending `finally` actions. It enforces task/queue/waiter limits, per-task
+  instruction budgets, existing memory limits, and GC tracing. Host sessions
+  expose bounded slices and task cancellation. Execution is not preemptive or
+  parallel, and async V2 checkpoint persistence remains unsupported.
+- **Evidence:** `language/Parser.java`, `runtime/vm/VmAsyncRuntime.java`,
+  `runtime/vm/VmTask.java`, `runtime/vm/VmExecutionSession.java`, and
+  `AsyncRuntimeTest.java`. See [the async specification](../runtime/async-specification.md).
 
 ### 2.21 File I/O — **PARTIAL (capability-mediated, no `open()`)**
 
@@ -378,10 +382,10 @@ implementation and advanced function source binding.*
 
 | Classification | Count | Features |
 |---|---|---|
-| IMPLEMENTED | 11 | Conditions; Loops; Functions (approved subset); Recursion; Exceptions (supported subset); Closures; Classes (approved subset); Single inheritance; Collections (list + dict); Serialization (format level); Type annotations (Stage 6) |
-| PARTIAL | 9 | Variables/constants; Expressions; Iteration (generators remain partial); Modules (device namespace only); Async/await (host scheduler only); File I/O; Standard library; Debugging; Generators |
+| IMPLEMENTED | 12 | Conditions; Loops; Functions (approved subset); Recursion; Exceptions (supported subset); Closures; Classes (approved subset); Single inheritance; Collections (list + dict); Serialization (format level); Type annotations (Stage 6); Async/await (cooperative V2 runtime) |
+| PARTIAL | 8 | Variables/constants; Expressions; Iteration (generators remain partial); Modules (device namespace only); File I/O; Standard library; Debugging; Generators |
 | SPECIFICATION ONLY | 1 | User module system (format records exist; no loader) |
-| MISSING | 5 | Slicing; Decorators; Generics; Pattern matching; Async/await language surface |
+| MISSING | 4 | Slicing; Decorators; Generics; Pattern matching |
 
 > The per-feature notes in §2 are authoritative. Classes and single inheritance
 > are implemented only for the approved Stage 4 subset; deferred capabilities

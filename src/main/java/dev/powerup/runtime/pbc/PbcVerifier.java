@@ -1446,7 +1446,7 @@ public final class PbcVerifier {
             PbcModule.Function function = info.function;
             int id = info.id;
             long offset = function.codeOffset();
-            if ((function.flags() & ~1) != 0 || function.reserved() != 0 || function.reserved2() != 0) {
+            if ((function.flags() & ~3) != 0 || function.reserved() != 0 || function.reserved2() != 0) {
                 invalidate(info, PbcDiagnosticCodes.FUNCTION_METADATA_INVALID, "Invalid function flags or reserved field");
             }
             if (id == 0) {
@@ -1456,7 +1456,7 @@ public final class PbcVerifier {
                     invalidate(info, PbcDiagnosticCodes.FUNCTION_INVALID, "Invalid module function metadata");
                 }
             } else {
-                if (function.flags() != 0 || function.parentFunctionId() < 0
+                if ((function.flags() != 0 && function.flags() != 2) || function.parentFunctionId() < 0
                         || function.parentFunctionId() >= id || function.parentFunctionId() == 0xFFFF
                         || !indexValid(function.nameIndex(), module.names().size())
                         || function.recursionLimit() < 1 || function.recursionLimit() > limits.maxRecursionDeclaration()
@@ -1468,6 +1468,12 @@ public final class PbcVerifier {
                     invalidate(info, PbcDiagnosticCodes.FUNCTION_METADATA_INVALID,
                             "Non-module function contains global or built-in descriptors");
                 }
+            }
+            if ((function.flags() & 2) != 0 && (module.header().formatVersion() != PbcModule.FORMAT_V2
+                    || module.header().languageVersion() != PbcModule.FORMAT_V2
+                    && module.header().languageVersion() != PbcModule.LANGUAGE_OOP)) {
+                invalidate(info, PbcDiagnosticCodes.FUNCTION_METADATA_INVALID,
+                        "Async functions require PBC V2 language semantics");
             }
             if (id == 0 && (!function.localSlots().isEmpty() || !function.cellSlots().isEmpty()
                     || !function.freeVariables().isEmpty() || function.parameterCount() != 0)) {
@@ -2085,6 +2091,21 @@ public final class PbcVerifier {
                         if (functionId == 0) {
                             report(PbcDiagnosticCodes.FUNCTION_METADATA_INVALID,
                                     "Module function cannot contain YIELD_VALUE", functionId, instruction.offset());
+                        } else if ((functions.get(functionId).function.flags() & 2) != 0) {
+                            report(PbcDiagnosticCodes.FUNCTION_METADATA_INVALID,
+                                    "Async function cannot contain YIELD_VALUE", functionId, instruction.offset());
+                        }
+                    }
+                    case AWAIT -> {
+                        if (module.header().formatVersion() != PbcModule.FORMAT_V2
+                                || module.header().languageVersion() != PbcModule.FORMAT_V2
+                                && module.header().languageVersion() != PbcModule.LANGUAGE_OOP) {
+                            report(PbcDiagnosticCodes.FEATURE_UNSUPPORTED,
+                                    "AWAIT requires V2 language semantics", functionId, instruction.offset());
+                        }
+                        if (functionId > 0 && (functions.get(functionId).function.flags() & 2) == 0) {
+                            report(PbcDiagnosticCodes.FUNCTION_METADATA_INVALID,
+                                    "AWAIT requires an async function", functionId, instruction.offset());
                         }
                     }
                     case MAKE_FUNCTION -> {
@@ -2908,6 +2929,7 @@ public final class PbcVerifier {
                     }
                     yield decrement(height, 1);
                 }
+                case AWAIT -> height >= 1 ? height : -1;
                 case DUP -> height >= 1 ? increment(height, 1) : -1;
                 case ROT -> height >= 2 && operand >= 2 && operand <= height ? height : -1;
                 case ADD, SUB, MUL, DIV, FLOOR_DIV, MOD, POW, COMPARE_EQ, COMPARE_NE, COMPARE_LT, COMPARE_LE,

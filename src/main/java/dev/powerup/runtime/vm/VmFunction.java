@@ -48,6 +48,10 @@ final class VmFunction {
         return instructions.size();
     }
 
+    boolean async() {
+        return (metadata.flags() & 2) != 0;
+    }
+
     boolean generator() {
         for (VmInstruction instruction : instructions) {
             if (instruction.opcode() == PbcOpcode.YIELD_VALUE) {

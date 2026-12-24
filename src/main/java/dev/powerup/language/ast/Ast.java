@@ -23,7 +23,7 @@ public final class Ast {
 
     public sealed interface Expression extends Node permits Literal, Name, UnaryExpression, BinaryExpression,
             ComparisonExpression, ConditionalExpression, FunctionCall, AttributeAccess, ListLiteral, DictLiteral, Subscript,
-            Slice, LambdaExpression, SuperExpression, TypeExpr, ListComprehension, DictComprehension {
+            Slice, LambdaExpression, SuperExpression, TypeExpr, ListComprehension, DictComprehension, AwaitExpression {
     }
 
     public sealed interface ClassItem extends Node permits FieldDeclaration, ClassAttribute, MethodDefinition,
@@ -259,7 +259,7 @@ public final class Ast {
     public record FunctionDefinition(Name name, List<Name> parameters, List<Statement> body,
             SourceLocation location, List<Optional<Expression>> defaults,
             List<ParameterKind> parameterKinds, List<Optional<TypeExpr>> parameterAnnotations,
-            Optional<TypeExpr> returnAnnotation) implements Statement {
+            Optional<TypeExpr> returnAnnotation, boolean async) implements Statement {
         public FunctionDefinition {
             name = required(name);
             parameters = immutableList(parameters);
@@ -287,6 +287,13 @@ public final class Ast {
             }
             parameterAnnotations = immutableList(parameterAnnotations);
             returnAnnotation = Objects.requireNonNull(returnAnnotation, "returnAnnotation");
+        }
+
+        public FunctionDefinition(Name name, List<Name> parameters, List<Statement> body,
+                SourceLocation location, List<Optional<Expression>> defaults,
+                List<ParameterKind> parameterKinds, List<Optional<TypeExpr>> parameterAnnotations,
+                Optional<TypeExpr> returnAnnotation) {
+            this(name, parameters, body, location, defaults, parameterKinds, parameterAnnotations, returnAnnotation, false);
         }
 
         public FunctionDefinition(Name name, List<Name> parameters, List<Statement> body,
@@ -515,6 +522,13 @@ public final class Ast {
             implements Expression {
         public UnaryExpression {
             operator = required(operator);
+            operand = required(operand);
+            location = required(location);
+        }
+    }
+
+    public record AwaitExpression(Expression operand, SourceLocation location) implements Expression {
+        public AwaitExpression {
             operand = required(operand);
             location = required(location);
         }

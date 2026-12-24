@@ -627,7 +627,7 @@ final class InstructionEmitter {
                 yield height >= 1 && count >= 1 && count <= 0xFFFF
                         && (starPosition == 0xFFFF || starPosition < count) ? height - 1 + count : -1;
             }
-            case NEGATE, NOT, GET_ITER, ITER_NEXT -> height >= 1 ? height : -1;
+            case NEGATE, NOT, GET_ITER, ITER_NEXT, AWAIT -> height >= 1 ? height : -1;
             case JUMP_IF_FALSE, JUMP_IF_TRUE -> height >= 1 ? decrement(height, 1) : -1;
             case BUILD_LIST -> height >= operand ? (int) (height - operand + 1) : -1;
             case BUILD_DICT -> height >= operand * 2 ? (int) (height - operand * 2 + 1) : -1;

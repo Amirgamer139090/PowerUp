@@ -483,17 +483,21 @@ class ParserTest {
     }
 
     @Test
-    void unsupportedAwaitIsRejected() {
+    void awaitExpressionIsSupported() {
         ParseResult result = parse("await foo()\n");
 
-        assertTrue(hasDiagnostic(result, "UNSUPPORTED_SYNTAX"));
+        assertFalse(result.hasErrors(), result.diagnostics().toString());
+        ExpressionStatement statement = assertInstanceOf(ExpressionStatement.class, result.program().statements().get(0));
+        assertInstanceOf(AwaitExpression.class, statement.expression());
     }
 
     @Test
-    void unsupportedAsyncIsRejected() {
+    void asyncFunctionDefinitionIsSupported() {
         ParseResult result = parse("async def f():\n    pass\n");
 
-        assertTrue(hasDiagnostic(result, "UNSUPPORTED_SYNTAX"));
+        assertFalse(result.hasErrors(), result.diagnostics().toString());
+        FunctionDefinition function = assertInstanceOf(FunctionDefinition.class, result.program().statements().get(0));
+        assertTrue(function.async());
     }
 
     @Test
