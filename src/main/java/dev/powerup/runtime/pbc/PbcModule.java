@@ -21,6 +21,7 @@ public record PbcModule(Header header, long fileSize, List<Section> sections, Li
     public static final int SECTION_OOP = 0x0102;
     public static final int SECTION_TYPES = 0x0103;
     public static final int SECTION_GLOBAL_TYPES = 0x0104;
+    public static final int SECTION_FIELD_TYPES = 0x0105;
     public static final long NO_CLASS = 0xFFFFFFFFL;
     public static final long NO_FUNCTION = 0xFFFFFFFFL;
     public static final long NO_SLOT = 0xFFFFFFFFL;

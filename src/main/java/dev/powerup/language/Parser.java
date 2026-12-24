@@ -449,11 +449,16 @@ public final class Parser {
         if (check(TokenType.IDENTIFIER) && peek().lexeme().equals("field")) {
             Token field = advance();
             Name fieldName = parseName();
+            Optional<TypeExpr> fieldAnnotation = Optional.empty();
+            if (check(TokenType.COLON)) {
+                advance();
+                fieldAnnotation = Optional.of(parseTypeExpr());
+            }
             if (!atStatementEnd()) {
                 throw unsupported(peek(), "Instance fields do not have initializers.");
             }
             expectStatementEnd();
-            return new FieldDeclaration(fieldName, visibility, field.location());
+            return new FieldDeclaration(fieldName, visibility, fieldAnnotation, field.location());
         }
         if (check(TokenType.IDENTIFIER) && (peek().lexeme().equals("static")
                 || peek().lexeme().equals("property"))) {
@@ -484,10 +489,15 @@ public final class Parser {
                 throw unsupported(peek(), "Modifier words are reserved as class member names.");
             }
             Name attribute = parseName();
+            Optional<TypeExpr> attrAnnotation = Optional.empty();
+            if (check(TokenType.COLON)) {
+                advance();
+                attrAnnotation = Optional.of(parseTypeExpr());
+            }
             expect(TokenType.ASSIGN, "EXPECTED_ASSIGN", "Expected '=' after the class attribute name.");
             Expression value = parseExpression();
             expectStatementEnd();
-            return new ClassAttribute(attribute, visibility, value, attribute.location());
+            return new ClassAttribute(attribute, visibility, value, attrAnnotation, attribute.location());
         }
         throw unsupported(peek(), "Unsupported statement in class body.");
     }

@@ -137,6 +137,47 @@ class RuntimeTypeEnforcementTest {
         assertTrue(result.isSuccess(), result.diagnostics().toString());
     }
 
+    @Test
+    void typedFieldAcceptsCorrectType() {
+        VmExecutionResult result = execute(
+                "class Foo:\n    field x: int\n    def __init__(self, v):\n        self.x = v\nobj = Foo(42)\nresult = obj.x\n");
+        assertTrue(result.isSuccess(), result.diagnostics().toString());
+        assertEquals(42, intGlobal(result, "result"));
+    }
+
+    @Test
+    void typedFieldRejectsWrongTypeAtRuntime() {
+        VmExecutionResult result = execute(
+                "class Foo:\n    field x: int\n    def __init__(self, v):\n        self.x = v\ndef dynamic():\n    return \"hello\"\nobj = Foo(dynamic())\n");
+        assertFalse(result.isSuccess(), "Expected runtime type error");
+        assertTrue(result.diagnostics().stream().anyMatch(d -> d.code().equals("TYPE_ERROR")),
+                "Expected TYPE_ERROR, got: " + result.diagnostics());
+    }
+
+    @Test
+    void typedFieldReassignmentRejectsWrongType() {
+        VmExecutionResult result = execute(
+                "class Foo:\n    field x: int\n    def __init__(self):\n        self.x = 0\n    def set_bad(self, v):\n        self.x = v\ndef dynamic():\n    return \"hello\"\nobj = Foo()\nobj.set_bad(dynamic())\n");
+        assertFalse(result.isSuccess(), "Expected runtime type error");
+        assertTrue(result.diagnostics().stream().anyMatch(d -> d.code().equals("TYPE_ERROR")),
+                "Expected TYPE_ERROR, got: " + result.diagnostics());
+    }
+
+    @Test
+    void typedClassAttributeAcceptsCorrectType() {
+        VmExecutionResult result = execute(
+                "class Foo:\n    count: int = 0\nresult = Foo.count\n");
+        assertTrue(result.isSuccess(), result.diagnostics().toString());
+        assertEquals(0, intGlobal(result, "result"));
+    }
+
+    @Test
+    void untypedFieldHasNoRuntimeCheck() {
+        VmExecutionResult result = execute(
+                "class Foo:\n    field x\n    def __init__(self, v):\n        self.x = v\nobj = Foo(\"hello\")\nresult = obj.x\n");
+        assertTrue(result.isSuccess(), result.diagnostics().toString());
+    }
+
     private static VmExecutionResult execute(String source) {
         PbcModule module = compile(source);
         VmSessionCreationResult sessionResult = VirtualMachine.createSession(module,

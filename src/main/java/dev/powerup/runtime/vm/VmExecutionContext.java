@@ -55,6 +55,7 @@ final class VmExecutionContext {
     private final VmGeneratorRuntime generators = new VmGeneratorRuntime(this);
     private Map<Integer, dev.powerup.runtime.pbc.TypeMetadata.FunctionTypes> functionTypeMetadata = Map.of();
     private Map<Integer, dev.powerup.language.types.TypeDescriptor> globalTypeMetadata = Map.of();
+    private Map<dev.powerup.runtime.pbc.FieldTypeMetadata.Key, dev.powerup.language.types.TypeDescriptor> fieldTypeMetadata = Map.of();
     private final Set<VmObjectValue> pendingObjects = Collections.newSetFromMap(new IdentityHashMap<>());
     private final ArrayDeque<VmFrame> callStack = new ArrayDeque<>();
     private final Map<Integer, Integer> activeCalls = new HashMap<>();
@@ -1211,14 +1212,26 @@ final class VmExecutionContext {
         byte[] globalTypePayload = module.optionalSectionPayloads().get(PbcModule.SECTION_GLOBAL_TYPES);
         if (globalTypePayload == null) {
             globalTypeMetadata = Map.of();
+        } else {
+            try {
+                globalTypeMetadata = dev.powerup.runtime.pbc.GlobalTypeMetadata.decode(
+                        globalTypePayload, module.names());
+            } catch (RuntimeException error) {
+                throw failure(VmExecutionStatus.FAILED, "TYPE_METADATA_INVALID",
+                        "Invalid global type metadata: " + error.getMessage());
+            }
+        }
+        byte[] fieldTypePayload = module.optionalSectionPayloads().get(PbcModule.SECTION_FIELD_TYPES);
+        if (fieldTypePayload == null) {
+            fieldTypeMetadata = Map.of();
             return;
         }
         try {
-            globalTypeMetadata = dev.powerup.runtime.pbc.GlobalTypeMetadata.decode(
-                    globalTypePayload, module.names());
+            fieldTypeMetadata = dev.powerup.runtime.pbc.FieldTypeMetadata.decode(
+                    fieldTypePayload, module.names());
         } catch (RuntimeException error) {
             throw failure(VmExecutionStatus.FAILED, "TYPE_METADATA_INVALID",
-                    "Invalid global type metadata: " + error.getMessage());
+                    "Invalid field type metadata: " + error.getMessage());
         }
     }
 
@@ -2293,7 +2306,10 @@ final class VmExecutionContext {
             ResolvedMember member = resolveMember(object.classValue(), name, true, object.classValue(), false);
             checkVisibility(frame, member, object.classValue());
             switch (member.kind()) {
-                case PbcModule.MEMBER_FIELD -> object.setField(member.field().slot(), value);
+                case PbcModule.MEMBER_FIELD -> {
+                    checkFieldType(object.classValue(), member.field().name(), value);
+                    object.setField(member.field().slot(), value);
+                }
                 case PbcModule.MEMBER_CLASS_ATTRIBUTE -> member.owner().classAttributes().put(name, value);
                 case PbcModule.MEMBER_PROPERTY_SETTER -> {
                     VmBoundMethodValue bound = boundMethod(member.closure(), object, member.owner());
@@ -2318,6 +2334,24 @@ final class VmExecutionContext {
             return;
         }
         throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR", "Value does not support object attribute writes");
+    }
+
+    private void checkFieldType(VmClassValue classValue, String fieldName, Value value) {
+        if (fieldTypeMetadata.isEmpty() || classValue.record() == null) {
+            return;
+        }
+        String className = classValue.moduleView().name(classValue.record().nameIndex());
+        dev.powerup.language.types.TypeDescriptor expected =
+                fieldTypeMetadata.get(new dev.powerup.runtime.pbc.FieldTypeMetadata.Key(className, fieldName));
+        if (expected == null || expected.isUnknown()) {
+            return;
+        }
+        dev.powerup.language.types.TypeDescriptor actual = valueToTypeDescriptor(value);
+        if (!actual.isUnknown() && !expected.isAssignableFrom(actual)) {
+            throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR",
+                    "Cannot assign " + actual.displayName() + " to field '" + fieldName
+                            + "' of type " + expected.displayName());
+        }
     }
 
     private boolean invokeEqualityIfNeeded(VmFrame caller, Value left, Value right, boolean negate) {

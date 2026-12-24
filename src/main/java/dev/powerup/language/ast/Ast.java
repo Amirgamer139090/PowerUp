@@ -145,20 +145,31 @@ public final class Ast {
         }
     }
 
-    public record FieldDeclaration(Name name, Visibility visibility, SourceLocation location) implements ClassItem {
+    public record FieldDeclaration(Name name, Visibility visibility, Optional<TypeExpr> annotation,
+            SourceLocation location) implements ClassItem {
+        public FieldDeclaration(Name name, Visibility visibility, SourceLocation location) {
+            this(name, visibility, Optional.empty(), location);
+        }
+
         public FieldDeclaration {
             name = required(name);
             visibility = required(visibility);
+            annotation = required(annotation);
             location = required(location);
         }
     }
 
-    public record ClassAttribute(Name name, Visibility visibility, Expression value, SourceLocation location)
-            implements ClassItem {
+    public record ClassAttribute(Name name, Visibility visibility, Expression value,
+            Optional<TypeExpr> annotation, SourceLocation location) implements ClassItem {
+        public ClassAttribute(Name name, Visibility visibility, Expression value, SourceLocation location) {
+            this(name, visibility, value, Optional.empty(), location);
+        }
+
         public ClassAttribute {
             name = required(name);
             visibility = required(visibility);
             value = required(value);
+            annotation = required(annotation);
             location = required(location);
         }
     }
