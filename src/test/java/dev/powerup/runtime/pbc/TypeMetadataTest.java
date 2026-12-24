@@ -219,6 +219,80 @@ class TypeMetadataTest {
                 "Expected module-qualified ClassRef for imported Player");
     }
 
+    @Test
+    void moduleQualifiedClassRefWithOutOfBoundsModuleIndexRejected() {
+        // Craft a kind=6 descriptor with out-of-bounds module index
+        byte[] data = new byte[] {
+            0, 0, 0, 1,       // 1 entry
+            0, 0, 0, 0,       // slot 0
+            6,                 // kind = 6 (module-qualified ClassRef)
+            0, 0, 0, 99,      // module index 99 (out of bounds)
+            0, 0, 0, 1        // class index 1
+        };
+        List<PbcModule.Text> names = List.of(
+                new PbcModule.Text("Player".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        try {
+            GlobalTypeMetadata.decode(data, names);
+            assertTrue(false, "Expected decode to fail for out-of-bounds module index");
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage().contains("out of bounds"));
+        }
+    }
+
+    @Test
+    void moduleQualifiedClassRefWithSentinelIndexRejected() {
+        byte[] data = new byte[] {
+            0, 0, 0, 1,       // 1 entry
+            0, 0, 0, 0,       // slot 0
+            6,                 // kind = 6
+            (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF,  // module index = sentinel
+            0, 0, 0, 0        // class index 0
+        };
+        List<PbcModule.Text> names = List.of(
+                new PbcModule.Text("Player".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        try {
+            GlobalTypeMetadata.decode(data, names);
+            assertTrue(false, "Expected decode to fail for sentinel module index");
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage().contains("sentinel"));
+        }
+    }
+
+    @Test
+    void truncatedModuleQualifiedClassRefRejected() {
+        byte[] data = new byte[] {
+            0, 0, 0, 1,       // 1 entry
+            0, 0, 0, 0,       // slot 0
+            6,                 // kind = 6
+            0, 0, 0           // truncated module index (only 3 bytes)
+        };
+        List<PbcModule.Text> names = List.of(
+                new PbcModule.Text("Player".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        try {
+            GlobalTypeMetadata.decode(data, names);
+            assertTrue(false, "Expected decode to fail for truncated descriptor");
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage().contains("Truncated"));
+        }
+    }
+
+    @Test
+    void unknownDescriptorKindRejected() {
+        byte[] data = new byte[] {
+            0, 0, 0, 1,       // 1 entry
+            0, 0, 0, 0,       // slot 0
+            99                 // unknown kind
+        };
+        List<PbcModule.Text> names = List.of(
+                new PbcModule.Text("Player".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        try {
+            GlobalTypeMetadata.decode(data, names);
+            assertTrue(false, "Expected decode to fail for unknown descriptor kind");
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage().contains("Invalid type descriptor kind"));
+        }
+    }
+
     private static PbcModule compile(String source) {
         LexerResult lexed = Lexer.lex(source);
         assertFalse(lexed.hasErrors(), lexed.diagnostics().toString());
