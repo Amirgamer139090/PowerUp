@@ -98,11 +98,7 @@ public final class NameResolver {
             for (Statement statement : statements) {
                 switch (statement) {
                     case Assignment assignment -> declare(scope, assignment.target(), SymbolKind.VARIABLE);
-                    case UnpackAssignment unpack -> {
-                        for (UnpackTarget target : unpack.targets()) {
-                            declare(scope, target.name(), SymbolKind.VARIABLE);
-                        }
-                    }
+                    case UnpackAssignment unpack -> declareUnpackTargets(unpack.targets(), scope);
                     case FunctionDefinition function -> declare(scope, function.name(), SymbolKind.FUNCTION);
                     case ClassDefinition classDefinition -> declare(scope, classDefinition.name(), SymbolKind.CLASS);
                     case ImportStatement importStatement -> {
@@ -235,6 +231,26 @@ public final class NameResolver {
             }
         }
 
+        private void declareUnpackTargets(List<UnpackTarget> targets, ScopeBuilder scope) {
+            for (UnpackTarget target : targets) {
+                if (target.nested()) {
+                    declareUnpackTargets(target.children(), scope);
+                } else {
+                    declare(scope, target.name(), SymbolKind.VARIABLE);
+                }
+            }
+        }
+
+        private void resolveUnpackTargets(List<UnpackTarget> targets, ScopeBuilder scope) {
+            for (UnpackTarget target : targets) {
+                if (target.nested()) {
+                    resolveUnpackTargets(target.children(), scope);
+                } else {
+                    resolveName(target.name(), scope, BindingRole.WRITE);
+                }
+            }
+        }
+
         private void resolveStatements(List<Statement> statements, ScopeBuilder scope) {
             for (Statement statement : statements) {
                 resolveStatement(statement, scope);
@@ -248,9 +264,7 @@ public final class NameResolver {
                     resolveExpression(assignment.value(), scope);
                 }
                 case UnpackAssignment unpack -> {
-                    for (UnpackTarget target : unpack.targets()) {
-                        resolveName(target.name(), scope, BindingRole.WRITE);
-                    }
+                    resolveUnpackTargets(unpack.targets(), scope);
                     resolveExpression(unpack.value(), scope);
                 }
                 case SubscriptAssignment subscriptAssignment -> {

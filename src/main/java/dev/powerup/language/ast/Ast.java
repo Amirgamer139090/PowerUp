@@ -126,10 +126,30 @@ public final class Ast {
         }
     }
 
-    public record UnpackTarget(Name name, boolean starred, SourceLocation location) {
+    public record UnpackTarget(Name name, boolean starred, List<UnpackTarget> children,
+                               SourceLocation location) {
         public UnpackTarget {
-            name = required(name);
+            children = immutableList(children);
+            if (name == null) {
+                if (children.isEmpty()) {
+                    throw new IllegalArgumentException("Nested unpack target must not be empty");
+                }
+            } else if (!children.isEmpty()) {
+                throw new IllegalArgumentException("Name unpack target cannot have children");
+            }
             location = required(location);
+        }
+
+        public UnpackTarget(Name name, boolean starred, SourceLocation location) {
+            this(name, starred, List.of(), location);
+        }
+
+        public UnpackTarget(List<UnpackTarget> children, boolean starred, SourceLocation location) {
+            this(null, starred, children, location);
+        }
+
+        public boolean nested() {
+            return name == null;
         }
     }
 

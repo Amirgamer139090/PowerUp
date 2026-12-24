@@ -26,6 +26,7 @@ import dev.powerup.runtime.pbc.PbcModule;
 import dev.powerup.runtime.pbc.PbcOpcode;
 import dev.powerup.runtime.pbc.PbcVerificationResult;
 import dev.powerup.runtime.pbc.PbcVerifier;
+import dev.powerup.runtime.pbc.UnpackPattern;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
@@ -67,6 +68,7 @@ final class VmExecutionContext {
     private final VmGlobal[] globals;
     private final Value[] constants;
     private final boolean[] constantLoaded;
+    private final List<UnpackPattern> unpackPatterns;
     private final Map<VmModuleView, VmModuleState> moduleStates = new IdentityHashMap<>();
     private VmModuleLoader moduleLoader;
     private NativeModuleRegistry nativeRegistry = NativeModuleRegistry.empty();
@@ -121,6 +123,7 @@ final class VmExecutionContext {
         this.requestedFunction = requestedFunction;
         this.requestedArguments = requestedArguments == null ? null : List.copyOf(requestedArguments);
         this.moduleView = VmModuleView.decode(module);
+        this.unpackPatterns = UnpackPattern.decodeSection(module);
         this.accounting = new ResourceAccounting(profile.maxMemoryBytes(), profile.maxCollectionElements());
         this.identities = new IdentityAllocator(1);
         this.heap = new ManagedHeap(accounting);
@@ -157,6 +160,7 @@ final class VmExecutionContext {
         this.requestedFunction = requestedFunction;
         this.requestedArguments = requestedArguments;
         this.moduleView = VmModuleView.decode(module);
+        this.unpackPatterns = UnpackPattern.decodeSection(module);
         this.accounting = new ResourceAccounting(profile.maxMemoryBytes(), profile.maxCollectionElements());
         this.identities = new IdentityAllocator(1);
         this.heap = new ManagedHeap(accounting);
@@ -816,7 +820,12 @@ final class VmExecutionContext {
             }
             case UNPACK_SEQUENCE -> {
                 Value rhs = stack.pop();
-                unpackSequence(rhs, (int) operand, stack);
+                int starPosition = (int) (operand >>> 16) & 0xFFFF;
+                if (starPosition == UnpackPattern.NESTED_OPERAND_MARKER) {
+                    unpackNestedSequence(rhs, (int) (operand & 0xFFFF), stack);
+                } else {
+                    unpackSequence(rhs, (int) operand, stack);
+                }
             }
             case SET_ITEM -> {
                 Value value = stack.pop();
@@ -1412,76 +1421,127 @@ final class VmExecutionContext {
         }
 
         List<Value> extracted = new ArrayList<>(count);
-
         if (!hasStar) {
-            // Exact arity: need exactly 'count' elements
             for (int i = 0; i < count; i++) {
-                if (!iterator.hasNext()) {
-                    throw new ValueError("Not enough values to unpack (expected " + count + ")");
-                }
-                try {
-                    extracted.add(iterator.next());
-                } catch (StopIteration e) {
-                    throw new ValueError("Not enough values to unpack (expected " + count + ")");
-                }
-                consumedInstructionsIncrement();
+                extracted.add(requiredUnpackValue(iterator, "Not enough values to unpack (expected " + count + ")"));
             }
             if (iterator.hasNext()) {
                 throw new ValueError("Too many values to unpack (expected " + count + ")");
             }
         } else {
-            // Starred: need at least (count - 1) elements
-            int beforeCount = starPos;
-            int afterCount = count - starPos - 1;
-            int minCount = beforeCount + afterCount;
+            extracted.addAll(readStarredValues(iterator, starPos, count - starPos - 1, count - 1));
+        }
+        pushUnpackedValues(extracted, stack);
+    }
 
-            // Extract targets before the star
-            for (int i = 0; i < beforeCount; i++) {
-                if (!iterator.hasNext()) {
-                    throw new ValueError("Not enough values to unpack (expected at least " + minCount + ")");
+    private void unpackNestedSequence(Value rhs, int patternIndex, OperandStack stack) {
+        if (patternIndex < 0 || patternIndex >= unpackPatterns.size()) {
+            throw new ValueError("Invalid nested unpacking pattern");
+        }
+        List<Value> extracted = extractUnpackPattern(unpackPatterns.get(patternIndex), rhs);
+        pushUnpackedValues(extracted, stack);
+    }
+
+    private List<Value> extractUnpackPattern(UnpackPattern pattern, Value rhs) {
+        IteratorValue iterator;
+        try {
+            iterator = runtime.iterator(rhs);
+        } catch (TypeError e) {
+            throw new TypeError("Value is not iterable for unpacking: " + e.getMessage());
+        }
+        List<UnpackPattern.Element> elements = pattern.elements();
+        int count = elements.size();
+        int starPos = -1;
+        for (int index = 0; index < count; index++) {
+            if (elements.get(index).starred()) {
+                if (starPos >= 0) {
+                    throw new ValueError("Multiple starred targets are not allowed in unpacking");
                 }
-                try {
-                    extracted.add(iterator.next());
-                } catch (StopIteration e) {
-                    throw new ValueError("Not enough values to unpack (expected at least " + minCount + ")");
-                }
-                consumedInstructionsIncrement();
-            }
-
-            // Collect all remaining elements
-            List<Value> remaining = new ArrayList<>();
-            while (iterator.hasNext()) {
-                try {
-                    remaining.add(iterator.next());
-                    consumedInstructionsIncrement();
-                } catch (StopIteration e) {
-                    break;
-                }
-            }
-
-            if (remaining.size() < afterCount) {
-                throw new ValueError("Not enough values to unpack (expected at least " + minCount + ")");
-            }
-
-            // Star capture: all but the last 'afterCount' elements
-            int starCount = remaining.size() - afterCount;
-            List<Value> starElements = new ArrayList<>(starCount);
-            for (int i = 0; i < starCount; i++) {
-                starElements.add(remaining.get(i));
-            }
-            extracted.add(runtime.list(starElements.toArray(new Value[0])));
-
-            // Targets after the star: last 'afterCount' elements
-            for (int i = 0; i < afterCount; i++) {
-                extracted.add(remaining.get(starCount + i));
+                starPos = index;
             }
         }
 
-        // All extraction and validation succeeded — push values atomically.
-        // Push in reverse order so that the first target's value is on top
-        // of the stack (LIFO), matching the order of subsequent STORE ops.
-        for (int i = extracted.size() - 1; i >= 0; i--) {
-            stack.push(extracted.get(i));
+        List<Value> values = new ArrayList<>(count);
+        if (starPos < 0) {
+            for (int index = 0; index < count; index++) {
+                values.add(requiredUnpackValue(iterator, "Not enough values to unpack (expected " + count + ")"));
+            }
+            if (iterator.hasNext()) {
+                throw new ValueError("Too many values to unpack (expected " + count + ")");
+            }
+        } else {
+            values.addAll(readStarredValues(iterator, starPos, count - starPos - 1, count - 1));
+        }
+
+        List<Value> extracted = new ArrayList<>();
+        for (int index = 0; index < count; index++) {
+            UnpackPattern.Element element = elements.get(index);
+            Value value = values.get(index);
+            if (element.kind() == UnpackPattern.Kind.NAME) {
+                extracted.add(value);
+            } else {
+                int childIndex = (int) element.patternIndex();
+                if (childIndex < 0 || childIndex >= unpackPatterns.size()) {
+                    throw new ValueError("Invalid nested unpacking pattern reference");
+                }
+                extracted.addAll(extractUnpackPattern(unpackPatterns.get(childIndex), value));
+            }
+        }
+        return extracted;
+    }
+
+    private List<Value> readStarredValues(IteratorValue iterator, int beforeCount, int afterCount, int minCount) {
+        List<Value> values = new ArrayList<>(beforeCount + afterCount + 1);
+        for (int index = 0; index < beforeCount; index++) {
+            values.add(requiredUnpackValue(iterator,
+                    "Not enough values to unpack (expected at least " + minCount + ")"));
+        }
+        ListValue starCapture = runtime.list();
+        ArrayDeque<Value> tail = new ArrayDeque<>();
+        while (iterator.hasNext()) {
+            Value value;
+            try {
+                value = nextUnpackValue(iterator);
+            } catch (StopIteration e) {
+                break;
+            }
+            if (afterCount == 0) {
+                starCapture.add(value);
+            } else {
+                if (tail.size() == afterCount) {
+                    starCapture.add(tail.removeFirst());
+                }
+                tail.addLast(value);
+            }
+        }
+        if (tail.size() < afterCount) {
+            throw new ValueError("Not enough values to unpack (expected at least " + minCount + ")");
+        }
+        values.add(starCapture);
+        values.addAll(tail);
+        return values;
+    }
+
+    private Value requiredUnpackValue(IteratorValue iterator, String message) {
+        if (!iterator.hasNext()) {
+            throw new ValueError(message);
+        }
+        try {
+            return nextUnpackValue(iterator);
+        } catch (StopIteration e) {
+            throw new ValueError(message);
+        }
+    }
+
+    private Value nextUnpackValue(IteratorValue iterator) {
+        consumedInstructionsIncrement();
+        return iterator.next();
+    }
+
+    private void pushUnpackedValues(List<Value> extracted, OperandStack stack) {
+        stack.checkPushCapacity(extracted.size());
+        for (int index = extracted.size() - 1; index >= 0; index--) {
+            stack.push(extracted.get(index));
         }
     }
 

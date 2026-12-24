@@ -3,6 +3,7 @@ package dev.powerup.compiler;
 import dev.powerup.language.SourceLocation;
 import dev.powerup.runtime.pbc.PbcLimits;
 import dev.powerup.runtime.pbc.PbcOpcode;
+import dev.powerup.runtime.pbc.UnpackPattern;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -19,6 +20,7 @@ final class InstructionEmitter {
     private final List<ExceptionRegion> exceptionRegions = new ArrayList<>();
     private final Map<Instruction, Integer> defaultCounts = new IdentityHashMap<>();
     private final Map<Instruction, Integer> callSlots = new IdentityHashMap<>();
+    private final Map<Instruction, Integer> unpackLeafCounts = new IdentityHashMap<>();
     private int nextLabel;
     private int entryStackHeight;
 
@@ -94,6 +96,16 @@ final class InstructionEmitter {
         }
         emit(PbcOpcode.CALL_V2, descriptorIndex, location);
         callSlots.put(instructions.get(instructions.size() - 1), slots);
+    }
+
+    void emitUnpackSequenceNested(long patternIndex, int leafCount, SourceLocation location)
+            throws CompilationException {
+        if (leafCount < 1 || patternIndex < 0 || patternIndex > 0xFFFF) {
+            throw new IllegalArgumentException("Invalid nested unpack pattern reference");
+        }
+        long operand = ((long) UnpackPattern.NESTED_OPERAND_MARKER << 16) | patternIndex;
+        emit(PbcOpcode.UNPACK_SEQUENCE, operand, location);
+        unpackLeafCounts.put(instructions.get(instructions.size() - 1), leafCount);
     }
 
     void jump(PbcOpcode opcode, Label target) throws CompilationException {
@@ -605,10 +617,15 @@ final class InstructionEmitter {
             case GET_SLICE ->
                     height >= 4 ? (int) (height - 3) : -1;
             case UNPACK_SEQUENCE -> {
-                // Operand: low 16 bits = target count K, high 16 bits = star position (0xFFFF = none)
-                // Consumes 1 (RHS), produces K values. Net: K - 1.
+                int starPosition = (int) (operand >>> 16) & 0xFFFF;
+                if (starPosition == UnpackPattern.NESTED_OPERAND_MARKER) {
+                    int count = unpackLeafCounts.getOrDefault(instruction, -1);
+                    yield height >= 1 && count >= 1 && height - 1 <= Integer.MAX_VALUE - count
+                            ? height - 1 + count : -1;
+                }
                 int count = (int) (operand & 0xFFFF);
-                yield height >= 1 && count >= 1 && count <= 0xFFFF ? height - 1 + count : -1;
+                yield height >= 1 && count >= 1 && count <= 0xFFFF
+                        && (starPosition == 0xFFFF || starPosition < count) ? height - 1 + count : -1;
             }
             case NEGATE, NOT, GET_ITER, ITER_NEXT -> height >= 1 ? height : -1;
             case JUMP_IF_FALSE, JUMP_IF_TRUE -> height >= 1 ? decrement(height, 1) : -1;

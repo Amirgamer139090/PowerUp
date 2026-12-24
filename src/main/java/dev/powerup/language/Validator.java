@@ -258,6 +258,16 @@ public final class Validator {
             return diagnostics;
         }
 
+        private void checkUnpackTargets(List<UnpackTarget> targets, String self) {
+            for (UnpackTarget target : targets) {
+                if (target.nested()) {
+                    checkUnpackTargets(target.children(), self);
+                } else if (target.name().name().equals(self)) {
+                    report(target.location(), "READ_ONLY_SELF", "The explicit self parameter is read-only.");
+                }
+            }
+        }
+
         private void scanStatements(List<Statement> statements, Context context) {
             for (Statement statement : statements) {
                 switch (statement) {
@@ -283,12 +293,7 @@ public final class Validator {
                     }
                     case UnpackAssignment unpack -> {
                         if (context.self != null) {
-                            for (UnpackTarget target : unpack.targets()) {
-                                if (target.name().name().equals(context.self)) {
-                                    report(target.location(), "READ_ONLY_SELF",
-                                            "The explicit self parameter is read-only.");
-                                }
-                            }
+                            checkUnpackTargets(unpack.targets(), context.self);
                         }
                         scanExpression(unpack.value(), context);
                     }

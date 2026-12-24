@@ -26,7 +26,11 @@ final class OperandStack {
     }
 
     void checkPushCapacity() {
-        if (values.size() >= maximumSize) {
+        checkPushCapacity(1);
+    }
+
+    void checkPushCapacity(int additional) {
+        if (additional < 0 || additional > maximumSize - values.size()) {
             throw context.failure(VmExecutionStatus.OPERAND_STACK_LIMIT_EXCEEDED,
                     "OPERAND_STACK_LIMIT_EXCEEDED", "Operand stack exceeds the execution limit");
         }

@@ -25,6 +25,12 @@ simple_statement     ::= assignment
                        | pass_statement
 
 assignment           ::= IDENTIFIER "=" expression
+                       | unpack_assignment
+unpack_assignment    ::= pattern "=" expression
+pattern              ::= pattern_item ("," pattern_item?)*
+pattern_item         ::= ["*"] IDENTIFIER
+                       | "(" pattern ")"
+                       | "[" pattern "]"
 expression_statement ::= expression
 return_statement     ::= "return" expression?
 raise_statement      ::= "raise" expression
@@ -33,7 +39,7 @@ continue_statement   ::= "continue"
 pass_statement       ::= "pass"
 ```
 
-Assignment targets are identifiers only. Plain `=` is assignment; `==` is equality. Augmented assignment and attribute/item assignment targets are not supported.
+Plain `=` is assignment; `==` is equality. Ordinary assignment targets are identifiers. Unpacking assignments also accept flat identifier sequences and nested parenthesized or bracketed patterns, such as `a, (b, *rest) = value`. Each sequence permits at most one starred name; starred nested patterns are not supported. Parentheses without a comma group a single name (`(name) = value` is ordinary assignment), while `(name,)` and `[name]` are one-element sequence patterns. Augmented assignment and arbitrary attribute/item targets are not supported by this production.
 
 A `return` may have no value. The parser accepts return, break, and continue syntactically; the independent AST `Validator` enforces their contextual rules after parsing.
 
@@ -130,7 +136,7 @@ The following are diagnosed as unsupported rather than silently accepted:
 - `async` and `await` syntax
 - bare `raise`, custom exception classes, exception groups, chained-exception syntax, and arbitrary imports
 - keyword arguments and variadic call arguments
-- augmented assignments and non-identifier assignment targets
+- augmented assignments and arbitrary assignment targets
 - chained comparisons and `is`/`in` expressions
 - trailing commas in parameter or argument lists
 - triple-quoted strings and explicit backslash line continuation

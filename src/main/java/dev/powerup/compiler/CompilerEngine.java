@@ -18,6 +18,7 @@ import dev.powerup.runtime.pbc.PbcModule;
 import dev.powerup.runtime.pbc.PbcOpcode;
 import dev.powerup.runtime.pbc.PbcVerificationResult;
 import dev.powerup.runtime.pbc.PbcVerifier;
+import dev.powerup.runtime.pbc.UnpackPattern;
 import java.io.ByteArrayOutputStream;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
@@ -61,6 +62,7 @@ final class CompilerEngine {
     private final Map<ClassAttribute, Integer> attributeMemberIds = new IdentityHashMap<>();
     private final Map<MethodDefinition, Integer> methodMemberIds = new IdentityHashMap<>();
     private final List<PbcModule.CallDescriptor> callDescriptors = new ArrayList<>();
+    private final List<UnpackPattern> unpackPatterns = new ArrayList<>();
     private final List<String> moduleRequirements = new ArrayList<>();
     private final Map<String, Integer> moduleRequirementIndexes = new HashMap<>();
     private final Set<String> exportedNames = new HashSet<>();
@@ -181,9 +183,7 @@ final class CompilerEngine {
                     collectExpression(assignment.value());
                 }
                 case UnpackAssignment unpack -> {
-                    for (UnpackTarget target : unpack.targets()) {
-                        collectName(target.name());
-                    }
+                    collectUnpackTargets(unpack.targets());
                     collectExpression(unpack.value());
                 }
                 case SubscriptAssignment subscriptAssignment -> {
@@ -283,6 +283,28 @@ final class CompilerEngine {
                 }
                 default -> throw error(CompilationDiagnosticCodes.UNSUPPORTED_AST, statement.location(),
                         "Unsupported statement for compilation: " + statement.getClass().getSimpleName() + ".");
+            }
+        }
+    }
+
+    private void collectUnpackTargets(List<UnpackTarget> targets) throws CompilationException {
+        boolean starSeen = false;
+        for (UnpackTarget target : targets) {
+            if (target.starred()) {
+                if (target.nested()) {
+                    throw error(CompilationDiagnosticCodes.UNSUPPORTED_AST, target.location(),
+                            "Starred nested unpacking targets are not supported.");
+                }
+                if (starSeen) {
+                    throw error(CompilationDiagnosticCodes.UNSUPPORTED_AST, target.location(),
+                            "Multiple starred targets are not allowed in one unpacking pattern.");
+                }
+                starSeen = true;
+            }
+            if (target.nested()) {
+                collectUnpackTargets(target.children());
+            } else {
+                collectName(target.name());
             }
         }
     }
@@ -1118,18 +1140,25 @@ final class CompilerEngine {
             }
             case UnpackAssignment unpack -> {
                 emitExpression(unpack.value(), plan);
-                int count = unpack.targets().size();
-                int starPos = 0xFFFF;
-                for (int i = 0; i < unpack.targets().size(); i++) {
-                    if (unpack.targets().get(i).starred()) {
-                        starPos = i;
-                        break;
+                if (hasNestedUnpackTargets(unpack.targets())) {
+                    int patternIndex = addUnpackPattern(unpack.targets());
+                    int leafCount = unpackLeafCount(unpack.targets());
+                    emitter.emitUnpackSequenceNested(patternIndex, leafCount, unpack.location());
+                    emitUnpackStores(unpack.targets(), plan);
+                } else {
+                    int count = unpack.targets().size();
+                    int starPos = 0xFFFF;
+                    for (int i = 0; i < unpack.targets().size(); i++) {
+                        if (unpack.targets().get(i).starred()) {
+                            starPos = i;
+                            break;
+                        }
                     }
-                }
-                long operand = ((long) starPos << 16) | (count & 0xFFFF);
-                emitter.emit(PbcOpcode.UNPACK_SEQUENCE, operand, unpack.location());
-                for (UnpackTarget target : unpack.targets()) {
-                    emitStore(target.name(), plan);
+                    long operand = ((long) starPos << 16) | (count & 0xFFFF);
+                    emitter.emit(PbcOpcode.UNPACK_SEQUENCE, operand, unpack.location());
+                    for (UnpackTarget target : unpack.targets()) {
+                        emitStore(target.name(), plan);
+                    }
                 }
             }
             case ExpressionStatement expressionStatement -> {
@@ -1253,6 +1282,54 @@ final class CompilerEngine {
             }
             default -> throw error(CompilationDiagnosticCodes.UNSUPPORTED_AST, statement.location(),
                     "Unsupported statement for compilation: " + statement.getClass().getSimpleName() + ".");
+        }
+    }
+
+    private boolean hasNestedUnpackTargets(List<UnpackTarget> targets) {
+        for (UnpackTarget target : targets) {
+            if (target.nested() || hasNestedUnpackTargets(target.children())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private int addUnpackPattern(List<UnpackTarget> targets) throws CompilationException {
+        List<UnpackPattern.Element> elements = new ArrayList<>();
+        for (UnpackTarget target : targets) {
+            if (target.nested()) {
+                elements.add(UnpackPattern.Element.nested(addUnpackPattern(target.children())));
+            } else {
+                elements.add(UnpackPattern.Element.name(tables.nameIndex(target.name().name()), target.starred()));
+            }
+        }
+        if (unpackPatterns.size() >= limits.maxInstructions()) {
+            throw error(CompilationDiagnosticCodes.COMPILATION_LIMIT, targets.get(0).location(),
+                    "Unpack pattern table exceeds the configured limit.");
+        }
+        unpackPatterns.add(new UnpackPattern(elements));
+        return unpackPatterns.size() - 1;
+    }
+
+    private int unpackLeafCount(List<UnpackTarget> targets) throws CompilationException {
+        long count = 0;
+        for (UnpackTarget target : targets) {
+            count += target.nested() ? unpackLeafCount(target.children()) : 1;
+            if (count > limits.maxStack() || count > Integer.MAX_VALUE) {
+                throw error(CompilationDiagnosticCodes.COMPILATION_LIMIT, targets.get(0).location(),
+                        "Unpacking pattern exceeds the operand-stack limit.");
+            }
+        }
+        return (int) count;
+    }
+
+    private void emitUnpackStores(List<UnpackTarget> targets, FunctionPlan plan) throws CompilationException {
+        for (UnpackTarget target : targets) {
+            if (target.nested()) {
+                emitUnpackStores(target.children(), plan);
+            } else {
+                emitStore(target.name(), plan);
+            }
         }
     }
 
@@ -1851,23 +1928,33 @@ final class CompilerEngine {
                         "Local type metadata encoding failed: " + error.getMessage());
             }
         }
+        byte[] unpackPatternBytes = null;
+        if (!unpackPatterns.isEmpty()) {
+            try {
+                unpackPatternBytes = UnpackPattern.encode(unpackPatterns);
+            } catch (IllegalArgumentException error) {
+                throw error(CompilationDiagnosticCodes.COMPILATION_LIMIT, program.location(),
+                        "Unpack pattern encoding failed: " + error.getMessage());
+            }
+        }
         long typeMetadataSize = typeMetadataBytes == null ? 0 : typeMetadataBytes.length;
         long globalTypeMetadataSize = globalTypeMetadataBytes == null ? 0 : globalTypeMetadataBytes.length;
         long fieldTypeMetadataSize = fieldTypeMetadataBytes == null ? 0 : fieldTypeMetadataBytes.length;
         long localTypeMetadataSize = localTypeMetadataBytes == null ? 0 : localTypeMetadataBytes.length;
+        long unpackPatternSize = unpackPatternBytes == null ? 0 : unpackPatternBytes.length;
         long oopSize = oop ? 12L + 32L * classes.size() + 24L * members.size() : 0;
         int sectionCount = 6 + (v2 ? 2 : 0) + (oop ? 1 : 0) + (typeMetadataBytes != null ? 1 : 0)
                 + (globalTypeMetadataBytes != null ? 1 : 0) + (fieldTypeMetadataBytes != null ? 1 : 0)
-                + (localTypeMetadataBytes != null ? 1 : 0);
+                + (localTypeMetadataBytes != null ? 1 : 0) + (unpackPatternBytes != null ? 1 : 0);
         long headerSize = 32L + 20L * sectionCount;
         long fileSize = headerSize + constantSize + nameSize + functionSize + requirementsSize + exceptionSize
                 + totalCodeSize + signatureSize + callDescriptorSize + oopSize + typeMetadataSize
-                + globalTypeMetadataSize + fieldTypeMetadataSize + localTypeMetadataSize + 8;
+                + globalTypeMetadataSize + fieldTypeMetadataSize + localTypeMetadataSize + unpackPatternSize + 8;
         if (constantSize > limits.maxSectionSize() || nameSize > limits.maxSectionSize()
                 || functionSize > limits.maxSectionSize() || requirementsSize > limits.maxSectionSize()
                 || exceptionSize > limits.maxSectionSize()
                 || signatureSize > limits.maxSectionSize() || callDescriptorSize > limits.maxSectionSize()
-                || oopSize > limits.maxSectionSize()
+                || oopSize > limits.maxSectionSize() || unpackPatternSize > limits.maxSectionSize()
                 || fileSize > limits.maxFileSize() || classes.size() > limits.maxFunctions()
                 || members.size() > limits.maxInstructions()) {
             throw error(CompilationDiagnosticCodes.COMPILATION_LIMIT, program.location(),
@@ -1901,15 +1988,19 @@ final class CompilerEngine {
         if (localTypeMetadataBytes != null) {
             lengths.add(localTypeMetadataSize); counts.add(0L); ids.add(PbcModule.SECTION_LOCAL_TYPES);
         }
+        if (unpackPatternBytes != null) {
+            lengths.add(unpackPatternSize); counts.add(0L); ids.add(PbcModule.SECTION_UNPACK_PATTERNS);
+        }
         List<PbcModule.Section> sections = new ArrayList<>();
         long offset = headerSize;
         for (int index = 0; index < sectionCount; index++) {
-            boolean isTypeSection = (typeMetadataBytes != null && ids.get(index) == PbcModule.SECTION_TYPES)
+            boolean isOptionalSection = (typeMetadataBytes != null && ids.get(index) == PbcModule.SECTION_TYPES)
                     || (globalTypeMetadataBytes != null && ids.get(index) == PbcModule.SECTION_GLOBAL_TYPES)
                     || (fieldTypeMetadataBytes != null && ids.get(index) == PbcModule.SECTION_FIELD_TYPES)
-                    || (localTypeMetadataBytes != null && ids.get(index) == PbcModule.SECTION_LOCAL_TYPES);
-            int flags = isTypeSection ? 2 : 1;
-            long elementCount = isTypeSection ? 0 : counts.get(index);
+                    || (localTypeMetadataBytes != null && ids.get(index) == PbcModule.SECTION_LOCAL_TYPES)
+                    || (unpackPatternBytes != null && ids.get(index) == PbcModule.SECTION_UNPACK_PATTERNS);
+            int flags = isOptionalSection ? 2 : 1;
+            long elementCount = isOptionalSection ? 0 : counts.get(index);
             sections.add(new PbcModule.Section(ids.get(index), flags, offset, lengths.get(index), elementCount, 0));
             offset += lengths.get(index);
         }
@@ -1935,6 +2026,9 @@ final class CompilerEngine {
         }
         if (localTypeMetadataBytes != null) {
             optionalPayloads.put(PbcModule.SECTION_LOCAL_TYPES, localTypeMetadataBytes);
+        }
+        if (unpackPatternBytes != null) {
+            optionalPayloads.put(PbcModule.SECTION_UNPACK_PATTERNS, unpackPatternBytes);
         }
         if (v2) {
             return new PbcModule(header, fileSize, sections, tables.constants(), tables.names(), functions,

@@ -87,7 +87,8 @@ public final class Parser {
         return switch (token.type()) {
             case IDENTIFIER -> parseIdentifierStatement();
             case STAR -> parseUnpackAssignment();
-            case INTEGER, FLOAT, STRING, TRUE, FALSE, NONE, LPAREN, LBRACKET, LBRACE, LAMBDA, PLUS, MINUS, NOT ->
+            case LPAREN, LBRACKET -> isDelimitedUnpackAssignment() ? parseUnpackAssignment() : parseExpressionStatement();
+            case INTEGER, FLOAT, STRING, TRUE, FALSE, NONE, LBRACE, LAMBDA, PLUS, MINUS, NOT ->
                     parseExpressionStatement();
             case RETURN -> parseReturn();
             case YIELD -> parseYield();
@@ -113,7 +114,6 @@ public final class Parser {
 
     private Statement parseIdentifierStatement() {
         rejectUnsupportedSoftKeyword(peek());
-        // Check for unpacking: identifier followed by ',' or '*' patterns
         if (peek(1).type() == TokenType.COMMA || peek(1).type() == TokenType.STAR) {
             return parseUnpackAssignment();
         }
@@ -135,28 +135,32 @@ public final class Parser {
     }
 
     private Statement parseUnpackAssignment() {
-        List<UnpackTarget> targets = new ArrayList<>();
-        boolean starSeen = false;
-        while (true) {
-            boolean starred = false;
-            if (match(TokenType.STAR)) {
-                if (starSeen) {
-                    throw unsupported(peek(), "Multiple starred targets are not allowed in unpacking.");
+        List<UnpackTarget> targets = null;
+        Name groupedName = null;
+        if (isDelimitedUnpackAssignment()) {
+            Token open = advance();
+            TokenType close = open.type() == TokenType.LPAREN ? TokenType.RPAREN : TokenType.RBRACKET;
+            PatternSequence sequence = parsePatternSequence(close);
+            expect(close, "EXPECTED_CLOSING_DELIMITER", "Expected closing delimiter in unpacking pattern.");
+            if (open.type() == TokenType.LPAREN && !sequence.commaSeparated() && sequence.targets().size() == 1) {
+                UnpackTarget only = sequence.targets().get(0);
+                if (!only.nested() && !only.starred()) {
+                    groupedName = only.name();
+                } else if (only.nested()) {
+                    targets = only.children();
                 }
-                starSeen = true;
-                starred = true;
             }
-            Token nameToken = expect(TokenType.IDENTIFIER, "EXPECTED_TARGET",
-                    "Expected a target name in unpacking assignment.");
-            Name name = new Name(nameToken.lexeme(), nameToken.location());
-            targets.add(new UnpackTarget(name, starred, nameToken.location()));
-            if (!match(TokenType.COMMA)) {
-                break;
+            if (targets == null && groupedName == null) {
+                targets = sequence.targets();
             }
-            // Allow trailing comma: single, = [42]
-            if (check(TokenType.ASSIGN)) {
-                break;
-            }
+        } else {
+            targets = parsePatternSequence(TokenType.ASSIGN).targets();
+        }
+        if (groupedName != null) {
+            expect(TokenType.ASSIGN, "EXPECTED_ASSIGN", "Expected '=' after assignment target.");
+            Expression value = parseExpression();
+            expectStatementEnd();
+            return new Assignment(groupedName, value, groupedName.location());
         }
         if (targets.isEmpty()) {
             throw unsupported(peek(), "Unpacking assignment requires at least one target.");
@@ -165,6 +169,81 @@ public final class Parser {
         Expression value = parseExpression();
         expectStatementEnd();
         return new UnpackAssignment(targets, value, targets.get(0).location());
+    }
+
+    private boolean isDelimitedUnpackAssignment() {
+        if (!check(TokenType.LPAREN) && !check(TokenType.LBRACKET)) {
+            return false;
+        }
+        TokenType expectedClose = check(TokenType.LPAREN) ? TokenType.RPAREN : TokenType.RBRACKET;
+        int depth = 0;
+        for (int index = current; index < tokens.size(); index++) {
+            TokenType type = tokens.get(index).type();
+            if (type == TokenType.LPAREN || type == TokenType.LBRACKET) {
+                depth++;
+            } else if (type == TokenType.RPAREN || type == TokenType.RBRACKET) {
+                depth--;
+                if (depth == 0) {
+                    return type == expectedClose && index + 1 < tokens.size()
+                            && tokens.get(index + 1).type() == TokenType.ASSIGN;
+                }
+            }
+        }
+        return false;
+    }
+
+    private PatternSequence parsePatternSequence(TokenType terminator) {
+        List<UnpackTarget> targets = new ArrayList<>();
+        boolean starSeen = false;
+        boolean commaSeen = false;
+        while (!check(terminator) && !(terminator == TokenType.ASSIGN && check(TokenType.ASSIGN))) {
+            boolean starred = match(TokenType.STAR);
+            if (starred) {
+                if (starSeen) {
+                    throw unsupported(peek(), "Multiple starred targets are not allowed in unpacking.");
+                }
+                starSeen = true;
+            }
+            UnpackTarget target;
+            if (check(TokenType.IDENTIFIER)) {
+                Token nameToken = advance();
+                Name name = new Name(nameToken.lexeme(), nameToken.location());
+                target = new UnpackTarget(name, starred, nameToken.location());
+            } else if (check(TokenType.LPAREN) || check(TokenType.LBRACKET)) {
+                if (starred) {
+                    throw unsupported(peek(), "Starred nested unpacking targets are not supported.");
+                }
+                target = parseNestedUnpackTarget();
+            } else {
+                throw fail(peek(), "EXPECTED_TARGET", "Expected a target in unpacking assignment.");
+            }
+            targets.add(target);
+            if (!match(TokenType.COMMA)) {
+                break;
+            }
+            commaSeen = true;
+            if (check(terminator) || terminator == TokenType.ASSIGN && check(TokenType.ASSIGN)) {
+                break;
+            }
+        }
+        return new PatternSequence(targets, commaSeen);
+    }
+
+    private UnpackTarget parseNestedUnpackTarget() {
+        Token open = advance();
+        TokenType close = open.type() == TokenType.LPAREN ? TokenType.RPAREN : TokenType.RBRACKET;
+        PatternSequence sequence = parsePatternSequence(close);
+        expect(close, "EXPECTED_CLOSING_DELIMITER", "Expected closing delimiter in nested unpacking pattern.");
+        if (sequence.targets().isEmpty()) {
+            throw fail(open, "EXPECTED_TARGET", "Nested unpacking pattern must not be empty.");
+        }
+        if (open.type() == TokenType.LPAREN && !sequence.commaSeparated() && sequence.targets().size() == 1) {
+            return sequence.targets().get(0);
+        }
+        return new UnpackTarget(sequence.targets(), false, open.location());
+    }
+
+    private record PatternSequence(List<UnpackTarget> targets, boolean commaSeparated) {
     }
 
     private Statement parseExpressionStatement() {

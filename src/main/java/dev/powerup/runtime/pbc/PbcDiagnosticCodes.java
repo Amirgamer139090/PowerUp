@@ -26,6 +26,7 @@ public final class PbcDiagnosticCodes {
     public static final String FUNCTION_METADATA_INVALID = "PBC_FUNCTION_METADATA_INVALID";
     public static final String SIGNATURE_INVALID = "PBC_SIGNATURE_INVALID";
     public static final String CALL_DESCRIPTOR_INVALID = "PBC_CALL_DESCRIPTOR_INVALID";
+    public static final String UNPACK_PATTERN_INVALID = "PBC_UNPACK_PATTERN_INVALID";
     public static final String SLOT_INVALID = "PBC_SLOT_INVALID";
     public static final String CAPTURE_INVALID = "PBC_CAPTURE_INVALID";
     public static final String GLOBAL_INVALID = "PBC_GLOBAL_INVALID";

@@ -170,10 +170,11 @@ The standard section identifiers are:
 | `0x0006` | Instruction stream | Mandatory | Number of decoded instructions, not bytes. |
 | `0x0007` | Source map | Optional | Zero; opaque extension payload in v1.0. |
 | `0x0008` | Debug metadata | Optional | Zero; opaque extension payload in v1.0. |
+| `0x0107` | Unpack patterns | Optional | Zero; recursive descriptor payload defined in §11.6.1. |
 
 Every standard mandatory section must occur exactly once. The source-map and debug sections may occur only with `OPTIONAL` flags and zero `element_count`; their payloads are ignored by the v1 verifier and VM. Section ID `0x0000`, IDs `0x0009` through `0x00FF`, and all reserved flags are invalid.
 
-An unknown section with ID `0x0100` or greater is accepted only when it has `OPTIONAL` flags, `element_count = 0`, valid bounds, and a valid section CRC. Its payload is opaque and ignored for verification and execution. An unknown mandatory section, an unknown standard/reserved ID, a duplicate section ID, or an unknown optional section with a nonzero count is rejected. This rule permits additive extension sections without allowing unknown mandatory behavior.
+An unknown section with ID `0x0100` or greater is accepted only when it has `OPTIONAL` flags, `element_count = 0`, valid bounds, and a valid section CRC. Its payload is opaque and ignored for verification and execution. The known `0x0107` unpack-pattern section is decoded and verified instead of treated as opaque. An unknown mandatory section, an unknown standard/reserved ID, a duplicate section ID, or an unknown optional section with a nonzero count is rejected. This rule permits additive extension sections without allowing unknown mandatory behavior.
 
 ### 5.4 Integrity footer
 
@@ -377,7 +378,7 @@ Opcode assignments are finalized for PBC v1.0. `0x00` and every unassigned value
 | `0x10`–`0x17` | Variables |
 | `0x20`–`0x2F` | Arithmetic and comparison |
 | `0x30`–`0x33` | Logic and jumps |
-| `0x40`–`0x47` | Collections and slices |
+| `0x40`–`0x48` | Collections, slices, and unpacking |
 | `0x50`–`0x52` | Iteration |
 | `0x60`–`0x62` | Functions |
 | `0x70`–`0x73` | Exceptions |
@@ -490,6 +491,32 @@ The conditional jumps pop their condition on both paths. To implement operand-re
 `SET_ITEM` does not add a list element; list growth uses `APPEND_LIST`, and removal uses `REMOVE_ITEM`. Structural changes increment the collection modification counter and invalidate live iterators on their next operation. Non-structural replacement does not increment the counter.
 
 A slice descriptor is a planned transient runtime reference value, not a persistent constant or an arbitrary Java object. Its start, stop, and step must each be an `int` or `None`; any other type raises `TypeError`. `None` means omitted, and an omitted step defaults to 1. The current value model does not yet expose a slice `ValueKind`, so slice execution requires a later value-model and VM implementation. String slicing semantics are already defined by the value-model foundation; list slicing remains planned there.
+
+### 11.6.1 Unpacking and recursive patterns
+
+| Opcode | Instruction and operands | Stack inputs -> outputs | Control flow and ordinary exceptions | Cost | Yield? |
+| --- | --- | --- | --- | --- | --- |
+| `0x48` | `UNPACK_SEQUENCE u32 pattern` | `[rhs] -> [target or leaf values]` | For flat patterns, low 16 bits are the target count and high 16 bits are the starred index or `0xFFFF`. For nested patterns, high 16 bits are the reserved `0xFFFE` marker and low 16 bits are the pattern index. Nested extraction publishes all leaf values only after every nested extraction succeeds. Invalid operands are rejected by the verifier. | `ITER` | No |
+
+The optional `0x0107` section has `element_count = 0` and the following payload:
+
+```text
+u32 version = 1
+u32 pattern_count
+repeat pattern_count times:
+    u16 element_count             # nonzero
+    u16 reserved = 0
+    repeat element_count times:
+        u8 kind                   # 0 = name, 1 = nested pattern
+        u8 flags                  # bit 0 = starred name; all other bits zero
+        u16 reserved = 0
+        u32 name_index            # NO_INDEX for nested elements
+        u32 pattern_index         # NO_INDEX for name elements
+```
+
+Name indexes refer to the mandatory name table. Nested indexes refer to entries in this table. The verifier rejects invalid references, multiple stars in one sequence, starred nested elements, cycles, multiple parents, excessive depth, and leaf counts exceeding the operand-stack or collection limits. A nested `UNPACK_SEQUENCE` consumes one RHS and produces exactly the referenced pattern's leaf count. The `0xFFFE` marker cannot collide with a valid flat starred index because flat target counts and starred indexes are bounded by the operand-stack limit.
+
+Extraction is atomic with respect to assignment stores: nested arity/type failures prevent every resulting `STORE`. Iterator advancement charges the execution instruction budget. Starred captures grow a managed list and retain only the bounded post-star tail, so collection and logical-memory limits apply during consumption rather than after an unbounded temporary list is built.
 
 ### 11.7 Iteration
 

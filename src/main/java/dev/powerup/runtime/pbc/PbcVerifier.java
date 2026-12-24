@@ -96,6 +96,9 @@ public final class PbcVerifier {
         private boolean exceptionStructureValid = true;
         private boolean v2MetadataValid = true;
         private Map<Long, Integer> normalHeights = Map.of();
+        private List<UnpackPattern> unpackPatterns = List.of();
+        private int[] unpackLeafCounts = new int[0];
+        private boolean unpackPatternsValid = true;
 
         private Verifier(PbcModule module, PbcVerificationProfile profile) {
             this.module = module;
@@ -106,6 +109,7 @@ public final class PbcVerifier {
         private PbcVerificationResult run() {
             validateHeaderAndSections();
             validateConstantsAndNames();
+            validateUnpackPatterns();
             validateFunctions();
             validateV2Metadata();
             validateCaptureRelationships();
@@ -121,7 +125,8 @@ public final class PbcVerifier {
             validateExceptionControlFlow();
             exceptionStructureValid &= diagnostics.size() == exceptionDiagnosticStart;
             validateFeatures();
-            if (decodeComplete && allFunctionsMetadataValid && allRangesValid && exceptionStructureValid && v2MetadataValid) {
+            if (decodeComplete && allFunctionsMetadataValid && allRangesValid && exceptionStructureValid && v2MetadataValid
+                    && unpackPatternsValid) {
                 verifyControlFlow();
             }
             PbcVerificationResult result = diagnostics.result();
@@ -686,6 +691,149 @@ public final class PbcVerifier {
                 }
             }
             return Integer.compare(leftBytes.length, rightBytes.length);
+        }
+
+        private void validateUnpackPatterns() {
+            byte[] payload = module.optionalSectionPayloads().get(PbcModule.SECTION_UNPACK_PATTERNS);
+            boolean sectionPresent = hasSection(PbcModule.SECTION_UNPACK_PATTERNS);
+            if (sectionPresent != (payload != null)) {
+                unpackPatternsValid = false;
+                report(PbcDiagnosticCodes.SECTION_INVALID,
+                        "Unpack pattern section metadata and payload do not match", NO_FUNCTION, -1);
+                return;
+            }
+            if (payload == null) {
+                return;
+            }
+            try {
+                unpackPatterns = UnpackPattern.decode(payload);
+            } catch (RuntimeException exception) {
+                unpackPatternsValid = false;
+                report(PbcDiagnosticCodes.UNPACK_PATTERN_INVALID, "Invalid unpack pattern payload", NO_FUNCTION, -1);
+                return;
+            }
+            if (unpackPatterns.size() > limits.maxInstructions()) {
+                unpackPatternsValid = false;
+                report(PbcDiagnosticCodes.COUNT_LIMIT, "Unpack pattern table exceeds the configured limit",
+                        NO_FUNCTION, -1);
+                return;
+            }
+            int size = unpackPatterns.size();
+            int[] parents = new int[size];
+            int[] states = new int[size];
+            unpackLeafCounts = new int[size];
+            Arrays.fill(unpackLeafCounts, -1);
+            boolean valid = true;
+            for (int patternIndex = 0; patternIndex < size; patternIndex++) {
+                UnpackPattern pattern = unpackPatterns.get(patternIndex);
+                if (pattern == null || pattern.elements().isEmpty()
+                        || pattern.elements().size() > limits.maxCollectionItems()) {
+                    report(PbcDiagnosticCodes.UNPACK_PATTERN_INVALID, "Invalid unpack pattern element count",
+                            NO_FUNCTION, patternIndex);
+                    valid = false;
+                    continue;
+                }
+                int stars = 0;
+                for (UnpackPattern.Element element : pattern.elements()) {
+                    if (element == null || element.kind() == null) {
+                        report(PbcDiagnosticCodes.UNPACK_PATTERN_INVALID, "Missing unpack pattern element",
+                                NO_FUNCTION, patternIndex);
+                        valid = false;
+                        continue;
+                    }
+                    if (element.kind() == UnpackPattern.Kind.NAME) {
+                        if (element.patternIndex() != UnpackPattern.NO_INDEX
+                                || !indexValid(element.nameIndex(), module.names().size())
+                                || nameValid == null || (int) element.nameIndex() >= nameValid.length
+                                || !nameValid[(int) element.nameIndex()]) {
+                            report(PbcDiagnosticCodes.UNPACK_PATTERN_INVALID, "Invalid unpack target name reference",
+                                    NO_FUNCTION, patternIndex);
+                            valid = false;
+                        }
+                        if (element.starred()) {
+                            stars++;
+                        }
+                    } else {
+                        if (element.starred() || element.nameIndex() != UnpackPattern.NO_INDEX
+                                || !indexValid(element.patternIndex(), size)) {
+                            report(PbcDiagnosticCodes.UNPACK_PATTERN_INVALID, "Invalid nested unpack pattern reference",
+                                    NO_FUNCTION, patternIndex);
+                            valid = false;
+                        } else {
+                            int child = (int) element.patternIndex();
+                            parents[child]++;
+                            if (parents[child] > 1) {
+                                report(PbcDiagnosticCodes.UNPACK_PATTERN_INVALID,
+                                        "Nested unpack patterns must have a single parent", NO_FUNCTION, child);
+                                valid = false;
+                            }
+                        }
+                    }
+                }
+                if (stars > 1) {
+                    report(PbcDiagnosticCodes.UNPACK_PATTERN_INVALID,
+                            "Multiple starred targets are not allowed in one unpack pattern", NO_FUNCTION, patternIndex);
+                    valid = false;
+                }
+            }
+            if (!valid) {
+                unpackPatternsValid = false;
+                return;
+            }
+            for (int patternIndex = 0; patternIndex < size; patternIndex++) {
+                if (inspectUnpackPattern(patternIndex, states, 0) < 0) {
+                    valid = false;
+                }
+            }
+            unpackPatternsValid = valid;
+        }
+
+        private int inspectUnpackPattern(int patternIndex, int[] states, int depth) {
+            if (states[patternIndex] == -1) {
+                return -1;
+            }
+            if (states[patternIndex] == 1) {
+                report(PbcDiagnosticCodes.UNPACK_PATTERN_INVALID, "Cyclic unpack pattern reference",
+                        NO_FUNCTION, patternIndex);
+                states[patternIndex] = -1;
+                return -1;
+            }
+            if (states[patternIndex] == 2) {
+                return unpackLeafCounts[patternIndex];
+            }
+            if (depth > limits.maxFunctionParentDepth()) {
+                report(PbcDiagnosticCodes.UNPACK_PATTERN_INVALID, "Unpack pattern nesting exceeds the configured limit",
+                        NO_FUNCTION, patternIndex);
+                states[patternIndex] = -1;
+                return -1;
+            }
+            states[patternIndex] = 1;
+            long leaves = 0;
+            for (UnpackPattern.Element element : unpackPatterns.get(patternIndex).elements()) {
+                if (element.kind() == UnpackPattern.Kind.NAME) {
+                    leaves++;
+                } else {
+                    int childLeaves = inspectUnpackPattern((int) element.patternIndex(), states, depth + 1);
+                    if (childLeaves < 0) {
+                        states[patternIndex] = -1;
+                        return -1;
+                    }
+                    leaves += childLeaves;
+                }
+                if (leaves > limits.maxStack() || leaves > Integer.MAX_VALUE) {
+                    report(PbcDiagnosticCodes.UNPACK_PATTERN_INVALID,
+                            "Unpack pattern exceeds the operand-stack limit", NO_FUNCTION, patternIndex);
+                    states[patternIndex] = -1;
+                    return -1;
+                }
+            }
+            if (leaves < 1) {
+                states[patternIndex] = -1;
+                return -1;
+            }
+            states[patternIndex] = 2;
+            unpackLeafCounts[patternIndex] = (int) leaves;
+            return unpackLeafCounts[patternIndex];
         }
 
         private void validateV2Metadata() {
@@ -1910,6 +2058,23 @@ public final class PbcVerifier {
                                     "Invalid call descriptor reference", functionId, instruction.offset());
                         }
                     }
+                    case UNPACK_SEQUENCE -> {
+                        int starPosition = (int) (operand >>> 16) & 0xFFFF;
+                        if (starPosition == UnpackPattern.NESTED_OPERAND_MARKER) {
+                            long patternIndex = operand & 0xFFFF;
+                            if (!unpackPatternsValid || !indexValid(patternIndex, unpackPatterns.size())) {
+                                report(PbcDiagnosticCodes.UNPACK_PATTERN_INVALID, "Invalid unpack pattern reference",
+                                        functionId, instruction.offset());
+                            }
+                        } else {
+                            int count = (int) (operand & 0xFFFF);
+                            if (count < 1 || starPosition != 0xFFFF && starPosition >= count
+                                    || count > limits.maxStack()) {
+                                report(PbcDiagnosticCodes.INSTRUCTION_INVALID, "Invalid unpack sequence operand",
+                                        functionId, instruction.offset());
+                            }
+                        }
+                    }
                     case YIELD_VALUE -> {
                         if (module.header().formatVersion() != PbcModule.FORMAT_V2
                                 || module.header().languageVersion() != PbcModule.FORMAT_V2
@@ -2751,8 +2916,17 @@ public final class PbcVerifier {
                 case GET_SLICE ->
                         height >= 4 ? (int) (height - 3) : -1;
                 case UNPACK_SEQUENCE -> {
+                    int starPosition = (int) (operand >>> 16) & 0xFFFF;
+                    if (starPosition == UnpackPattern.NESTED_OPERAND_MARKER) {
+                        long patternIndex = operand & 0xFFFF;
+                        int count = indexValid(patternIndex, unpackLeafCounts.length)
+                                ? unpackLeafCounts[(int) patternIndex] : -1;
+                        yield height >= 1 && count >= 1 && height - 1 <= Integer.MAX_VALUE - count
+                                ? height - 1 + count : -1;
+                    }
                     int count = (int) (operand & 0xFFFF);
-                    yield height >= 1 && count >= 1 && count <= 0xFFFF ? height - 1 + count : -1;
+                    yield height >= 1 && count >= 1 && count <= 0xFFFF
+                            && (starPosition == 0xFFFF || starPosition < count) ? height - 1 + count : -1;
                 }
                 case NEGATE, NOT, GET_ITER, ITER_NEXT -> height >= 1 ? height : -1;
                 case JUMP_IF_FALSE, JUMP_IF_TRUE -> height >= 1 ? decrement(height, 1) : -1;
