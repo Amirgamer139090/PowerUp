@@ -96,6 +96,7 @@ public final class VirtualMachine {
             if (moduleLoader != null) {
                 context.setModuleLoader(moduleLoader);
             }
+            context.setNativeRegistry(NativeRegistries.createDefault());
             return VmSessionCreationResult.success(new VmExecutionSession(context));
         } catch (VmFailure failure) {
             return VmSessionCreationResult.failure(List.of(failure.diagnostic()));

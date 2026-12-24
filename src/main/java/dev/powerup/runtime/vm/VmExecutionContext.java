@@ -67,6 +67,9 @@ final class VmExecutionContext {
     private final boolean[] constantLoaded;
     private final Map<VmModuleView, VmModuleState> moduleStates = new IdentityHashMap<>();
     private VmModuleLoader moduleLoader;
+    private NativeModuleRegistry nativeRegistry = NativeModuleRegistry.empty();
+    private final Map<String, Map<String, Value>> nativeModuleExports = new HashMap<>();
+    private final Map<String, VmModuleValue> nativeModuleValues = new HashMap<>();
     private VmFrame moduleFrame;
     private final String requestedFunction;
     private List<Value> requestedArguments;
@@ -192,6 +195,98 @@ final class VmExecutionContext {
 
     void setModuleLoader(VmModuleLoader loader) {
         this.moduleLoader = loader;
+    }
+
+    public void setNativeRegistry(NativeModuleRegistry registry) {
+        this.nativeRegistry = registry != null ? registry : NativeModuleRegistry.empty();
+    }
+
+    private VmNativeFunction.NativeCallContext nativeContext() {
+        return new VmNativeFunction.NativeCallContext() {
+            @Override
+            public VmExecutionContext context() {
+                return VmExecutionContext.this;
+            }
+
+            @Override
+            public Value none() {
+                return runtime.none();
+            }
+
+            @Override
+            public Value bool(boolean value) {
+                return runtime.bool(value);
+            }
+
+            @Override
+            public Value integer(long value) {
+                return runtime.integer(value);
+            }
+
+            @Override
+            public Value floating(double value) {
+                return runtime.floating(value);
+            }
+
+            @Override
+            public Value string(String value) {
+                return runtime.string(value);
+            }
+
+            @Override
+            public Value list(List<Value> elements) {
+                return runtime.list(elements.toArray(new Value[0]));
+            }
+
+            @Override
+            public Value dict(Map<Value, Value> entries) {
+                DictValue dict = runtime.dictionary();
+                for (Map.Entry<Value, Value> entry : entries.entrySet()) {
+                    dict.put(entry.getKey(), entry.getValue());
+                }
+                return dict;
+            }
+
+            @Override
+            public VmFailure typeError(String message) {
+                return failure(VmExecutionStatus.FAILED, "TYPE_ERROR", message);
+            }
+
+            @Override
+            public VmFailure valueError(String message) {
+                return failure(VmExecutionStatus.FAILED, "VALUE_ERROR", message);
+            }
+
+            @Override
+            public VmFailure runtimeError(String message) {
+                return failure(VmExecutionStatus.FAILED, "RUNTIME_ERROR", message);
+            }
+
+            @Override
+            public VmFailure memoryError(String message) {
+                return failure(VmExecutionStatus.FAILED, "MEMORY_ERROR", message);
+            }
+
+            @Override
+            public VmNativeFunction nativeFunction(String name,
+                    VmNativeFunction.NativeImpl impl, int minArgs, int maxArgs) {
+                accounting.checkAllocation(VmNativeFunction.BYTES);
+                ObjectIdentity identity = identities.next(ValueKind.REFERENCE);
+                accounting.objectAllocated(VmNativeFunction.BYTES);
+                VmNativeFunction func = null;
+                try {
+                    func = new VmNativeFunction(name, identity, impl, minArgs, maxArgs);
+                    heap.registerAllocated(func, VmNativeFunction.BYTES, true, null);
+                    return func;
+                } catch (RuntimeException | Error error) {
+                    if (func != null) {
+                        heap.unregister(func);
+                    }
+                    accounting.objectReleased(VmNativeFunction.BYTES);
+                    throw error;
+                }
+            }
+        };
     }
 
     VmExecutionResult run() {
@@ -1689,6 +1784,15 @@ final class VmExecutionContext {
             if (result != null) {
                 caller.stack().push(result);
             }
+        } else if (callable instanceof VmNativeFunction nativeFunc) {
+            if (!arguments.keywords().isEmpty()) {
+                throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR",
+                        "Native functions do not accept keyword arguments");
+            }
+            Value result = nativeFunc.invoke(nativeContext(), arguments.positional());
+            if (result != null) {
+                caller.stack().push(result);
+            }
         } else if (callable instanceof VmBoundMethodValue boundMethod) {
             List<Value> positional = new ArrayList<>(arguments.positional().size() + 1);
             positional.add(boundMethod.receiver());
@@ -1823,6 +1927,11 @@ final class VmExecutionContext {
         }
         PbcModule.ModuleRequirement requirement = module.moduleRequirements().get(requirementIndex);
         String moduleName = frame.moduleView().name(requirement.nameIndex());
+        NativeModuleProvider nativeProvider = nativeRegistry.get(moduleName);
+        if (nativeProvider != null) {
+            importNativeModule(frame, nativeProvider);
+            return;
+        }
         VmModuleState state = resolveModuleState(frame, moduleName);
         if (state.initState() == VmModuleState.InitState.INITIALIZED) {
             frame.stack().push(state.moduleValue());
@@ -1844,6 +1953,46 @@ final class VmExecutionContext {
         state.moduleFrame(importedFrame);
         callStack.push(importedFrame);
         activeCallStarted(importedFrame);
+    }
+
+    private void importNativeModule(VmFrame frame, NativeModuleProvider provider) {
+        String moduleName = provider.moduleName();
+        Map<String, Value> exports = nativeModuleExports.get(moduleName);
+        if (exports == null) {
+            accounting.checkAllocation(VmModuleValue.BYTES);
+            ObjectIdentity identity = identities.next(ValueKind.REFERENCE);
+            accounting.objectAllocated(VmModuleValue.BYTES);
+            VmModuleValue moduleValue = null;
+            try {
+                moduleValue = new VmModuleValue(moduleName, identity);
+                heap.registerAllocated(moduleValue, VmModuleValue.BYTES, true, null);
+                exports = provider.createExports(nativeContext());
+                // Register the module value so attribute lookup can find it
+                nativeModuleValues.put(moduleName, moduleValue);
+                nativeModuleExports.put(moduleName, Map.copyOf(exports));
+            } catch (RuntimeException | Error error) {
+                if (moduleValue != null) {
+                    heap.unregister(moduleValue);
+                }
+                accounting.objectReleased(VmModuleValue.BYTES);
+                throw error;
+            }
+        }
+        accounting.checkAllocation(VmModuleValue.BYTES);
+        ObjectIdentity identity = identities.next(ValueKind.REFERENCE);
+        accounting.objectAllocated(VmModuleValue.BYTES);
+        VmModuleValue moduleValue = null;
+        try {
+            moduleValue = new VmModuleValue(moduleName, identity);
+            heap.registerAllocated(moduleValue, VmModuleValue.BYTES, true, null);
+            frame.stack().push(moduleValue);
+        } catch (RuntimeException | Error error) {
+            if (moduleValue != null) {
+                heap.unregister(moduleValue);
+            }
+            accounting.objectReleased(VmModuleValue.BYTES);
+            throw error;
+        }
     }
 
     private VmModuleState resolveModuleState(VmFrame frame, String moduleName) {
@@ -1959,6 +2108,16 @@ final class VmExecutionContext {
         }
         String attributeName = frame.moduleView().name(nameIndex);
         String modulePath = moduleValue.modulePath();
+        Map<String, Value> nativeExports = nativeModuleExports.get(modulePath);
+        if (nativeExports != null) {
+            Value exported = nativeExports.get(attributeName);
+            if (exported == null) {
+                throw failure(VmExecutionStatus.FAILED, "ATTRIBUTE_ERROR",
+                        "Native module '" + modulePath + "' has no export '" + attributeName + "'");
+            }
+            frame.stack().push(exported);
+            return;
+        }
         VmModuleState userModuleState = findModuleStateByName(modulePath);
         if (userModuleState != null) {
             loadUserModuleAttribute(frame, userModuleState, attributeName);
