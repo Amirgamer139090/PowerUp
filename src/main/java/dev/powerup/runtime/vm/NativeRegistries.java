@@ -25,6 +25,8 @@ public final class NativeRegistries {
         providers.put("json", new JsonModuleProvider());
         providers.put("random", new RandomModuleProvider());
         providers.put("statistics", new StatisticsModuleProvider());
+        providers.put("itertools", new ItertoolsModuleProvider());
+        providers.put("collections", new CollectionsModuleProvider());
         return NativeModuleRegistry.of(providers);
     }
 

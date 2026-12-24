@@ -306,11 +306,33 @@ gap is called out explicitly.
 - **Evidence:** `runtime/pbc/PbcCodec.java`, `runtime/vm/VmCheckpointCodec.java`,
   `runtime/scheduler/SchedulerCheckpoint.java`, `runtime/computer/os/OsPackageCodec.java`.
 
-### 2.23 Standard library — **PARTIAL**
+### 2.23 Standard library — **PARTIAL (Stage 7 native stdlib implemented)**
 
 - **Builtins:** `int`, `iter`, `len`, `next`, `close`, `range`, `print`, plus exception
   constructors (`Exception`, `RuntimeError`, `TypeError`, …)
   (`runtime/vm/VmBuiltin.java` `SUPPORTED`, `VmBuiltins.java`).
+- **Native standard library (Stage 7):** 7 modules implemented as native
+  providers and registered in the production default registry
+  (`NativeRegistries.createDefault()`):
+  - `math` — constants (pi, e, tau) and functions (sqrt, floor, ceil, trunc,
+    fabs, pow, exp, log, log10, sin, cos, tan, asin, acos, atan, atan2,
+    degrees, radians, isfinite, isnan, isinf, gcd, lcm, factorial)
+  - `string` — upper, lower, capitalize, title, strip, lstrip, rstrip,
+    startswith, endswith, find, rfind, count, replace, split, join,
+    isalpha, isdigit, isalnum, isspace, center, ljust, rjust
+  - `json` — loads, dumps (bounded parser/serializer, max depth 64,
+    max input 1M chars)
+  - `random` — seed, random, randint, randrange, choice, choices, shuffle,
+    sample, uniform (deterministic PRNG, auto-seeds to 42 if unseeded)
+  - `statistics` — mean, median, median_low, median_high, mode, multimode,
+    variance, pvariance, stdev, pstdev
+  - `itertools` — count (unbounded), cycle, repeat, chain, islice, enumerate,
+    zip_longest (lazy native iterators)
+  - `collections` — counter (as DictValue), deque operations (append,
+    appendleft, pop, popleft, clear, extend, extendleft)
+- **Deferred:** `itertools.takewhile`/`dropwhile` (need guest predicate
+  invocation), `collections.defaultdict` (need factory callable semantics),
+  `deque` maxlen (ListValue has no per-instance metadata).
 - **Device API modules:** `powerup.system`, `powerup.time`, `powerup.energy`,
   `powerup.machine`, `powerup.sensor`, `powerup.robot`, `powerup.network`,
   `powerup.storage` (~80 operations, capability-gated) —
@@ -318,11 +340,9 @@ gap is called out explicitly.
 - **OS package manager:** `OsPackageStore`, `OsInstallationManager`,
   `OsBuiltinPackageProvider` provide a minimal package store
   (`runtime/computer/os/`).
-- **Missing:** a general standard library (math, string methods, collections
-  API, os/process, etc.). String has no method surface; lists/dicts have no
-  methods.
-- **Evidence:** `runtime/vm/VmBuiltins.java`, `runtime/device/DeviceApis.java`,
-  `runtime/computer/os/`.
+- **Evidence:** `runtime/vm/VmBuiltins.java`, `runtime/vm/*ModuleProvider.java`,
+  `runtime/vm/NativeRegistries.java`, `runtime/device/DeviceApis.java`,
+  `StandardLibraryTest.java`.
 
 ### 2.24 Debugging (source maps and execution inspection) — **PARTIAL**
 

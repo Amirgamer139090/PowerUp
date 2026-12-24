@@ -243,6 +243,29 @@ final class VmExecutionContext {
             }
 
             @Override
+            public dev.powerup.runtime.IteratorValue iterate(Value value) {
+                return runtime.iterator(value);
+            }
+
+            @Override
+            public Value iterator(VmNativeFunction.NativeIteratorSource source) {
+                accounting.objectAllocated(ResourceAccounting.ITERATOR_BYTES);
+                ObjectIdentity identity = identities.next(ValueKind.ITERATOR);
+                NativeIteratorValue result = null;
+                try {
+                    result = new NativeIteratorValue(identity, source);
+                    heap.registerAllocated(result, ResourceAccounting.ITERATOR_BYTES, true, null);
+                    return result;
+                } catch (RuntimeException | Error error) {
+                    if (result != null) {
+                        heap.unregister(result);
+                    }
+                    accounting.objectReleased(ResourceAccounting.ITERATOR_BYTES);
+                    throw error;
+                }
+            }
+
+            @Override
             public VmFailure typeError(String message) {
                 return failure(VmExecutionStatus.FAILED, "TYPE_ERROR", message);
             }
@@ -260,6 +283,21 @@ final class VmExecutionContext {
             @Override
             public VmFailure memoryError(String message) {
                 return failure(VmExecutionStatus.FAILED, "MEMORY_ERROR", message);
+            }
+
+            @Override
+            public VmFailure keyError(String message) {
+                return failure(VmExecutionStatus.FAILED, "KEY_ERROR", message);
+            }
+
+            @Override
+            public VmFailure indexError(String message) {
+                return failure(VmExecutionStatus.FAILED, "INDEX_ERROR", message);
+            }
+
+            @Override
+            public VmFailure overflowError(String message) {
+                return failure(VmExecutionStatus.FAILED, "OVERFLOW_ERROR", message);
             }
 
             @Override

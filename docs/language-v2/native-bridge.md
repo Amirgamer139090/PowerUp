@@ -1,7 +1,9 @@
-# Native Function and Module Architecture (Stage 7 Mission 1)
+# Native Function and Module Architecture (Stage 7)
 
 > **Status:** Implemented and tested. Native functions and modules are
 > callable from guest code through the real compiler → VM pipeline.
+> The production default registry includes 7 standard library modules:
+> `math`, `string`, `json`, `random`, `statistics`, `itertools`, `collections`.
 
 ---
 
@@ -67,9 +69,12 @@ access to VM services:
 |--------|-------------|
 | `none()`, `bool(b)`, `integer(l)`, `floating(d)`, `string(s)` | Create scalar values |
 | `list(List<Value>)`, `dict(Map<Value,Value>)` | Create collections |
+| `iterate(value)` | Get an iterator over an iterable guest value |
+| `iterator(source)` | Create a managed lazy iterator from a native source |
 | `nativeFunction(name, impl, min, max)` | Create a native function |
 | `consumeWork(units)` | Consume execution budget units (cooperative) |
-| `typeError(msg)`, `valueError(msg)`, etc. | Create guest exceptions |
+| `typeError(msg)`, `valueError(msg)`, `runtimeError(msg)`, `memoryError(msg)` | Create guest exceptions |
+| `keyError(msg)`, `indexError(msg)`, `overflowError(msg)` | Create additional guest exceptions |
 
 **No raw `VmExecutionContext` access.** The `context()` method was removed
 to enforce the host/guest boundary. Native implementations can only use
@@ -93,9 +98,21 @@ public interface NativeModuleProvider {
 The `NativeModuleRegistry` is an immutable map of module name → provider.
 It is created via `NativeModuleRegistry.of(Map)` or `NativeModuleRegistry.empty()`.
 
-The default registry (`NativeRegistries.createDefault()`) includes only the
-test-only `native_test` module. Production stdlib modules will be registered
-here in future missions.
+The production default registry (`NativeRegistries.createDefault()`) includes
+all 7 standard library modules:
+
+| Module | Provider Class | Description |
+|--------|---------------|-------------|
+| `math` | `MathModuleProvider` | Mathematical constants and functions |
+| `string` | `StringModuleProvider` | String utility functions |
+| `json` | `JsonModuleProvider` | JSON parsing and serialization |
+| `random` | `RandomModuleProvider` | Deterministic pseudorandom generator |
+| `statistics` | `StatisticsModuleProvider` | Statistical functions |
+| `itertools` | `ItertoolsModuleProvider` | Lazy iterator helpers |
+| `collections` | `CollectionsModuleProvider` | Counter and deque |
+
+The test-only registry (`NativeRegistries.createTestRegistry()`) includes
+only the `native_test` fixture module. Tests must explicitly inject it.
 
 ---
 
@@ -135,6 +152,9 @@ When a `VmNativeFunction` is called:
 | `ctx.valueError(msg)` | `VALUE_ERROR` |
 | `ctx.runtimeError(msg)` | `RUNTIME_ERROR` |
 | `ctx.memoryError(msg)` | `MEMORY_ERROR` |
+| `ctx.keyError(msg)` | `KEY_ERROR` |
+| `ctx.indexError(msg)` | `INDEX_ERROR` |
+| `ctx.overflowError(msg)` | `OVERFLOW_ERROR` |
 | Unexpected Java exception | Propagates as host failure (not guest-visible) |
 
 `VmFailure` exceptions thrown by native implementations are guest-catchable
@@ -152,8 +172,8 @@ VirtualMachine.createSession(module, profile, null, null, null, null, null,
         NativeRegistries.createTestRegistry());
 ```
 
-The production default (`NativeRegistries.createDefault()`) returns an
-**empty registry** — `native_test` cannot be imported in production.
+The production default (`NativeRegistries.createDefault()`) does **not**
+include `native_test` — it cannot be imported in production sessions.
 
 Exports:
 
@@ -238,11 +258,52 @@ A memory failure does not corrupt the instruction counter or VM state.
 
 ---
 
-## 12. Future Modules
+## 12. Standard Library Modules
+
+All 7 standard library modules are implemented as native providers and
+registered in the production default registry. They are importable through
+normal guest code:
+
+```python
+import math
+print(math.sqrt(81))
+
+import json
+data = json.loads('{"name": "Power Up"}')
+
+import itertools
+for i in itertools.islice(itertools.count(1), 5):
+    print(i)
+
+import collections
+c = collections.counter(['a', 'b', 'a'])
+print(c['a'])  # 2
+```
+
+### Deferred features
+
+- `itertools.takewhile` / `dropwhile`: require invoking guest predicate
+  callables from within iterator `next()`, which is not supported by the
+  current native call boundary (no raw `VmExecutionContext` access).
+- `collections.defaultdict`: requires factory callable invocation semantics
+  not supported by the current native call boundary.
+- `collections.deque` with `maxlen`: `ListValue` does not carry per-instance
+  metadata for max length constraints.
+- `itertools.zip_longest` with custom `fillvalue`: keyword arguments are
+  not supported by the native call convention; `fillvalue` defaults to `None`.
+
+### Iterator support
+
+Native iterators are created via `ctx.iterator(NativeIteratorSource)`.
+The source's `next()` must throw `StopIteration` when exhausted, matching
+the `IteratorValue` contract. Iterators are GC-managed and charged to the
+memory budget (`ITERATOR_BYTES = 24`).
+
+## 13. Future Modules
 
 To add a production standard library module:
 
 1. Create a `NativeModuleProvider` implementation
 2. Register it in `NativeRegistries.createDefault()`
 3. Implement functions using `NativeCallContext` for value creation
-4. Add tests in `NativeBridgeTest` or a dedicated test class
+4. Add tests in `StandardLibraryTest` or a dedicated test class
