@@ -6,6 +6,7 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.Base64;
 import java.util.List;
 import java.util.Objects;
@@ -104,7 +105,7 @@ public final class ComputerFileSystem {
             }
             return;
         }
-        StorageIdentifier id = recordId(file, false);
+        StorageIdentifier id = current.kind() == Kind.FILE ? current.id() : recordId(file, false);
         if (current.kind() == Kind.FILE) {
             storage.atomicReplace(id, payload, storage.metadata(id).generation());
         } else {
@@ -127,7 +128,7 @@ public final class ComputerFileSystem {
         if (current.kind() == Kind.PROGRAM) {
             throw failure("INVALID_PATH", "Use program publication for PBC records");
         }
-        StorageIdentifier id = recordId(file, false);
+        StorageIdentifier id = current.kind() == Kind.FILE ? current.id() : recordId(file, false);
         if (expectedRevision == -1) {
             if (current.kind() != Kind.MISSING) {
                 throw failure("CONFLICT", "Virtual file already exists");
@@ -293,6 +294,10 @@ public final class ComputerFileSystem {
         write(destination.value(), read(source.value()));
     }
 
+    public boolean exists(String path) {
+        return locate(VirtualPath.parse(path)).kind() != Kind.MISSING;
+    }
+
     public VirtualEntry stat(String path) {
         VirtualPath virtualPath = VirtualPath.parse(path);
         Location location = locate(virtualPath);
@@ -306,8 +311,28 @@ public final class ComputerFileSystem {
         return new VirtualEntry(virtualPath, false, metadata.payloadSize(), metadata.generation());
     }
 
+    public long usage(String path) {
+        VirtualPath root = VirtualPath.parse(path);
+        long used = 0;
+        for (VirtualEntry entry : allEntries()) {
+            if (entry.path().equals(root) || entry.path().value().startsWith(root.value() + "/")) {
+                try {
+                    long recordBytes = Math.addExact(entry.size(), RECORD_OVERHEAD);
+                    used = Math.addExact(used, recordBytes);
+                } catch (ArithmeticException error) {
+                    throw failure("OVERFLOW", "Virtual storage usage overflow");
+                }
+            }
+        }
+        return used;
+    }
+
     public StorageQuota quota() {
         return storage.quota();
+    }
+
+    public StorageBackend storage() {
+        return storage;
     }
 
     public List<String> programIds() {
@@ -377,26 +402,26 @@ public final class ComputerFileSystem {
         if (programRecord != null && storage.exists(programRecord)) {
             return new Location(path, Kind.PROGRAM, programRecord, programId);
         }
-        final StorageIdentifier directoryId;
-        final StorageIdentifier fileId;
+        final List<StorageIdentifier> directoryIds;
+        final List<StorageIdentifier> fileIds;
         try {
-            directoryId = recordId(path, true);
-            fileId = recordId(path, false);
+            directoryIds = recordIds(path, true);
+            fileIds = recordIds(path, false);
         } catch (StorageException error) {
             if (programId != null && error.code().equals("INVALID_PATH")) {
                 return new Location(path, Kind.MISSING, null, null);
             }
             throw error;
         }
-        boolean directory = storage.exists(directoryId);
-        boolean file = storage.exists(fileId);
-        if (directory && file) {
+        StorageIdentifier directoryId = existing(directoryIds);
+        StorageIdentifier fileId = existing(fileIds);
+        if (existingCount(directoryIds) > 1 || existingCount(fileIds) > 1 || directoryId != null && fileId != null) {
             throw failure("CORRUPT_RECORD", "Conflicting virtual file records");
         }
-        if (directory) {
+        if (directoryId != null) {
             return new Location(path, Kind.DIRECTORY, directoryId, null);
         }
-        if (file) {
+        if (fileId != null) {
             if (programId != null) {
                 throw failure("CORRUPT_RECORD", "Program path uses a non-program record");
             }
@@ -405,8 +430,28 @@ public final class ComputerFileSystem {
         return new Location(path, Kind.MISSING, null, null);
     }
 
+    private StorageIdentifier existing(List<StorageIdentifier> identifiers) {
+        for (StorageIdentifier identifier : identifiers) {
+            if (storage.exists(identifier)) {
+                return identifier;
+            }
+        }
+        return null;
+    }
+
+    private int existingCount(List<StorageIdentifier> identifiers) {
+        int count = 0;
+        for (StorageIdentifier identifier : identifiers) {
+            if (storage.exists(identifier)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
     private List<VirtualEntry> allEntries() {
         List<VirtualEntry> result = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
         for (StorageMetadata metadata : listRecords("data", DATA_PREFIX)) {
             String path = metadata.id().path();
             final boolean directory;
@@ -421,8 +466,12 @@ public final class ComputerFileSystem {
                 continue;
             }
             VirtualPath virtualPath = decodePath(encoded);
-            if (!recordId(virtualPath, directory).equals(metadata.id())) {
+            if (!recordId(virtualPath, directory).equals(metadata.id())
+                    && !legacyRecordId(virtualPath, directory).equals(metadata.id())) {
                 throw failure("CORRUPT_RECORD", "Non-canonical virtual storage identifier");
+            }
+            if (!seen.add((directory ? "d:" : "f:") + virtualPath.value())) {
+                throw failure("CORRUPT_RECORD", "Duplicate virtual storage records");
             }
             result.add(new VirtualEntry(virtualPath, directory, directory ? 0 : metadata.payloadSize(),
                     metadata.generation()));
@@ -460,6 +509,19 @@ public final class ComputerFileSystem {
         if (path.isRoot()) {
             throw failure("INVALID_PATH", "The filesystem root has no storage record");
         }
+        String encoded = "v1" + Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(path.value().getBytes(StandardCharsets.UTF_8));
+        try {
+            return StorageIdentifier.of("data", (directory ? DIRECTORY_PREFIX : FILE_PREFIX) + encoded);
+        } catch (IllegalArgumentException error) {
+            return legacyRecordId(path, directory);
+        }
+    }
+
+    private StorageIdentifier legacyRecordId(VirtualPath path, boolean directory) {
+        if (path.isRoot()) {
+            throw failure("INVALID_PATH", "The filesystem root has no storage record");
+        }
         StringBuilder encoded = new StringBuilder(directory ? DIRECTORY_PREFIX : FILE_PREFIX);
         for (String segment : path.segments()) {
             encoded.append(encodeSegment(segment));
@@ -473,6 +535,12 @@ public final class ComputerFileSystem {
         }
     }
 
+    private List<StorageIdentifier> recordIds(VirtualPath path, boolean directory) {
+        StorageIdentifier current = recordId(path, directory);
+        StorageIdentifier legacy = legacyRecordId(path, directory);
+        return current.equals(legacy) ? List.of(current) : List.of(current, legacy);
+    }
+
     private static String encodeSegment(String segment) {
         byte[] bytes = segment.getBytes(StandardCharsets.UTF_8);
         return "s" + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
@@ -481,6 +549,22 @@ public final class ComputerFileSystem {
     private static VirtualPath decodePath(String encodedPath) {
         if (encodedPath.isEmpty()) {
             throw failure("CORRUPT_RECORD", "Empty virtual storage path");
+        }
+        if (encodedPath.startsWith("v1") && !encodedPath.contains("/")) {
+            try {
+                byte[] decoded = Base64.getUrlDecoder().decode(encodedPath.substring(2));
+                String value = StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+                        .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(decoded)).toString();
+                VirtualPath parsed = VirtualPath.parse(value);
+                String canonical = "v1" + Base64.getUrlEncoder().withoutPadding()
+                        .encodeToString(parsed.value().getBytes(StandardCharsets.UTF_8));
+                if (!canonical.equals(encodedPath)) {
+                    throw failure("CORRUPT_RECORD", "Non-canonical virtual path encoding");
+                }
+                return parsed;
+            } catch (IllegalArgumentException | CharacterCodingException error) {
+                throw failure("CORRUPT_RECORD", "Invalid virtual path encoding");
+            }
         }
         List<String> segments = new ArrayList<>();
         for (String encoded : encodedPath.split("/", -1)) {

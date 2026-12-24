@@ -87,6 +87,19 @@ class FileStorageBackendTest {
     }
 
     @Test
+    void symbolicLinksCannotEscapeTheStorageRoot() throws IOException {
+        FileStorageBackend backend = new FileStorageBackend(temporaryDirectory);
+        Path outside = temporaryDirectory.resolve("outside.txt");
+        Files.write(outside, new byte[] {1, 2, 3});
+        Path record = temporaryDirectory.resolve("records/program/a");
+        Files.createDirectories(record.getParent());
+        Files.createSymbolicLink(record, outside);
+        StorageException error = assertThrows(StorageException.class,
+                () -> backend.read(StorageIdentifier.of("program/a")));
+        assertEquals("INVALID_ID", error.code());
+    }
+
+    @Test
     void corruptedRecordIsNotReturnedAsValidData() throws IOException {
         FileStorageBackend backend = new FileStorageBackend(temporaryDirectory);
         StorageIdentifier id = StorageIdentifier.of("program/a");

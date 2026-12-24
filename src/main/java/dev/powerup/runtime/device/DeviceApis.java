@@ -122,7 +122,21 @@ public final class DeviceApis {
                 op("powerup.storage", "read", Capability.STORAGE, List.of(DeviceValueType.STRING), DeviceValueType.ANY, 3, false, true),
                 op("powerup.storage", "write", Capability.STORAGE, List.of(DeviceValueType.STRING, DeviceValueType.ANY), DeviceValueType.BOOL, 3, false, false),
                 op("powerup.storage", "delete", Capability.STORAGE, List.of(DeviceValueType.STRING), DeviceValueType.BOOL, 3, false, false),
-                op("powerup.storage", "list", Capability.STORAGE, List.of(DeviceValueType.STRING), DeviceValueType.LIST, 3, false, true));
+                op("powerup.storage", "list", Capability.STORAGE, List.of(DeviceValueType.STRING), DeviceValueType.LIST, 3, false, true),
+                op("powerup.file", "open", Capability.STORAGE, List.of(DeviceValueType.STRING, DeviceValueType.STRING), DeviceValueType.INT, 2, false, false),
+                op("powerup.file", "read", Capability.STORAGE, List.of(DeviceValueType.INT, DeviceValueType.INT), DeviceValueType.STRING, 2, false, false),
+                op("powerup.file", "write", Capability.STORAGE, List.of(DeviceValueType.INT, DeviceValueType.STRING), DeviceValueType.INT, 2, false, false),
+                op("powerup.file", "close", Capability.STORAGE, List.of(DeviceValueType.INT), DeviceValueType.NONE, 1, false, false),
+                op("powerup.file", "flush", Capability.STORAGE, List.of(DeviceValueType.INT), DeviceValueType.NONE, 1, false, false),
+                op("powerup.file", "seek", Capability.STORAGE, List.of(DeviceValueType.INT, DeviceValueType.INT), DeviceValueType.INT, 1, false, false),
+                op("powerup.file", "tell", Capability.STORAGE, List.of(DeviceValueType.INT), DeviceValueType.INT, 1, false, false),
+                op("powerup.file", "exists", Capability.STORAGE, List.of(DeviceValueType.STRING), DeviceValueType.BOOL, 1, false, true),
+                op("powerup.file", "list", Capability.STORAGE, List.of(DeviceValueType.STRING), DeviceValueType.LIST, 2, false, true),
+                op("powerup.file", "mkdir", Capability.STORAGE, List.of(DeviceValueType.STRING), DeviceValueType.NONE, 2, false, false),
+                op("powerup.file", "remove", Capability.STORAGE, List.of(DeviceValueType.STRING), DeviceValueType.NONE, 2, false, false),
+                op("powerup.file", "removeDirectory", Capability.STORAGE, List.of(DeviceValueType.STRING), DeviceValueType.NONE, 2, false, false),
+                op("powerup.file", "rename", Capability.STORAGE, List.of(DeviceValueType.STRING, DeviceValueType.STRING), DeviceValueType.NONE, 3, false, false),
+                op("powerup.file", "stat", Capability.STORAGE, List.of(DeviceValueType.STRING), DeviceValueType.DICT, 1, false, true));
     }
 
     private static DeviceOperationDefinition op(String module, String function, Capability capability,

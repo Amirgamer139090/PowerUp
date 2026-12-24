@@ -16,4 +16,11 @@ public interface VmDeviceBridge {
 
     default void clearWaitPending() {
     }
+
+    default boolean isCheckpointAllowed() {
+        return true;
+    }
+
+    default void close() {
+    }
 }

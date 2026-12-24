@@ -20,6 +20,7 @@ public final class DeviceExecutionContext {
     private final DeviceRegistry devices;
     private final DeviceBindingRegistry bindings;
     private final DeviceQuota quota;
+    private final DeviceFileSession fileSession;
     private final ValueRuntime values;
     private CapabilityProfile capabilities;
     private long operationCount;
@@ -54,6 +55,7 @@ public final class DeviceExecutionContext {
         this.devices = Objects.requireNonNull(devices, "devices");
         this.bindings = Objects.requireNonNull(bindings, "bindings");
         this.quota = Objects.requireNonNull(quota, "quota");
+        this.fileSession = new DeviceFileSession(quota);
         this.values = Objects.requireNonNull(values, "values");
         if (taskId <= 0) {
             throw new IllegalArgumentException("Scheduler task ID must be positive");
@@ -279,7 +281,7 @@ public final class DeviceExecutionContext {
             }
             return wait(operation, arguments, operationPayload);
         }
-        if (!charge(operation, operationPayload)) {
+        if (!charge(operation, operationPayload, arguments)) {
             return failure(DeviceOperationResult.Status.RESOURCE_EXHAUSTED, "DEVICE_QUOTA_EXCEEDED",
                     "Device operation quota is exhausted", false);
         }
@@ -288,7 +290,7 @@ public final class DeviceExecutionContext {
         try {
             DeviceCall call = new DeviceCall(effectiveDeviceId, programId, module, function, dispatchArguments,
                     scheduler.statistics().logicalTime(), values);
-            DeviceOperationResult result = DeviceOperationDispatcher.dispatch(call, adapter.orElseThrow());
+            DeviceOperationResult result = DeviceOperationDispatcher.dispatch(call, adapter.orElseThrow(), fileSession);
             return complete(operation, result);
         } finally {
             pendingOperation = false;
@@ -302,7 +304,7 @@ public final class DeviceExecutionContext {
             return failure(DeviceOperationResult.Status.INVALID_ARGUMENT, "DEVICE_NEGATIVE_WAIT",
                     "Wait duration must be non-negative", true);
         }
-        if (!charge(operation, operationPayload)) {
+        if (!charge(operation, operationPayload, arguments)) {
             return failure(DeviceOperationResult.Status.RESOURCE_EXHAUSTED, "DEVICE_QUOTA_EXCEEDED",
                     "Device operation quota is exhausted", false);
         }
@@ -350,18 +352,22 @@ public final class DeviceExecutionContext {
         try {
             long newPayload = Math.addExact(payloadBytes, resultPayload);
             long newStorage = Math.addExact(storageBytes, isStorageTransfer(operation) ? resultPayload : 0);
-            if (newPayload > quota.maxPayloadBytes() || newStorage > quota.maxStorageBytes()) {
+            long newWork = operation.module().equals("powerup.file") && operation.function().equals("read")
+                    ? Math.addExact(work, resultPayload) : work;
+            if (newPayload > quota.maxPayloadBytes() || newStorage > quota.maxStorageBytes()
+                    || newWork > quota.maxWork()) {
                 return false;
             }
             payloadBytes = newPayload;
             storageBytes = newStorage;
+            work = newWork;
             return true;
         } catch (ArithmeticException error) {
             return false;
         }
     }
 
-    private boolean charge(DeviceOperationDefinition operation, long operationPayload) {
+    private boolean charge(DeviceOperationDefinition operation, long operationPayload, List<Value> arguments) {
         final long newOperationCount;
         final long newWork;
         final long newPayload;
@@ -369,7 +375,7 @@ public final class DeviceExecutionContext {
         final long newStorage;
         try {
             newOperationCount = Math.addExact(operationCount, 1);
-            newWork = Math.addExact(work, operation.cost());
+            newWork = Math.addExact(Math.addExact(work, operation.cost()), fileOperationWork(operation, arguments));
             newPayload = Math.addExact(payloadBytes, operationPayload);
             newMessages = Math.addExact(messages, isMessage(operation) ? 1 : 0);
             newStorage = Math.addExact(storageBytes, isStorageTransfer(operation) ? operationPayload : 0);
@@ -394,8 +400,22 @@ public final class DeviceExecutionContext {
                 && (operation.function().equals("send") || operation.function().equals("receive"));
     }
 
+    private static long fileOperationWork(DeviceOperationDefinition operation, List<Value> arguments) {
+        if (!operation.module().equals("powerup.file")) {
+            return 0;
+        }
+        return switch (operation.function()) {
+            case "read" -> {
+                long requested = ((dev.powerup.runtime.IntValue) arguments.get(1)).value();
+                yield requested < 0 ? 1 : Math.min(requested, 1_000_000);
+            }
+            case "write" -> ((dev.powerup.runtime.StringValue) arguments.get(1)).length();
+            default -> 0;
+        };
+    }
+
     private static boolean isStorageTransfer(DeviceOperationDefinition operation) {
-        return operation.module().equals("powerup.storage")
+        return (operation.module().equals("powerup.storage") || operation.module().equals("powerup.file"))
                 && (operation.function().equals("read") || operation.function().equals("write"));
     }
 
@@ -439,14 +459,34 @@ public final class DeviceExecutionContext {
     }
 
     public void revokeCapability(Capability capability) {
-        capabilities = capabilities.without(Objects.requireNonNull(capability, "capability"));
+        Capability revoked = Objects.requireNonNull(capability, "capability");
+        capabilities = capabilities.without(revoked);
+        if (revoked == Capability.STORAGE) {
+            fileSession.close();
+        }
+    }
+
+    public void close() {
+        fileSession.close();
+    }
+
+    public boolean isCheckpointAllowed() {
+        return fileSession.isCheckpointAllowed();
+    }
+
+    public int openFileHandleCount() {
+        return fileSession.handleCount();
     }
 
     public boolean revokeDeviceCapability(DeviceId id, Capability capability) {
         if (!deviceId.equals(id)) {
             return false;
         }
-        return devices.revokeCapability(id, capability);
+        boolean revoked = devices.revokeCapability(id, capability);
+        if (revoked && capability == Capability.STORAGE) {
+            fileSession.close();
+        }
+        return revoked;
     }
 
     public CapabilityProfile capabilityProfile() {
@@ -509,6 +549,10 @@ public final class DeviceExecutionContext {
     }
 
     public VmCheckpointResult checkpoint(VmCheckpointProfile profile) {
+        if (!fileSession.isCheckpointAllowed()) {
+            return VmCheckpointResult.failure(List.of(new dev.powerup.runtime.vm.VmDiagnostic(
+                    "CHECKPOINT_FILE_HANDLES_OPEN", "Close all guest file handles before checkpointing", -1, -1)));
+        }
         if (invocationDepth != 0 || pendingOperation) {
             return VmCheckpointResult.failure(List.of(new dev.powerup.runtime.vm.VmDiagnostic(
                     "CHECKPOINT_PENDING_OPERATION", "Device operation is in progress", -1, -1)));

@@ -10,7 +10,7 @@ import java.util.Set;
 public final class DeviceVmBridge implements VmDeviceBridge {
     private static final Set<String> ROOT_MODULES = Set.of(
             "powerup.system", "powerup.time", "powerup.energy", "powerup.machine",
-            "powerup.sensor", "powerup.robot", "powerup.network", "powerup.storage");
+            "powerup.sensor", "powerup.robot", "powerup.network", "powerup.storage", "powerup.file");
 
     private final DeviceExecutionContext context;
 
@@ -44,6 +44,16 @@ public final class DeviceVmBridge implements VmDeviceBridge {
     @Override
     public void clearWaitPending() {
         context.clearWaitPending();
+    }
+
+    @Override
+    public boolean isCheckpointAllowed() {
+        return context.isCheckpointAllowed();
+    }
+
+    @Override
+    public void close() {
+        context.close();
     }
 
     @Override

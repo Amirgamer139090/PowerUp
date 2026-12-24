@@ -19,6 +19,7 @@ import dev.powerup.runtime.pbc.PbcModule;
 import dev.powerup.runtime.pbc.PbcVerificationProfile;
 import dev.powerup.runtime.pbc.PbcVerifier;
 import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.nio.file.Path;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -50,6 +51,9 @@ class ComputerFileSystemTest {
         files.write("/data/documents/hello world.txt", bytes("hello"));
         files.append("/data/documents/hello world.txt", bytes(" world"));
         assertArrayEquals(bytes("hello world"), files.read("/data/documents/hello world.txt"));
+        files.createDirectory("/data/documents/nested");
+        files.write("/data/documents/nested/deep.txt", bytes("deep"));
+        assertArrayEquals(bytes("deep"), files.read("/data/documents/nested/deep.txt"));
         assertEquals("hello world.txt", files.list("/data/documents").getFirst().name());
         files.copy("/data/documents/hello world.txt", "/data/copy.txt");
         files.rename("/data/copy.txt", "/data/renamed.txt");
@@ -65,6 +69,19 @@ class ComputerFileSystemTest {
         ComputerFileSystem reloaded = files(restored, StorageProfile.defaults());
         assertArrayEquals(bytes("persisted"), reloaded.read("/data/docs/persisted.txt"));
         assertEquals("docs", reloaded.list("/data").getFirst().name());
+    }
+
+    @Test
+    void legacyHierarchicalRecordsRemainReadableAndUpdatable() {
+        FileStorageBackend backend = new FileStorageBackend(temporaryDirectory);
+        ComputerFileSystem files = files(backend, StorageProfile.defaults());
+        StorageIdentifier legacy = StorageIdentifier.of("data", "vfs/f/sZGF0YQ/" + encodeSegment("legacy.txt"));
+        backend.write(legacy, bytes("old"));
+        assertArrayEquals(bytes("old"), files.read("/data/legacy.txt"));
+        assertEquals("legacy.txt", files.list("/data").stream().filter(entry -> !entry.directory())
+                .findFirst().orElseThrow().name());
+        files.write("/data/legacy.txt", bytes("new"));
+        assertArrayEquals(bytes("new"), backend.read(legacy));
     }
 
     @Test
@@ -135,6 +152,10 @@ class ComputerFileSystemTest {
         PbcModule module = compiled.moduleOrThrow();
         assertTrue(PbcVerifier.verify(module).isValid(), PbcVerifier.verify(module).diagnostics().toString());
         return module;
+    }
+
+    private static String encodeSegment(String segment) {
+        return "s" + Base64.getUrlEncoder().withoutPadding().encodeToString(segment.getBytes(StandardCharsets.UTF_8));
     }
 
     private static byte[] bytes(String value) {

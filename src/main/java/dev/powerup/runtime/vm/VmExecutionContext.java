@@ -2289,6 +2289,11 @@ final class VmExecutionContext {
                     "DEVICE_INVALID_ARGUMENT", "DEVICE_ENERGY_TARGET", "DEVICE_NETWORK_TARGET",
                     "DEVICE_WAIT_INVALID" -> GuestExceptionType.TYPE_ERROR;
             case "DEVICE_PAYLOAD_LIMIT", "DEVICE_RESULT_LIMIT" -> GuestExceptionType.VALUE_ERROR;
+            case "FILE_INVALID_HANDLE", "FILE_INVALID_POSITION", "FILE_INVALID_PATH", "FILE_INVALID_MODE",
+                    "FILE_INVALID_READ_SIZE", "FILE_CONFLICT", "FILE_NOT_FOUND",
+                    "FILE_ALREADY_EXISTS", "FILE_NOT_DIRECTORY", "FILE_IS_DIRECTORY", "FILE_DIRECTORY_NOT_EMPTY",
+                    "FILE_INVALID_UTF8" -> GuestExceptionType.VALUE_ERROR;
+            case "FILE_MODE", "FILE_PERMISSION_DENIED" -> GuestExceptionType.PERMISSION_ERROR;
             default -> GuestExceptionType.RUNTIME_ERROR;
         };
     }
@@ -3533,7 +3538,8 @@ final class VmExecutionContext {
 
     boolean checkpointEligible() {
         return schedulerControlled && !terminated && !cancellationRequested && cancellationException == null
-                && !yieldRequested && !exceptionTransition && generators.isIdle() && asyncRuntime.isIdle();
+                && !yieldRequested && !exceptionTransition && generators.isIdle() && asyncRuntime.isIdle()
+                && (deviceBridge == null || deviceBridge.isCheckpointAllowed());
     }
 
     ContextState checkpointState() {
@@ -3608,6 +3614,9 @@ final class VmExecutionContext {
         }
         generators.releaseAll();
         asyncRuntime.releaseAll();
+        if (deviceBridge != null) {
+            deviceBridge.close();
+        }
         heap.setRootProvider(null);
         for (VmFrame frame : new ArrayList<>(callStack)) {
             frame.close();

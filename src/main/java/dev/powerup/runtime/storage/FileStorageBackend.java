@@ -412,6 +412,13 @@ public class FileStorageBackend implements StorageBackend {
         if (!result.startsWith(root)) {
             throw new StorageException("INVALID_ID", "Storage identifier escapes its root", id);
         }
+        Path current = root;
+        for (Path segment : root.relativize(result)) {
+            current = current.resolve(segment);
+            if (Files.isSymbolicLink(current)) {
+                throw new StorageException("INVALID_ID", "Storage path contains a symbolic link", id);
+            }
+        }
         return result;
     }
 
@@ -449,6 +456,11 @@ public class FileStorageBackend implements StorageBackend {
         }
         try (Stream<Path> stream = Files.walk(root, 130)) {
             List<Path> paths = stream.filter(Files::isRegularFile).sorted().limit(profile.maxRecords() + 1L).toList();
+            for (Path path : paths) {
+                if (Files.isSymbolicLink(path)) {
+                    throw new StorageException("INVALID_ID", "Storage scan contains a symbolic link");
+                }
+            }
             if (paths.size() > profile.maxRecords()) {
                 throw new StorageException("LIMIT_EXCEEDED", "Too many storage artifacts");
             }

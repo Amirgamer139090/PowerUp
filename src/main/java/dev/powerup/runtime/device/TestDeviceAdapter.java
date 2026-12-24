@@ -7,7 +7,11 @@ import dev.powerup.runtime.NoneValue;
 import dev.powerup.runtime.ResourceAccounting;
 import dev.powerup.runtime.Value;
 import dev.powerup.runtime.ValueRuntime;
+import dev.powerup.runtime.storage.ComputerFileSystem;
 import dev.powerup.runtime.storage.PersistentDataCodec;
+import dev.powerup.runtime.storage.ProgramRepository;
+import dev.powerup.runtime.storage.StorageProfile;
+import dev.powerup.runtime.pbc.PbcVerificationProfile;
 import dev.powerup.runtime.storage.PersistentDataProfile;
 import dev.powerup.runtime.storage.StorageBackend;
 import dev.powerup.runtime.storage.StorageException;
@@ -35,6 +39,7 @@ public final class TestDeviceAdapter implements SystemDeviceAdapter, TimeDeviceA
     private WiredNetworkManager wiredNetwork;
     private NetworkScope wiredScope;
     private final StorageBackend storage;
+    private final ComputerFileSystem fileSystem;
     private final PersistentDataProfile dataProfile;
     private long energyStored = 500;
     private long energyCapacity = 1_000;
@@ -80,6 +85,8 @@ public final class TestDeviceAdapter implements SystemDeviceAdapter, TimeDeviceA
         this.networkRegistry = networkRegistry;
         this.networkBus = Objects.requireNonNull(networkBus, "networkBus");
         this.storage = storage;
+        this.fileSystem = storage == null ? null : new ComputerFileSystem(storage, StorageProfile.defaults(),
+                new ProgramRepository(storage, PbcVerificationProfile.defaults()));
         this.dataProfile = Objects.requireNonNull(dataProfile, "dataProfile");
     }
 
@@ -618,6 +625,58 @@ public final class TestDeviceAdapter implements SystemDeviceAdapter, TimeDeviceA
         } catch (IllegalArgumentException error) {
             return invalid("DEVICE_STORAGE_KEY", "Invalid storage prefix");
         }
+    }
+
+    @Override
+    public DeviceOperationResult fileRead(DeviceCall call) {
+        return fileSystem == null ? DeviceOperationResult.unsupported() : StorageDeviceSupport.read(fileSystem, call);
+    }
+
+    @Override
+    public DeviceOperationResult fileWrite(DeviceCall call) {
+        return fileSystem == null ? DeviceOperationResult.unsupported() : StorageDeviceSupport.write(fileSystem, call, metadata.resourceProfile().maxStorageBytes());
+    }
+
+    @Override
+    public DeviceOperationResult fileWriteRevised(DeviceCall call) {
+        return fileSystem == null ? DeviceOperationResult.unsupported()
+                : StorageDeviceSupport.writeRevised(fileSystem, call, metadata.resourceProfile().maxStorageBytes());
+    }
+
+    @Override
+    public DeviceOperationResult fileExists(DeviceCall call) {
+        return fileSystem == null ? DeviceOperationResult.unsupported() : StorageDeviceSupport.exists(fileSystem, call);
+    }
+
+    @Override
+    public DeviceOperationResult fileList(DeviceCall call) {
+        return fileSystem == null ? DeviceOperationResult.unsupported() : StorageDeviceSupport.list(fileSystem, call);
+    }
+
+    @Override
+    public DeviceOperationResult fileMkdir(DeviceCall call) {
+        return fileSystem == null ? DeviceOperationResult.unsupported() : StorageDeviceSupport.mkdir(fileSystem, call, metadata.resourceProfile().maxStorageBytes());
+    }
+
+    @Override
+    public DeviceOperationResult fileRemove(DeviceCall call) {
+        return fileSystem == null ? DeviceOperationResult.unsupported() : StorageDeviceSupport.remove(fileSystem, call);
+    }
+
+    @Override
+    public DeviceOperationResult fileRemoveDirectory(DeviceCall call) {
+        return fileSystem == null ? DeviceOperationResult.unsupported()
+                : StorageDeviceSupport.removeDirectory(fileSystem, call);
+    }
+
+    @Override
+    public DeviceOperationResult fileRename(DeviceCall call) {
+        return fileSystem == null ? DeviceOperationResult.unsupported() : StorageDeviceSupport.rename(fileSystem, call, metadata.resourceProfile().maxStorageBytes());
+    }
+
+    @Override
+    public DeviceOperationResult fileStat(DeviceCall call) {
+        return fileSystem == null ? DeviceOperationResult.unsupported() : StorageDeviceSupport.stat(fileSystem, call);
     }
 
     private StorageIdentifier storageId(DeviceCall call, String key) {

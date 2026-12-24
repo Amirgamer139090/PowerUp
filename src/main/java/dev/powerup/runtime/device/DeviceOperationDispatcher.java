@@ -13,6 +13,10 @@ final class DeviceOperationDispatcher {
     }
 
     static DeviceOperationResult dispatch(DeviceCall call, DeviceAdapter adapter) {
+        return dispatch(call, adapter, null);
+    }
+
+    static DeviceOperationResult dispatch(DeviceCall call, DeviceAdapter adapter, DeviceFileSession files) {
         try {
             return switch (call.module()) {
                 case "powerup.system" -> dispatchSystem(call, adapter);
@@ -23,6 +27,7 @@ final class DeviceOperationDispatcher {
                 case "powerup.robot" -> dispatchRobot(call, adapter);
                 case "powerup.network" -> dispatchNetwork(call, adapter);
                 case "powerup.storage" -> dispatchStorage(call, adapter);
+                case "powerup.file" -> dispatchFile(call, adapter, files);
                 default -> DeviceOperationResult.unsupported();
             };
         } catch (MemoryError error) {
@@ -187,6 +192,28 @@ final class DeviceOperationDispatcher {
             case "signal" -> network.networkSignal(call);
             case "channel" -> network.networkChannel(call);
             case "setChannel" -> network.networkSetChannel(call);
+            default -> DeviceOperationResult.unsupported();
+        };
+    }
+
+    private static DeviceOperationResult dispatchFile(DeviceCall call, DeviceAdapter adapter, DeviceFileSession files) {
+        if (!(adapter instanceof StorageDeviceAdapter storage)) {
+            return DeviceOperationResult.unsupported();
+        }
+        if (switch (call.function()) {
+            case "open", "read", "write", "close", "flush", "seek", "tell" -> true;
+            default -> false;
+        }) {
+            return files == null ? DeviceOperationResult.unsupported() : files.invoke(call, storage);
+        }
+        return switch (call.function()) {
+            case "exists" -> storage.fileExists(call);
+            case "list" -> storage.fileList(call);
+            case "mkdir" -> storage.fileMkdir(call);
+            case "remove" -> storage.fileRemove(call);
+            case "removeDirectory" -> storage.fileRemoveDirectory(call);
+            case "rename" -> storage.fileRename(call);
+            case "stat" -> storage.fileStat(call);
             default -> DeviceOperationResult.unsupported();
         };
     }

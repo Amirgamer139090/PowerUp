@@ -435,6 +435,9 @@ public final class ComputerRuntime {
         scheduler = null;
         taskId = -1;
         paused = false;
+        for (DeviceExecutionContext context : contexts.values()) {
+            context.close();
+        }
         contexts.clear();
         lastCycle = null;
         lastTask = null;

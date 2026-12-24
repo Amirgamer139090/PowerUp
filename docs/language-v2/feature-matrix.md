@@ -288,16 +288,23 @@ gap is called out explicitly.
   `runtime/vm/VmTask.java`, `runtime/vm/VmExecutionSession.java`, and
   `AsyncRuntimeTest.java`. See [the async specification](../runtime/async-specification.md).
 
-### 2.21 File I/O — **PARTIAL (capability-mediated, no `open()`)**
+### 2.21 File I/O — **IMPLEMENTED (synchronous confined text API)**
 
-- A virtual filesystem and storage backend exist (`runtime/storage/`,
-  `ComputerStorageBackend`), and the `powerup.storage` device API exposes
-  `read`/`write`/`delete`/`list` through the capability layer. But there is no
-  `open()` builtin and no file-I/O syntax; all storage access is mediated by
-  the `powerup.storage.*` device functions and gated by the `STORAGE`
-  capability.
-- **Evidence:** `runtime/device/DeviceApis.java` (`powerup.storage.*`),
-  `runtime/device/StorageDeviceAdapter.java`, `runtime/storage/`.
+- The `powerup.file` device namespace provides `open`, `read`, `write`, `close`,
+  `flush`, `seek`, `tell`, directory, and metadata operations through the
+  existing capability-checked `powerup` builtin pipeline. Modes `r`, `w`, `a`,
+  `r+`, `w+`, and `a+` support UTF-8 text with code-point positions and
+  task-owned opaque handles. Paths are confined to each program's virtual
+  `/data` subtree; host paths and traversal are rejected.
+- Writes use generation-checked atomic storage replacement. Handle, work,
+  memory, operation, per-program, and whole-backend quotas are bounded.
+  Open handles block checkpoints and are released on task/session shutdown.
+- This is synchronous text I/O only. Binary buffers and asynchronous file I/O
+  remain deferred; there is no new language syntax, opcode, or PBC section.
+- **Evidence:** `runtime/device/DeviceApis.java` (`powerup.file.*`),
+  `runtime/device/DeviceFileSession.java`,
+  `runtime/device/StorageDeviceAdapter.java`, `runtime/storage/`, and
+  `GuestFileApiTest.java`. See [the virtual filesystem contract](../runtime/virtual-filesystem.md).
 
 ### 2.22 Serialization (safe persistence) — **IMPLEMENTED (format level)**
 
@@ -349,7 +356,7 @@ gap is called out explicitly.
   - `deque` maxlen — ListValue has no per-instance metadata
 - **Device API modules:** `powerup.system`, `powerup.time`, `powerup.energy`,
   `powerup.machine`, `powerup.sensor`, `powerup.robot`, `powerup.network`,
-  `powerup.storage` (~80 operations, capability-gated) —
+  `powerup.storage` and synchronous `powerup.file` (capability-gated) —
   `runtime/device/DeviceApis.java`.
 - **OS package manager:** `OsPackageStore`, `OsInstallationManager`,
   `OsBuiltinPackageProvider` provide a minimal package store

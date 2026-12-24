@@ -24,6 +24,26 @@ public record VirtualPath(String value) {
         return new VirtualPath(normalize(input));
     }
 
+    public static VirtualPath parseGuest(String input) {
+        Objects.requireNonNull(input, "input");
+        if (input.equals("/")) {
+            return root();
+        }
+        if (!input.startsWith("/") || input.startsWith("//")) {
+            throw new IllegalArgumentException("Guest paths must be absolute virtual paths");
+        }
+        for (String segment : input.substring(1).split("/", -1)) {
+            if (segment.isEmpty() || segment.equals(".") || segment.equals("..")) {
+                throw new IllegalArgumentException("Guest paths must be canonical and confined");
+            }
+        }
+        VirtualPath parsed = parse(input);
+        if (!parsed.value().equals(input)) {
+            throw new IllegalArgumentException("Guest path is not canonical");
+        }
+        return parsed;
+    }
+
     public static VirtualPath resolve(VirtualPath workingDirectory, String input) {
         Objects.requireNonNull(workingDirectory, "workingDirectory");
         Objects.requireNonNull(input, "input");

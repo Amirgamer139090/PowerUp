@@ -93,7 +93,7 @@ session.collectGarbage();           // between bounded slices
 
 `guestTaskCount()` exposes the current non-created guest task count. `globalsSnapshot()` can be used to inspect task values. The existing `dev.powerup.runtime.scheduler.Scheduler` can drive these sessions through its normal `advanceCycle()` budgets; its host task states remain separate from guest task states.
 
-Async V2 modules are not checkpointable through the existing V1 checkpoint representation. No asynchronous file, network, device, or persistence operation is implied by this specification.
+Async V2 modules are not checkpointable through the existing V1 checkpoint representation. No asynchronous file, network, device, or persistence operation is implied by this specification. Stage 10 adds a separate synchronous, bounded `powerup.file` text API; it does not make file I/O asynchronous or checkpointable while handles are open.
 
 ## 6. PBC extension
 

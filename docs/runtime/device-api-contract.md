@@ -57,6 +57,7 @@ All standard definitions use API version `1.0`. Arguments are positional and val
 | `powerup.robot` | `robot` | `move(dx, dy, dz)`, `orientation()`, `setOrientation(value)`, `inventory()`, `addItem(item, count)`, `status()` |
 | `powerup.network` | `network` | `send(address, message)`, `receive()`, `address()`, `scan()`, `pending()`, `connected()`; legacy test adapters retain `send(targetDeviceId, payload)` |
 | `powerup.storage` | `storage` | `read(key)`, `write(key, value)`, `delete(key)`, `list(prefix)` |
+| `powerup.file` | `storage` | `open(path, mode)`, `read(handle, size)`, `write(handle, text)`, `close(handle)`, `flush(handle)`, `seek(handle, position)`, `tell(handle)`, `exists(path)`, `list(path)`, `mkdir(path)`, `remove(path)`, `removeDirectory(path)`, `rename(source, destination)`, `stat(path)` |
 
 The host interfaces are `SystemDeviceAdapter`, `TimeDeviceAdapter`, `EnergyDeviceAdapter`, `MachineDeviceAdapter`, `SensorDeviceAdapter`, `RobotDeviceAdapter`, `NetworkDeviceAdapter`, and `StorageDeviceAdapter`. Their default methods return `UNSUPPORTED`; an adapter implements only the domains it actually supports. `DeviceOperationDispatcher` uses a fixed module/function switch, not reflection or arbitrary method lookup.
 
@@ -70,10 +71,11 @@ The host interfaces are `SystemDeviceAdapter`, `TimeDeviceAdapter`, `EnergyDevic
 - **Robot:** uses abstract integer coordinates, orientation, and inventory limits. `status()` returns the device ID, current coordinates, orientation, and last action category. It performs no collision, movement, or world manipulation.
 - **Network:** legacy test adapters use logical device endpoints and bounded text payloads. Computer adapters use scoped wired addresses, explicit text/integer/boolean payloads, bounded outbound/inbox queues, deterministic sequence delivery, TTL, discovery, and partition handling through `WiredNetworkManager`. The legacy `NetworkBus` remains a deterministic in-memory test transport. Neither transport is TCP, UDP, DNS, Internet access, or arbitrary host networking. See [the wired-network contract](wired-network.md).
 - **Storage:** keys are resolved below the calling program's own `data/<programId>/...` namespace. Guest-supplied absolute paths, traversal, other namespaces, and other programs' keys are rejected. Reads/writes use `PersistentDataCodec`; replacements use the M14 generation-checked atomic storage protocol.
+- **File:** `powerup.file` provides synchronous UTF-8 text handles and confined directory/metadata operations. Guest `/data` maps to the calling program's `data/programs/<programId>` subtree. Paths must be canonical absolute virtual paths; host paths, traversal, drive/UNC forms, alternate separators, and control characters are rejected. Handles are task-local opaque integers, with at most 16 open per task. Modes are `r`, `w`, `a`, `r+`, `w+`, and `a+`; positions are Unicode code points. Writes use generation-checked atomic replacement and report `FILE_CONFLICT` on concurrent modification. See [the virtual filesystem contract](virtual-filesystem.md).
 
 ## 5. Runtime quotas and failures
 
-`DeviceQuota` bounds operations, total work, cumulative argument and successful-result payload bytes, messages, and storage transferred bytes in both directions. `DeviceUsage` is an immutable snapshot of the current context's counters. Operation cost and argument payload are checked before adapter invocation; result safety and result size are checked before a result is returned, and the result is then charged to the cumulative quota. Counter arithmetic is checked for overflow. Charges are not rolled back when an adapter fails, because the operation may already have had side effects.
+`DeviceQuota` bounds operations, total work, cumulative argument and successful-result payload bytes, messages, and storage transferred bytes in both directions. File reads and writes additionally charge their requested/input text size to work and storage-transfer accounting; file and directory growth is checked against the adapter's per-program storage profile and the backend's whole-computer quota. `DeviceUsage` is an immutable snapshot of the current context's counters. Operation cost and argument payload are checked before adapter invocation; result safety and result size are checked before a result is returned, and the result is then charged to the cumulative quota. Counter arithmetic is checked for overflow. Charges are not rolled back when an adapter fails, because the operation may already have had side effects.
 
 A missing device/adapter returns `DEVICE_UNAVAILABLE`; an adapter that does not implement the requested domain returns `UNSUPPORTED`; an adapter runtime failure returns `ADAPTER_FAILURE` without exposing host exception text or objects. Reentrant device calls are rejected. Asynchronous operations, threads, executors, busy-waiting, and indefinite blocking are not implemented.
 
@@ -87,7 +89,7 @@ A missing device/adapter returns `DEVICE_UNAVAILABLE`; an adapter that does not 
 
 It does not serialize a live adapter, Java reference, host path, or pending host operation. `CheckpointStore` can store and restore these records through the bounded `checkpoint` namespace.
 
-Checkpoint creation is rejected during a device invocation or with any pending operation. Restoration validates the envelope and CRCs, expected program ownership, the nested scheduler checkpoint's task identity and logical time, current device availability and API version, current effective permissions, and current quotas before restoring the scheduler task. The device and adapter are resolved again from the registry; stale permissions or device references are not trusted. A fresh scheduler adopts the recorded logical time through the existing scheduler restore rules, while a non-fresh scheduler must have a compatible time base. Failed validation leaves the target scheduler unchanged.
+Checkpoint creation is rejected during a device invocation, with any pending operation, or while any `powerup.file` handle is open. Open handles are task-local host state and are never serialized. Task termination, session release, storage-capability revocation, and computer-runtime shutdown close them. Restoration validates the envelope and CRCs, expected program ownership, the nested scheduler checkpoint's task identity and logical time, current device availability and API version, current effective permissions, and current quotas before restoring the scheduler task. The device and adapter are resolved again from the registry; stale permissions or device references are not trusted. A fresh scheduler adopts the recorded logical time through the existing scheduler restore rules, while a non-fresh scheduler must have a compatible time base. Failed validation leaves the target scheduler unchanged.
 
 ## 7. Implemented versus deferred
 
@@ -99,7 +101,7 @@ Implemented:
 - deterministic test adapter and in-memory network bus;
 - scheduler-time waits, per-task quotas, storage ownership, and device checkpoint/restore;
 - guest-language device access through the `powerup` builtin module namespace, with `LOAD_ATTR` resolution and `CALL` dispatch through the `VmDeviceBridge`;
-- the NeoForge computer adapter (`dev.powerup.integration.neoforge.ComputerDeviceAdapter`), which exposes the `system`, `time`, `energy`, `storage`, wired `network`, and legacy attached `machine` domains of a real computer block entity through capability-checked host contexts, plus bounded server-tick execution of the owning scheduler task;
+- the NeoForge computer adapter (`dev.powerup.integration.neoforge.ComputerDeviceAdapter`), which exposes the `system`, `time`, `energy`, `storage`, synchronous `powerup.file`, wired `network`, and legacy attached `machine` domains of a real computer block entity through capability-checked host contexts, plus bounded server-tick execution of the owning scheduler task;
 - deterministic wired topology, scoped addresses, bounded typed packets, TTL/backpressure, discovery, and real-VM network integration;
 - bounded processor, sorter, and fabricator machines with persistent recovery, targeted machine authorization, and shared source/Blueprint VM execution;
 - adversarial tests for permissions, numeric values, host references, quotas, corruption, and restore transactions.
@@ -108,4 +110,5 @@ Deferred:
 
 - `import` statement syntax (the `powerup` builtin namespace replaces the need for imports in v1);
 - real robot, energy-network, sensor, storage-device, wireless, and non-wired communication-device implementations; item automation for machine inventories is also deferred;
+- binary file buffers and asynchronous file I/O; the Stage 10 `powerup.file` API is synchronous UTF-8 text only;
 - world access beyond the computer block entity, host filesystem/network access, threads, executors, asynchronous event queues, and device side-effect recovery.

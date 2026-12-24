@@ -1,6 +1,6 @@
 # Power Up! persistent storage and checkpoints
 
-> **Status:** implemented as a JDK-only persistence subsystem for verified PBC v1.0 modules, bounded persistent values, VM/scheduler/device checkpoint records, host-side device storage bindings, the M20 `BPG1` Blueprint graph format, and the M24 computer virtual filesystem. The file backend is a synchronous host/test backend rooted at a caller-controlled directory. NeoForge computer storage uses bounded in-memory/NBT persistence; asynchronous tick-budgeted I/O, real device side-effect recovery, and disk swapping remain deferred. See [the virtual filesystem and shell contract](virtual-filesystem.md).
+> **Status:** implemented as a JDK-only persistence subsystem for verified PBC v1.0 modules, bounded persistent values, VM/scheduler/device checkpoint records, host-side device storage bindings, the M20 `BPG1` Blueprint graph format, the M24 computer virtual filesystem, and the Stage 10 synchronous `powerup.file` text API. The file backend is a synchronous host/test backend rooted at a caller-controlled directory. NeoForge computer storage uses bounded in-memory/NBT persistence; asynchronous tick-budgeted I/O, binary guest buffers, real device side-effect recovery, and disk swapping remain deferred. See [the virtual filesystem and shell contract](virtual-filesystem.md).
 
 ## 1. Disk-first principles
 
@@ -24,9 +24,14 @@
 | Device checkpoints | `DeviceCheckpointCodec` and `DeviceCheckpointManager` implement versioned `DVCKPT1` records with stable IDs, capability IDs, usage counters, and opaque scheduler checkpoint bytes. |
 | Checkpoint storage | `CheckpointStore` stores opaque VM, scheduler, and device checkpoint records in the `checkpoint` namespace with size limits and restore delegation. |
 | Blueprint graphs | `BlueprintGraphCodec` implements the separate deterministic, bounded `BPG1` graph format with CRC checks and strict/editing validation paths; `BlueprintGraphRepository` stores records at `data/blueprint/<graphId>` with generation checks. |
-| Computer virtual filesystem | `ComputerFileSystem`, `VirtualPath`, and `VirtualEntry` implement isolated virtual directories/files over existing storage records; `/programs/*.pbc` reuse verified `ProgramRepository` records. |
+| Computer virtual filesystem | `ComputerFileSystem`, `VirtualPath`, and `VirtualEntry` implement isolated virtual directories/files over existing storage records; `/programs/*.pbc` reuse verified `ProgramRepository` records. New flat `v1` records coexist with legacy hierarchical records. |
+| Guest file API | `powerup.file` provides task-owned opaque handles, UTF-8 text read/write/seek/tell/flush/close, and confined directory/metadata operations through `StorageDeviceAdapter`. |
 | Native source files | M25 `.pys` files use the same VFS records and revision-checked writes; verified `.pbc` artifacts continue to use `ProgramRepository`. |
 | Replaceable OS images | M26 stores bounded SHA-256-checked package slots and an atomically replaced active descriptor below `/system/os`, separately from user data; see [the OS contract](operating-system.md). |
+
+New VFS records use a flat `v1` + Base64URL encoding of the complete virtual path when representable within the existing storage identifier bounds. This prevents nested directory records from colliding with host directories in `FileStorageBackend`. Legacy hierarchical records remain readable, listable, and updatable; updates reuse the existing record ID, and duplicate old/new representations are rejected as corrupt. `FileStorageBackend` also rejects symbolic-link path components and symlink entries during scans so a pre-positioned link cannot escape its storage root.
+
+The Stage 10 guest API maps each program's `/data` root to `data/programs/<programId>`. It checks projected per-program subtree usage against the adapter's device storage profile, while the backend independently enforces the whole-computer quota. Writes use the existing generation-checked atomic replacement protocol. The API is synchronous UTF-8 text only; it does not change PBC or checkpoint formats.
 
 No Java native serialization, reflection-based object-graph traversal, arbitrary class loading, or Java class-name restoration instructions are used.
 
@@ -75,4 +80,4 @@ A valid newer generation can be recovered from a temporary or backup record; inv
 
 The NeoForge computer integration implements `ComputerStorageBackend` (`dev.powerup.integration.neoforge`), an in-memory `StorageBackend` with generations, per-record and whole-store CRCs, quotas, pagination, and bounded versioned serialization (`PCDS`, version 1). Computer block entities persist programs, device data, checkpoints, and `BPG1` Blueprint graphs through this backend in block-entity NBT with size budgets; malformed or corrupted data is rejected instead of trusted. No host filesystem is used on the Minecraft tick path.
 
-The following remain deferred: background storage threads or executors, asynchronous host callbacks, real device/robot/network adapters, persistent device-operation records, automatic disk swapping, and cross-program capability grants. Host-side device contracts and the deterministic test adapter are implemented. The synchronous file backend is suitable for deterministic tests and host-driven use, not a claim of non-blocking Minecraft integration.
+The following remain deferred: background storage threads or executors, asynchronous host callbacks and asynchronous file I/O, binary guest buffers, real device/robot/network adapters, persistent device-operation records, automatic disk swapping, and cross-program capability grants. Host-side device contracts and the deterministic test adapter are implemented. The synchronous file backend is suitable for deterministic tests and host-driven use, not a claim of non-blocking Minecraft integration.

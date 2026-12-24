@@ -1,6 +1,6 @@
 # Power Up! security model
 
-> **Status:** the language front end, runtime value foundation, PBC codec/verifier, bounded VM, incremental sessions, cooperative scheduler, bounded managed heap, persistent storage, checkpoint/restore, host-side device capability layer, and guest-language device access through the `powerup` builtin namespace are implemented and JDK-only. NeoForge device adapters beyond the computer block entity remain deferred.
+> **Status:** the language front end, runtime value foundation, PBC codec/verifier, bounded VM, incremental sessions, cooperative scheduler, bounded managed heap, persistent storage, checkpoint/restore, host-side device capability layer, guest-language device access, and the Stage 10 synchronous confined `powerup.file` API are implemented and JDK-only. NeoForge device adapters beyond the computer block entity remain deferred.
 
 ## 1. Trust boundaries
 
@@ -29,7 +29,7 @@ The runtime must enforce these invariants:
 - Instruction, memory, storage, and device resource limits apply independently to programs and devices.
 - Hard instruction, memory, and security enforcement failures cannot be bypassed by catching exceptions.
 - Persistent data uses explicit versioned formats, never Java native object serialization.
-- Storage I/O is bounded and host-driven; future Minecraft tick integration must be asynchronous and must not block the tick-critical path.
+- Storage I/O is bounded and host-driven. Stage 10 file operations are synchronous and bounded; future asynchronous Minecraft tick integration must not block the tick-critical path.
 - In-game storage quotas are simulated device resources and do not automatically allocate equal host files or RAM buffers.
 - Recovery never blindly replays an in-flight or non-idempotent device side effect.
 
@@ -43,7 +43,7 @@ Invalid source or bytecode produces controlled diagnostics and is not executed. 
 
 Capabilities are default-deny and tied to a device profile. The implemented host-side `DeviceExecutionContext` validates program grants, per-device restrictions, device exposure, API versions, arguments, results, quotas, and operation costs at every call. Adapters are explicit host interfaces; no guest import or retained handle can bypass revocation. Guest values are deeply filtered so host references cannot cross the binding boundary.
 
-A future program-visible blocking operation must be mediated asynchronously and enter the scheduler's waiting state without blocking the Minecraft tick-critical thread or providing an unrestricted host I/O channel. The current scheduler supports only host-supplied logical deadlines; no guest blocking or device operation is exposed.
+A future program-visible blocking operation must be mediated asynchronously and enter the scheduler's waiting state without blocking the Minecraft tick-critical thread or providing an unrestricted host I/O channel. The current scheduler supports host-supplied logical deadlines and synchronous, bounded device operations. `powerup.file` is confined to each program's virtual `/data` subtree, requires `Capability.STORAGE`, uses opaque task-local handles, and never exposes host paths or Java file objects. Open handles block checkpoints and are closed on termination, release, revocation, and host shutdown.
 
 ## 5. Resource and failure safety
 
@@ -57,4 +57,4 @@ The sandbox is deterministic for a fixed initial state, event sequence, capabili
 
 ## 7. Required future security work
 
-The codec/verifier, bounded VM, incremental sessions, scheduler, managed heap, storage backend, persistent-data codec, and checkpoint/restore APIs have unit coverage for invalid PBC rejection, explicit unsupported-instruction/feature results, resource limits, closures, guest-exception isolation, `finally`, pending-state suspension, voluntary `YIELD`, deterministic scheduling, logical deadlines, cancellation, task isolation, cyclic graphs, root retention, bounded collection, canonical codec round trips, malformed storage records, atomic recovery, checkpoint corruption, and module/profile compatibility. Host-side capability-denial and binding tests are implemented. Guest import allow-listing, real adapter audits, asynchronous I/O bounds, and recovery without duplicate device side effects remain deferred because guest binding, device adapters, and asynchronous storage are not implemented.
+The codec/verifier, bounded VM, incremental sessions, scheduler, managed heap, storage backend, persistent-data codec, and checkpoint/restore APIs have unit coverage for invalid PBC rejection, explicit unsupported-instruction/feature results, resource limits, closures, guest-exception isolation, `finally`, pending-state suspension, voluntary `YIELD`, deterministic scheduling, logical deadlines, cancellation, task isolation, cyclic graphs, root retention, bounded collection, canonical codec round trips, malformed storage records, atomic recovery, checkpoint corruption, and module/profile compatibility. Host-side capability-denial and binding tests are implemented. Real adapter audits beyond the computer/test adapters, asynchronous I/O bounds, binary file buffers, and recovery without duplicate device side effects remain deferred. Guest file path, capability, quota, symlink, generation-conflict, lifecycle, and failure-injection behavior is covered by the runtime tests.

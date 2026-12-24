@@ -19,6 +19,7 @@ import dev.powerup.runtime.device.WirelessNetworkDeviceSupport;
 import dev.powerup.runtime.device.NetworkDeviceAdapter;
 import dev.powerup.runtime.device.SensorDeviceAdapter;
 import dev.powerup.runtime.device.StorageDeviceAdapter;
+import dev.powerup.runtime.device.StorageDeviceSupport;
 import dev.powerup.runtime.device.WiredNetworkDeviceSupport;
 import dev.powerup.runtime.device.SystemDeviceAdapter;
 import dev.powerup.runtime.device.TimeDeviceAdapter;
@@ -245,6 +246,57 @@ public final class ComputerDeviceAdapter implements SystemDeviceAdapter, TimeDev
         } catch (IllegalArgumentException error) {
             return invalid("DEVICE_STORAGE_KEY", "Invalid storage prefix");
         }
+    }
+
+    @Override
+    public DeviceOperationResult fileRead(DeviceCall call) {
+        return StorageDeviceSupport.read(computer.fileSystem(), call);
+    }
+
+    @Override
+    public DeviceOperationResult fileWrite(DeviceCall call) {
+        return StorageDeviceSupport.write(computer.fileSystem(), call, computer.hardware().storageCapacityBytes());
+    }
+
+    @Override
+    public DeviceOperationResult fileWriteRevised(DeviceCall call) {
+        return StorageDeviceSupport.writeRevised(computer.fileSystem(), call,
+                computer.hardware().storageCapacityBytes());
+    }
+
+    @Override
+    public DeviceOperationResult fileExists(DeviceCall call) {
+        return StorageDeviceSupport.exists(computer.fileSystem(), call);
+    }
+
+    @Override
+    public DeviceOperationResult fileList(DeviceCall call) {
+        return StorageDeviceSupport.list(computer.fileSystem(), call);
+    }
+
+    @Override
+    public DeviceOperationResult fileMkdir(DeviceCall call) {
+        return StorageDeviceSupport.mkdir(computer.fileSystem(), call, computer.hardware().storageCapacityBytes());
+    }
+
+    @Override
+    public DeviceOperationResult fileRemove(DeviceCall call) {
+        return StorageDeviceSupport.remove(computer.fileSystem(), call);
+    }
+
+    @Override
+    public DeviceOperationResult fileRemoveDirectory(DeviceCall call) {
+        return StorageDeviceSupport.removeDirectory(computer.fileSystem(), call);
+    }
+
+    @Override
+    public DeviceOperationResult fileRename(DeviceCall call) {
+        return StorageDeviceSupport.rename(computer.fileSystem(), call, computer.hardware().storageCapacityBytes());
+    }
+
+    @Override
+    public DeviceOperationResult fileStat(DeviceCall call) {
+        return StorageDeviceSupport.stat(computer.fileSystem(), call);
     }
 
     @Override
