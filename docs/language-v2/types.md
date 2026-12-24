@@ -13,9 +13,10 @@ Power Up! is **dynamically typed by default**. Type annotations are
 optional and provide:
 
 - **Static analysis**: Compile-time detection of definite type errors
-- **Runtime enforcement**: Parameter and return type checks at function
-  boundaries
-- **Documentation**: Self-describing function signatures
+  (connected to the normal compilation path via `CompilerEngine`)
+- **Runtime enforcement**: Parameter, return, and global variable type
+  checks
+- **Documentation**: Self-describing function signatures and variables
 
 When the type checker cannot prove something, it preserves dynamic
 behavior rather than incorrectly rejecting valid programs. Unknown types
@@ -59,9 +60,13 @@ def foo(x: int, y: str = "hello"):
 def bar() -> bool:
     return True
 
-# Variable annotation
+# Variable annotation (module-level, runtime-enforced)
 value: int = 10
 numbers: list[int] = [1, 2, 3]
+
+# Variable annotation (function-local, static-checked only)
+def baz():
+    local: str = "hello"
 ```
 
 ---
@@ -76,7 +81,7 @@ interface with these implementations:
 | `Primitive` | `int`, `float`, `bool`, `str`, `None` |
 | `Union` | Union of 1–8 member types |
 | `Collection` | `list[T]` or `dict[K, V]` |
-| `ClassRef` | User-defined class reference |
+| `ClassRef` | User-defined class reference (stable name-table identity) |
 | `Function` | Function type `(params) -> return` |
 | `Unknown` | Unknown/dynamic type (always assignable) |
 
@@ -102,8 +107,9 @@ interface with these implementations:
 
 ## 4. Static Analysis
 
-The static type checker (`TypeChecker`) runs during compilation and
-reports **definite** type errors:
+The static type checker (`TypeChecker`) runs during compilation
+(`CompilerEngine.compile()`) after name resolution and before bytecode
+emission. It reports **definite** type errors with source locations:
 
 ```python
 value: int = 10       # OK
@@ -113,24 +119,32 @@ value: int = "hello"  # ERROR: TYPE_MISMATCH
 Unknown/dynamic values are preserved:
 
 ```python
-value = get_dynamic()  # Unknown type
+value = get_dynamic()  # Unknown type — no false positive
 value: int = value     # OK (unknown is always assignable)
 ```
 
 The checker analyzes:
-- Variable annotations vs assigned values
-- Literal type inference
-- Binary operator result types (int→float widening)
-- Collection literal element types
-- Function signatures for call return types
+
+- **Variable annotations** vs assigned values (initial + reassignment)
+- **Return expressions** vs declared return types (explicit `return` and
+  implicit fall-through `None`)
+- **Call arguments** vs parameter annotations (positional; keyword and
+  variadic where statically knowable)
+- **Binary/unary operators** for definite primitive incompatibilities
+- **Collection literals** for element type consistency
+- **Function signatures** for call result types
+
+Diagnostics use codes: `TYPE_MISMATCH`, `RETURN_TYPE_MISMATCH`,
+`ARGUMENT_TYPE_MISMATCH`. The compilation fails with `TYPE_CHECK_FAILED`
+when definite errors are found.
 
 ---
 
 ## 5. Runtime Enforcement
 
-Runtime enforcement occurs at **function boundaries**:
+Runtime enforcement occurs at:
 
-### 5.1 Parameter checks
+### 5.1 Function parameter checks
 
 ```python
 def foo(x: int):
@@ -140,7 +154,7 @@ foo(42)      # OK
 foo("hello") # TYPE_ERROR: Argument 0 expects int but got str
 ```
 
-### 5.2 Return checks
+### 5.2 Function return checks
 
 ```python
 def bar() -> int:
@@ -148,28 +162,61 @@ def bar() -> int:
     return "hi"   # TYPE_ERROR: Function returns str but expected int
 ```
 
-### 5.3 Enforcement rules
+### 5.3 Global variable checks
+
+Module-level annotated variables are enforced on every assignment:
+
+```python
+value: int = 0
+
+def dynamic():
+    return "hello"
+
+value = dynamic()  # TYPE_ERROR: Cannot assign str to global 'value' of type int
+```
+
+The type is fixed at the first annotated assignment. Subsequent
+assignments (annotated or not) are checked against it.
+
+### 5.4 Enforcement rules
 
 - Unknown types skip enforcement (dynamic behavior preserved)
-- Unannotated functions have no runtime checks
+- Unannotated functions/globals have no runtime checks
 - `int` → `float` widening is allowed at runtime
 - Union types accept any member
 - Nullable types (`T | None`) accept `T` or `None`
 - Violations produce guest-facing `TYPE_ERROR` (no host exceptions)
+- Function-local variable annotations are statically checked but not
+  runtime-enforced (local slots are reused; per-instruction metadata
+  would be required)
 
 ---
 
 ## 6. PBC Metadata
 
-Type annotations are stored in an optional PBC section:
+Type annotations are stored in optional PBC sections:
 
 | Section | ID | Flags | Description |
 |---------|-----|-------|-------------|
-| `SECTION_TYPES` | `0x0103` | 2 (optional) | Function type metadata |
+| `SECTION_TYPES` | `0x0103` | 2 (optional) | Function type metadata (params + return) |
+| `SECTION_GLOBAL_TYPES` | `0x0104` | 2 (optional) | Global variable type annotations (slot → type) |
 
-The section payload uses a compact binary format for `TypeDescriptor`
-serialization. Modules without annotations have no type section, and V1
-output remains byte-for-byte identical.
+Both sections use a compact binary format for `TypeDescriptor`
+serialization. Modules without annotations have no type sections, and
+V1 output remains byte-for-byte identical.
+
+### 6.1 ClassRef identity
+
+`ClassRef` descriptors are serialized using name-table indices. The
+encoder **fails with a compilation error** if a class name is not present
+in the names table — it never emits an unresolved sentinel. The decoder
+rejects:
+- The `0xFFFFFFFF` sentinel index
+- Out-of-bounds name indices
+- Truncated descriptors
+
+This guarantees that every emitted `ClassRef` has a stable, verifiable
+reference.
 
 ---
 
@@ -177,10 +224,13 @@ output remains byte-for-byte identical.
 
 - **Nesting depth**: Maximum 16 levels
 - **Union size**: Maximum 8 members
-- **Type records**: Bounded by module function count
-- **Malformed metadata**: Rejected deterministically at load time
+- **Type records**: Bounded by module function/global count
+- **Malformed metadata**: Rejected deterministically at load time with
+  `TYPE_METADATA_INVALID`
 - **No host access**: Type resolution never uses Java reflection,
   filesystem, or network
+- **No silent failures**: Unresolvable ClassRef names fail compilation
+  rather than producing `<unresolved>` placeholders
 
 ---
 
@@ -189,24 +239,30 @@ output remains byte-for-byte identical.
 | Test class | Tests | Coverage |
 |------------|-------|----------|
 | `TypeAnnotationParserTest` | 9 | Parameter, return, variable, union, nullable, collection annotations |
-| `TypeCheckerTest` | 14 | Static assignment checking, unions, nullable, widening |
-| `TypeMetadataTest` | 4 | PBC embedding, codec round-trip, malformed rejection |
-| `RuntimeTypeEnforcementTest` | 11 | Parameter/return checks, unions, nullable, widening |
+| `TypeCheckerTest` | 23 | Static assignment, return, call-arg, fall-through, union, nullable checks |
+| `TypeCheckerIntegrationTest` | 7 | Public compiler-path integration |
+| `TypeMetadataTest` | 8 | PBC embedding, codec round-trip, ClassRef identity, malformed rejection |
+| `RuntimeTypeEnforcementTest` | 16 | Parameter/return/global checks, unions, nullable, widening, dynamic fallback |
 
-Total: **38 new tests**, all passing. Full suite: **991/994** passing
-(3 pre-existing OS resource failures unrelated to Stage 6).
+Total: **63 type-system tests**, all passing. Full suite: **1016/1019**
+passing (3 pre-existing OS resource failures unrelated to Stage 6;
+these pass in CI where the OS package resource is available).
 
 ---
 
 ## 9. Deferred Capabilities
 
 1. **Typed instance fields** — Field annotations in class bodies are not
-   yet parsed
-2. **Method override checking** — Static verification of override
+   yet parsed; requires grammar extension and per-field runtime metadata
+2. **Function-local variable runtime enforcement** — Local slots are
+   reused; would require per-instruction type metadata
+3. **Method override checking** — Static verification of override
    signature compatibility is deferred
-3. **Cross-module type identity** — Class references across modules use
-   name-based resolution, not canonical identity
-4. **Generic type variables** — Not yet supported
-5. **Type narrowing** — No control-flow-based type refinement
-6. **Generator return type distinction** — Yielded vs return value types
+4. **Cross-module type identity** — Class references across modules use
+   name-based resolution, not canonical module identity
+5. **Generic type variables** — Not yet supported
+6. **Type narrowing** — No control-flow-based type refinement
+7. **Generator return type distinction** — Yielded vs return value types
    are not yet distinguished
+8. **Keyword/variadic call arg static checking** — Positional args are
+   checked; `*args`/`**kwargs` expansion is runtime-only

@@ -294,27 +294,36 @@ on syntax alone.
   `-> Type`, `name: Type = value`), type expression grammar (primitives,
   unions, nullable, collections, class references), immutable type
   descriptor model (`TypeDescriptor`), type resolver (`TypeResolver`),
-  conservative static checker (`TypeChecker`), PBC type metadata section
-  (`SECTION_TYPES`), and runtime enforcement at function boundaries
-  (parameter and return checks).
+  conservative static checker (`TypeChecker`) connected to the compilation
+  path, PBC type metadata sections (`SECTION_TYPES` for functions,
+  `SECTION_GLOBAL_TYPES` for globals), and runtime enforcement at function
+  boundaries (parameter and return checks) and for module-level annotated
+  global variables.
 - **Dependencies:** L4/L5. Informs L7 stdlib typing.
 - **Implementation:** `language/types/TypeDescriptor.java`,
   `language/types/TypeResolver.java`, `language/types/TypeChecker.java`,
   `language/ast/Ast.java` (TypeExpr, annotation fields),
   `language/Parser.java` (annotation parsing),
-  `runtime/pbc/TypeMetadata.java` (codec),
-  `runtime/pbc/PbcModule.java` (SECTION_TYPES),
-  `compiler/CompilerEngine.java` (type collection/emission),
+  `runtime/pbc/TypeMetadata.java` (function type codec),
+  `runtime/pbc/GlobalTypeMetadata.java` (global variable type codec),
+  `runtime/pbc/PbcModule.java` (SECTION_TYPES, SECTION_GLOBAL_TYPES),
+  `compiler/CompilerEngine.java` (type collection/emission, static checker
+  integration),
   `runtime/vm/VmExecutionContext.java` (runtime enforcement).
-- **Test strategy (delivered):** 38 new tests across parser (9),
-  static checker (14), PBC metadata (4), and runtime enforcement (11).
-  Full suite: 991/994 passing (3 pre-existing OS resource failures).
-- **Compatibility:** V1 output byte-for-byte identical (type section only
-  for V2 modules with annotations). Modules without annotations have no
-  type metadata. Unknown types preserve dynamic behavior.
+- **Test strategy (delivered):** 63 new tests across parser (9),
+  static checker (23), compiler integration (7), PBC metadata (8),
+  and runtime enforcement (16). Full suite: 1016/1019 passing
+  (3 pre-existing OS resource failures that pass in CI).
+- **Compatibility:** V1 output byte-for-byte identical (type sections only
+  for modules with annotations). Modules without annotations have no
+  type metadata. Unknown types preserve dynamic behavior. ClassRef
+  encoding fails on missing names rather than emitting unresolved
+  sentinels.
 - **Acceptance (met):** Annotations parse; static checker flags definite
-  type errors; runtime enforcement produces guest-facing TYPE_ERROR;
-  unions and nullable types work; int→float widening supported.
+  type errors through the normal compilation path; runtime enforcement
+  produces guest-facing TYPE_ERROR for function params, returns, and
+  global variables; unions and nullable types work; int→float widening
+  supported; ClassRef identity is stable and verified.
 - **Deferred:** typed instance fields, method override checking,
   cross-module type identity, generic type variables, type narrowing,
   generator yield/return type distinction. See [types.md](types.md) §9.

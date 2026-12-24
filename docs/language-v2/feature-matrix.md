@@ -248,11 +248,21 @@ gap is called out explicitly.
 - `@` is lexed (`AT`) but rejected by the parser; no decorator AST or semantics.
 - **Evidence:** `language/TokenType.java` (`AT`), `language/Parser.java`.
 
-### 2.17 Type annotations — **MISSING**
+### 2.17 Type annotations — **IMPLEMENTED (Stage 6)**
 
-- `->` is lexed (`ARROW`) but there is no annotation syntax, no type checker,
-  and no static analysis stage. The language is dynamically typed today.
-- **Evidence:** `language/TokenType.java` (`ARROW`), `language/Parser.java`.
+- Optional type annotations: parameters, return types, variable declarations
+- Static type checker connected to the compilation path (`CompilerEngine`)
+- Runtime enforcement at function boundaries (params, returns) and for
+  module-level annotated globals
+- Union types (`A | B`), nullable types (`T | None`), collections
+  (`list[T]`, `dict[K, V]`), class references
+- PBC optional sections: `SECTION_TYPES` (0x0103) for function types,
+  `SECTION_GLOBAL_TYPES` (0x0104) for global variable types
+- Dynamic-by-default: unannotated code has no runtime overhead
+- **Evidence:** `language/types/TypeChecker.java`, `language/types/TypeDescriptor.java`,
+  `runtime/pbc/TypeMetadata.java`, `runtime/pbc/GlobalTypeMetadata.java`,
+  `runtime/vm/VmExecutionContext.java` (validateArgumentTypes, validateReturnType,
+  storeGlobal type check)
 
 ### 2.18 Generics — **MISSING**
 
@@ -337,10 +347,10 @@ implementation and advanced function source binding.*
 
 | Classification | Count | Features |
 |---|---|---|
-| IMPLEMENTED | 10 | Conditions; Loops; Functions (approved subset); Recursion; Exceptions (supported subset); Closures; Classes (approved subset); Single inheritance; Collections (list + dict); Serialization (format level) |
+| IMPLEMENTED | 11 | Conditions; Loops; Functions (approved subset); Recursion; Exceptions (supported subset); Closures; Classes (approved subset); Single inheritance; Collections (list + dict); Serialization (format level); Type annotations (Stage 6) |
 | PARTIAL | 9 | Variables/constants; Expressions; Iteration (generators remain partial); Modules (device namespace only); Async/await (host scheduler only); File I/O; Standard library; Debugging; Generators |
 | SPECIFICATION ONLY | 1 | User module system (format records exist; no loader) |
-| MISSING | 6 | Slicing; Decorators; Type annotations; Generics; Pattern matching; Async/await language surface |
+| MISSING | 5 | Slicing; Decorators; Generics; Pattern matching; Async/await language surface |
 
 > The per-feature notes in §2 are authoritative. Classes and single inheritance
 > are implemented only for the approved Stage 4 subset; deferred capabilities
