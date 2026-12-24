@@ -57,6 +57,12 @@ public final class TypeResolver {
         if (name.equals("float")) {
             return TypeDescriptor.floatType();
         }
+        int lastDot = name.lastIndexOf('.');
+        if (lastDot > 0 && lastDot < name.length() - 1) {
+            String moduleName = name.substring(0, lastDot);
+            String className = name.substring(lastDot + 1);
+            return new TypeDescriptor.ClassRef(className, Optional.of(moduleName));
+        }
         return new TypeDescriptor.ClassRef(name, Optional.empty());
     }
 

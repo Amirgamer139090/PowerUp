@@ -10,8 +10,13 @@ import dev.powerup.language.Lexer;
 import dev.powerup.language.LexerResult;
 import dev.powerup.language.ParseResult;
 import dev.powerup.language.Parser;
+import dev.powerup.language.ast.Ast.Assignment;
+import dev.powerup.language.ast.Ast.Program;
 import dev.powerup.language.types.TypeDescriptor;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class TypeMetadataTest {
@@ -137,6 +142,81 @@ class TypeMetadataTest {
             assertTrue(false, "Expected exception for malformed metadata");
         } catch (IllegalArgumentException expected) {
         }
+    }
+
+    @Test
+    void moduleQualifiedClassRefRoundTripsThroughCodec() {
+        // Build a names table with module and class names
+        List<PbcModule.Text> names = new ArrayList<>();
+        names.add(new PbcModule.Text("entities".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        names.add(new PbcModule.Text("Player".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        
+        TypeDescriptor.ClassRef original = new TypeDescriptor.ClassRef("Player",
+                java.util.Optional.of("entities"));
+        Map<Integer, TypeDescriptor> types = new HashMap<>();
+        types.put(0, original);
+        
+        byte[] encoded = GlobalTypeMetadata.encode(types, names);
+        Map<Integer, TypeDescriptor> decoded = GlobalTypeMetadata.decode(encoded, names);
+        TypeDescriptor result = decoded.get(0);
+        
+        assertTrue(result instanceof TypeDescriptor.ClassRef);
+        TypeDescriptor.ClassRef cr = (TypeDescriptor.ClassRef) result;
+        assertEquals("Player", cr.className());
+        assertTrue(cr.moduleName().isPresent());
+        assertEquals("entities", cr.moduleName().orElseThrow());
+        assertEquals("entities.Player", cr.displayName());
+    }
+
+    @Test
+    void sameNamedClassesFromDifferentModulesAreDistinct() {
+        TypeDescriptor.ClassRef entitiesPlayer = new TypeDescriptor.ClassRef("Player",
+                java.util.Optional.of("entities"));
+        TypeDescriptor.ClassRef enemiesPlayer = new TypeDescriptor.ClassRef("Player",
+                java.util.Optional.of("enemies"));
+        TypeDescriptor.ClassRef localPlayer = new TypeDescriptor.ClassRef("Player");
+        
+        assertFalse(entitiesPlayer.equals(enemiesPlayer));
+        assertFalse(entitiesPlayer.equals(localPlayer));
+        assertFalse(entitiesPlayer.isAssignableFrom(enemiesPlayer));
+        assertTrue(entitiesPlayer.isAssignableFrom(
+                new TypeDescriptor.ClassRef("Player", java.util.Optional.of("entities"))));
+    }
+
+    @Test
+    void dottedTypeAnnotationParsesAndResolves() {
+        LexerResult lexed = Lexer.lex("value: entities.Player = None\n");
+        assertFalse(lexed.hasErrors(), lexed.diagnostics().toString());
+        ParseResult parsed = Parser.parse(lexed.tokens());
+        assertFalse(parsed.hasErrors(), parsed.diagnostics().toString());
+        Program program = parsed.program();
+        Assignment assignment = (Assignment) program.statements().get(0);
+        assertTrue(assignment.annotation().isPresent());
+        var resolved = dev.powerup.language.types.TypeResolver.resolve(
+                assignment.annotation().orElseThrow());
+        assertTrue(resolved.descriptor() instanceof TypeDescriptor.ClassRef);
+        TypeDescriptor.ClassRef cr = (TypeDescriptor.ClassRef) resolved.descriptor();
+        assertEquals("Player", cr.className());
+        assertEquals("entities", cr.moduleName().orElseThrow());
+    }
+
+    @Test
+    void importedClassRefResolvesToDefiningModule() {
+        PbcModule module = compile(
+                "from entities import Player\ndef make():\n    return Player()\nvalue: Player = make()\n");
+        byte[] payload = module.optionalSectionPayloads().get(PbcModule.SECTION_GLOBAL_TYPES);
+        assertTrue(payload != null, "Expected global types section");
+        Map<Integer, TypeDescriptor> decoded = GlobalTypeMetadata.decode(payload, module.names());
+        boolean foundModuleQualified = false;
+        for (TypeDescriptor d : decoded.values()) {
+            if (d instanceof TypeDescriptor.ClassRef cr && cr.moduleName().isPresent()
+                    && cr.moduleName().orElseThrow().equals("entities")
+                    && cr.className().equals("Player")) {
+                foundModuleQualified = true;
+            }
+        }
+        assertTrue(foundModuleQualified,
+                "Expected module-qualified ClassRef for imported Player");
     }
 
     private static PbcModule compile(String source) {

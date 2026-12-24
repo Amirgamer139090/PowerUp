@@ -371,8 +371,13 @@ public final class Parser {
             return new TypeExpr("None", noneToken.location());
         }
         Token typeToken = expect(TokenType.IDENTIFIER, "EXPECTED_IDENTIFIER", "Expected a type name.");
-        Name name = new Name(typeToken.lexeme(), typeToken.location());
-        String typeName = name.name();
+        StringBuilder typeNameBuilder = new StringBuilder(typeToken.lexeme());
+        while (match(TokenType.DOT)) {
+            Token partToken = expect(TokenType.IDENTIFIER, "EXPECTED_IDENTIFIER",
+                    "Expected identifier after '.' in type name.");
+            typeNameBuilder.append('.').append(partToken.lexeme());
+        }
+        String typeName = typeNameBuilder.toString();
         if (match(TokenType.LBRACKET)) {
             List<TypeExpr> args = new ArrayList<>();
             do {
@@ -380,13 +385,13 @@ public final class Parser {
             } while (match(TokenType.COMMA));
             expect(TokenType.RBRACKET, "EXPECTED_RBRACKET", "Expected ']' after type arguments.");
             return switch (typeName) {
-                case "list" -> new TypeExpr(TypeExpr.TypeExprKind.LIST, "list", args, name.location());
-                case "dict" -> new TypeExpr(TypeExpr.TypeExprKind.DICT, "dict", args, name.location());
+                case "list" -> new TypeExpr(TypeExpr.TypeExprKind.LIST, "list", args, typeToken.location());
+                case "dict" -> new TypeExpr(TypeExpr.TypeExprKind.DICT, "dict", args, typeToken.location());
                 default -> throw fail(typeToken, "UNKNOWN_TYPE_CONSTRUCTOR",
                         "Unknown type constructor '" + typeName + "'.");
             };
         }
-        return new TypeExpr(typeName, name.location());
+        return new TypeExpr(typeName, typeToken.location());
     }
 
     private ClassDefinition parseClassDefinition() {

@@ -411,8 +411,10 @@ final class CompilerEngine {
             for (Optional<TypeExpr> ann : func.parameterAnnotations()) {
                 if (ann.isPresent()) {
                     var result = dev.powerup.language.types.TypeResolver.resolve(ann.orElseThrow());
-                    paramTypes.add(result.descriptor());
-                    collectClassRefNames(result.descriptor());
+                    dev.powerup.language.types.TypeDescriptor resolved = resolveTypeWithImports(
+                            result.descriptor());
+                    paramTypes.add(resolved);
+                    collectClassRefNames(resolved);
                 } else {
                     paramTypes.add(dev.powerup.language.types.TypeDescriptor.unknown());
                 }
@@ -422,8 +424,10 @@ final class CompilerEngine {
             if (func.returnAnnotation().isPresent()) {
                 var r = dev.powerup.language.types.TypeResolver.resolve(
                         func.returnAnnotation().orElseThrow());
-                collectClassRefNames(r.descriptor());
-                returnType = r.descriptor();
+                dev.powerup.language.types.TypeDescriptor resolvedReturn = resolveTypeWithImports(
+                        r.descriptor());
+                collectClassRefNames(resolvedReturn);
+                returnType = resolvedReturn;
             }
             typeRecords.add(new dev.powerup.runtime.pbc.TypeMetadata.FunctionTypes(
                     plan.functionId, paramTypes, returnType, true));
@@ -443,7 +447,8 @@ final class CompilerEngine {
                 }
                 var resolved = dev.powerup.language.types.TypeResolver.resolve(
                         assignment.annotation().orElseThrow());
-                dev.powerup.language.types.TypeDescriptor descriptor = resolved.descriptor();
+                dev.powerup.language.types.TypeDescriptor descriptor = resolveTypeWithImports(
+                        resolved.descriptor());
                 if (descriptor.isUnknown()) {
                     continue;
                 }
@@ -470,7 +475,8 @@ final class CompilerEngine {
                     if (field.annotation().isPresent()) {
                         var resolved = dev.powerup.language.types.TypeResolver.resolve(
                                 field.annotation().orElseThrow());
-                        dev.powerup.language.types.TypeDescriptor descriptor = resolved.descriptor();
+                        dev.powerup.language.types.TypeDescriptor descriptor = resolveTypeWithImports(
+                                resolved.descriptor());
                         if (!descriptor.isUnknown()) {
                             collectClassRefNames(descriptor);
                             fieldTypeRecords.put(
@@ -484,7 +490,8 @@ final class CompilerEngine {
                     if (attribute.annotation().isPresent()) {
                         var resolved = dev.powerup.language.types.TypeResolver.resolve(
                                 attribute.annotation().orElseThrow());
-                        dev.powerup.language.types.TypeDescriptor descriptor = resolved.descriptor();
+                        dev.powerup.language.types.TypeDescriptor descriptor = resolveTypeWithImports(
+                                resolved.descriptor());
                         if (!descriptor.isUnknown()) {
                             collectClassRefNames(descriptor);
                             fieldTypeRecords.put(
@@ -500,9 +507,38 @@ final class CompilerEngine {
         }
     }
 
+    private dev.powerup.language.types.TypeDescriptor resolveTypeWithImports(
+            dev.powerup.language.types.TypeDescriptor descriptor) {
+        if (descriptor instanceof dev.powerup.language.types.TypeDescriptor.ClassRef cr
+                && cr.moduleName().isEmpty()) {
+            String sourceModule = importedNameToModule.get(cr.className());
+            if (sourceModule != null) {
+                return new dev.powerup.language.types.TypeDescriptor.ClassRef(
+                        cr.className(), Optional.of(sourceModule));
+            }
+        } else if (descriptor instanceof dev.powerup.language.types.TypeDescriptor.Union union) {
+            List<dev.powerup.language.types.TypeDescriptor> resolvedMembers = new ArrayList<>();
+            for (dev.powerup.language.types.TypeDescriptor member : union.members()) {
+                resolvedMembers.add(resolveTypeWithImports(member));
+            }
+            return new dev.powerup.language.types.TypeDescriptor.Union(resolvedMembers);
+        } else if (descriptor instanceof dev.powerup.language.types.TypeDescriptor.Collection collection) {
+            List<dev.powerup.language.types.TypeDescriptor> resolvedElements = new ArrayList<>();
+            for (dev.powerup.language.types.TypeDescriptor element : collection.elementTypes()) {
+                resolvedElements.add(resolveTypeWithImports(element));
+            }
+            return new dev.powerup.language.types.TypeDescriptor.Collection(
+                    collection.kind(), resolvedElements);
+        }
+        return descriptor;
+    }
+
     private void collectClassRefNames(dev.powerup.language.types.TypeDescriptor type)
             throws CompilationException {
         if (type instanceof dev.powerup.language.types.TypeDescriptor.ClassRef cr) {
+            if (cr.moduleName().isPresent()) {
+                tables.addName(cr.moduleName().orElseThrow(), program.location());
+            }
             tables.addName(cr.displayName(), program.location());
             tables.addName(cr.className(), program.location());
         } else if (type instanceof dev.powerup.language.types.TypeDescriptor.Union union) {
@@ -1041,7 +1077,8 @@ final class CompilerEngine {
                     if (assignment.annotation().isPresent()) {
                         var resolved = dev.powerup.language.types.TypeResolver.resolve(
                                 assignment.annotation().orElseThrow());
-                        dev.powerup.language.types.TypeDescriptor descriptor = resolved.descriptor();
+                        dev.powerup.language.types.TypeDescriptor descriptor = resolveTypeWithImports(
+                                resolved.descriptor());
                         if (!descriptor.isUnknown()) {
                             typedLocals.put(assignment.target().name(), descriptor);
                             storeType = descriptor;

@@ -107,9 +107,15 @@ public final class TypeMetadata {
                 writeTypeDescriptor(out, element, names);
             }
         } else if (type instanceof TypeDescriptor.ClassRef cr) {
-            out.write(3);
-            int nameIndex = findNameIndex(cr, names);
-            writeU32(out, nameIndex);
+            if (cr.moduleName().isPresent()) {
+                out.write(6);
+                writeU32(out, findNameIndexString(cr.moduleName().orElseThrow(), names));
+                writeU32(out, findNameIndexString(cr.className(), names));
+            } else {
+                out.write(3);
+                int nameIndex = findNameIndex(cr, names);
+                writeU32(out, nameIndex);
+            }
         } else if (type instanceof TypeDescriptor.Function f) {
             out.write(4);
             writeU32(out, f.parameterTypes().size());
@@ -132,6 +138,17 @@ public final class TypeMetadata {
         }
         throw new IllegalArgumentException(
                 "Class name '" + fullName + "' is not present in the PBC names table");
+    }
+
+    private static int findNameIndexString(String name, List<PbcModule.Text> names) {
+        for (int i = 0; i < names.size(); i++) {
+            String existing = new String(names.get(i).utf8(), StandardCharsets.UTF_8);
+            if (existing.equals(name)) {
+                return i;
+            }
+        }
+        throw new IllegalArgumentException(
+                "Name '" + name + "' is not present in the PBC names table");
     }
 
     static TypeDescriptor readTypeDescriptor(byte[] data, int[] pos, List<PbcModule.Text> names) {
@@ -184,6 +201,23 @@ public final class TypeMetadata {
                 }
                 String className = new String(names.get((int) nameIndex).utf8(), StandardCharsets.UTF_8);
                 yield new TypeDescriptor.ClassRef(className);
+            }
+            case 6 -> {
+                long moduleIndex = readU32(data, pos);
+                long classIndex = readU32(data, pos);
+                if (moduleIndex == 0xFFFFFFFFL || classIndex == 0xFFFFFFFFL) {
+                    throw new IllegalArgumentException(
+                            "Module-qualified ClassRef contains unresolved name index sentinel");
+                }
+                if (moduleIndex >= names.size() || classIndex >= names.size()) {
+                    throw new IllegalArgumentException(
+                            "Module-qualified ClassRef name index out of bounds");
+                }
+                String moduleName = new String(names.get((int) moduleIndex).utf8(),
+                        StandardCharsets.UTF_8);
+                String className = new String(names.get((int) classIndex).utf8(),
+                        StandardCharsets.UTF_8);
+                yield new TypeDescriptor.ClassRef(className, Optional.of(moduleName));
             }
             case 4 -> {
                 long paramCount = readU32(data, pos);
