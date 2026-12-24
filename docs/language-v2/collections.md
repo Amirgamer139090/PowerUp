@@ -27,6 +27,8 @@ Supported operations:
 | Index/key write | `container[key] = value` | `SET_ITEM` |
 | Length | `len(container)` | builtin `len` |
 | Iteration | `for x in container:` | `GET_ITER` / `FOR_ITER` |
+| List comprehension | `[e for x in iterable ...]` | synthetic function + `GET_ITER` / `FOR_ITER` + `APPEND_LIST` |
+| Dict comprehension | `{k: v for x in iterable ...}` | synthetic function + `GET_ITER` / `FOR_ITER` + `SET_ITEM` |
 
 Empty collections (`[]`, `{}`) and trailing commas (`[1, 2,]`) are supported.
 
@@ -122,6 +124,33 @@ Iterators are **fail-fast** about *structural* changes:
   ("Dictionary changed structurally during iteration"), which is
   guest-catchable. Replacing an existing key's value does not invalidate.
 
+### 4.2 Comprehensions
+
+List and dictionary comprehensions support multiple `for` clauses and multiple
+`if` filters:
+
+```python
+squares = [x * x for x in range(10)]
+evens = [x for x in range(20) if x % 2 == 0]
+values = [x + y for x in range(3) for y in range(4)]
+mapping = {x: x * x for x in range(10)}
+pairs_mapping = {key: value for key, value in pairs}
+```
+
+Clauses and filters execute from left to right, with each later clause nested
+inside the preceding clause. The outermost iterable is evaluated once in the
+enclosing scope. All remaining evaluation occurs in an isolated synthetic
+function scope, so comprehension targets do not leak into the enclosing scope
+and closures retain the bindings they reference. Targets use the existing flat,
+nested, parenthesized, and starred unpacking patterns.
+
+List results grow through `APPEND_LIST`; dictionary results use `SET_ITEM`, so
+duplicate keys retain the first insertion position and the last value. Invalid
+iterables, invalid keys, and element/filter evaluation errors propagate through
+the normal guest exception path. Result growth and iterator consumption use the
+same instruction, collection-element, memory, and GC limits as ordinary loops
+and collections.
+
 ---
 
 ## 5. Errors (guest-catchable)
@@ -151,7 +180,8 @@ All of these are ordinary guest exceptions and can be caught with
   collection growth.
 - **Memory budget:** all collection allocation is charged to the VM's logical
   memory budget (`ResourceAccounting`); exceeding it raises
-  `MEMORY_LIMIT_EXCEEDED`. Collection operations never bypass the budget.
+  `MEMORY_LIMIT_EXCEEDED`. Collection operations, including comprehension
+  result growth, never bypass the budget.
 - **GC:** lists and dicts are managed heap objects. They are retained while
   reachable and reclaimed by the mark-and-sweep collector when unreachable,
   including **cyclic** reference graphs (e.g. `a = [None]; a[0] = a`).
@@ -190,10 +220,10 @@ except IndexError:
 
 ## 8. Known limitations (deferred)
 
-- **No list growth/removal from source.** `SET_ITEM` replaces but does not
-  append; `APPEND_LIST` and `REMOVE_ITEM` opcodes exist in PBC v1.0 but are not
-  yet emitted (no `.append()`/`.remove()` method syntax). Lists can be built at
-  any permitted size via literals, but cannot be grown after construction.
+- **No general list growth/removal methods.** Comprehensions emit `APPEND_LIST`
+  internally to grow their result, but `.append()`/`.remove()` method syntax and
+  `REMOVE_ITEM` emission remain unavailable. `SET_ITEM` still replaces an
+  existing list element rather than appending.
 - **No slicing.** `GET_SLICE`/`BUILD_SLICE` exist, but the PBC v1.0 spec marks
   the *list-slice contract* as "planned"; semantics are not finalized. Slicing
   is deferred to a later milestone rather than inventing opcode semantics.

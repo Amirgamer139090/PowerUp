@@ -490,6 +490,8 @@ The conditional jumps pop their condition on both paths. To implement operand-re
 
 `SET_ITEM` does not add a list element; list growth uses `APPEND_LIST`, and removal uses `REMOVE_ITEM`. Structural changes increment the collection modification counter and invalidate live iterators on their next operation. Non-structural replacement does not increment the counter.
 
+List and dictionary comprehensions require no new opcode or PBC section. The compiler lowers each comprehension to a synthetic function using the existing `MAKE_FUNCTION`/`CALL`, `GET_ITER`/`FOR_ITER`, `APPEND_LIST` (list results), and `SET_ITEM` (dictionary results) instructions. The outermost iterable is evaluated by the caller; subsequent clauses execute in the synthetic function. Consequently, comprehension result growth and iteration use the existing verifier stack analysis, VM resource accounting, and GC roots. `APPEND_LIST` has the verified stack effect `[list, value] -> []` and is implemented by the VM.
+
 A slice descriptor is a planned transient runtime reference value, not a persistent constant or an arbitrary Java object. Its start, stop, and step must each be an `int` or `None`; any other type raises `TypeError`. `None` means omitted, and an omitted step defaults to 1. The current value model does not yet expose a slice `ValueKind`, so slice execution requires a later value-model and VM implementation. String slicing semantics are already defined by the value-model foundation; list slicing remains planned there.
 
 ### 11.6.1 Unpacking and recursive patterns

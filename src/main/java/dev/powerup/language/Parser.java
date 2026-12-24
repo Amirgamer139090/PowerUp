@@ -1077,14 +1077,23 @@ public final class Parser {
 
     private Expression parseListLiteral() {
         Token bracket = advance();
+        if (match(TokenType.RBRACKET)) {
+            return new ListLiteral(List.of(), bracket.location());
+        }
+        Expression first = parseExpression();
+        if (check(TokenType.FOR)) {
+            List<ComprehensionClause> clauses = parseComprehensionClauses();
+            expect(TokenType.RBRACKET, "EXPECTED_CLOSING_BRACKET", "Expected ']' after the list comprehension.");
+            return new ListComprehension(first, clauses,
+                    lowerComprehension(first, null, clauses, bracket.location(), false), bracket.location());
+        }
         List<Expression> elements = new ArrayList<>();
-        if (!check(TokenType.RBRACKET)) {
-            while (true) {
-                elements.add(parseExpression());
-                if (!match(TokenType.COMMA) || check(TokenType.RBRACKET)) {
-                    break;
-                }
+        elements.add(first);
+        while (match(TokenType.COMMA)) {
+            if (check(TokenType.RBRACKET)) {
+                break;
             }
+            elements.add(parseExpression());
         }
         expect(TokenType.RBRACKET, "EXPECTED_CLOSING_BRACKET", "Expected ']' after the list literal.");
         return new ListLiteral(elements, bracket.location());
@@ -1092,20 +1101,99 @@ public final class Parser {
 
     private Expression parseDictLiteral() {
         Token brace = advance();
+        if (match(TokenType.RBRACE)) {
+            return new DictLiteral(List.of(), brace.location());
+        }
+        Expression key = parseExpression();
+        expect(TokenType.COLON, "EXPECTED_COLON", "Expected ':' after the dictionary key.");
+        Expression value = parseExpression();
+        if (check(TokenType.FOR)) {
+            List<ComprehensionClause> clauses = parseComprehensionClauses();
+            expect(TokenType.RBRACE, "EXPECTED_CLOSING_BRACE", "Expected '}' after the dictionary comprehension.");
+            return new DictComprehension(key, value, clauses,
+                    lowerComprehension(key, value, clauses, brace.location(), true), brace.location());
+        }
         List<DictEntry> entries = new ArrayList<>();
-        if (!check(TokenType.RBRACE)) {
-            while (true) {
-                Expression key = parseExpression();
-                expect(TokenType.COLON, "EXPECTED_COLON", "Expected ':' after the dictionary key.");
-                Expression value = parseExpression();
-                entries.add(new DictEntry(key, value));
-                if (!match(TokenType.COMMA) || check(TokenType.RBRACE)) {
-                    break;
-                }
+        entries.add(new DictEntry(key, value));
+        while (match(TokenType.COMMA)) {
+            if (check(TokenType.RBRACE)) {
+                break;
             }
+            Expression nextKey = parseExpression();
+            expect(TokenType.COLON, "EXPECTED_COLON", "Expected ':' after the dictionary key.");
+            Expression nextValue = parseExpression();
+            entries.add(new DictEntry(nextKey, nextValue));
         }
         expect(TokenType.RBRACE, "EXPECTED_CLOSING_BRACE", "Expected '}' after the dictionary literal.");
         return new DictLiteral(entries, brace.location());
+    }
+
+    private List<ComprehensionClause> parseComprehensionClauses() {
+        List<ComprehensionClause> clauses = new ArrayList<>();
+        while (check(TokenType.FOR)) {
+            Token forToken = advance();
+            PatternSequence target = parsePatternSequence(TokenType.IN);
+            if (target.targets().isEmpty()) {
+                throw fail(forToken, "EXPECTED_TARGET", "Expected a comprehension iteration target.");
+            }
+            List<UnpackTarget> targets = target.targets();
+            boolean sequenceTarget = target.commaSeparated();
+            if (!target.commaSeparated() && targets.size() == 1 && targets.get(0).nested()) {
+                targets = targets.get(0).children();
+                sequenceTarget = true;
+            }
+            expect(TokenType.IN, "EXPECTED_IN", "Expected 'in' after the comprehension target.");
+            Expression iterable = parseOr();
+            List<Expression> filters = new ArrayList<>();
+            while (match(TokenType.IF)) {
+                filters.add(parseOr());
+            }
+            clauses.add(new ComprehensionClause(targets, iterable, filters, forToken.location(), sequenceTarget));
+        }
+        if (clauses.isEmpty()) {
+            throw fail(peek(), "EXPECTED_FOR", "Expected a 'for' clause in comprehension.");
+        }
+        return clauses;
+    }
+
+    private FunctionCall lowerComprehension(Expression first, Expression second,
+            List<ComprehensionClause> clauses, SourceLocation location, boolean dictionary) {
+        int id = lambdaCounter++;
+        String resultName = "<comprehension-result:" + id + ">";
+        Name iterableParameter = new Name("<comprehension-iterable:" + id + ">", location);
+        Expression empty = dictionary ? new DictLiteral(List.of(), location) : new ListLiteral(List.of(), location);
+        List<Statement> body = new ArrayList<>();
+        body.add(new Assignment(new Name(resultName, location), empty, location));
+        Statement nested = dictionary
+                ? new SubscriptAssignment(new Subscript(new Name(resultName, location), first, location), second, location)
+                : new ListAppendStatement(new Name(resultName, location), first, location);
+        for (int clauseIndex = clauses.size() - 1; clauseIndex >= 0; clauseIndex--) {
+            ComprehensionClause clause = clauses.get(clauseIndex);
+            for (int filterIndex = clause.filters().size() - 1; filterIndex >= 0; filterIndex--) {
+                Expression filter = clause.filters().get(filterIndex);
+                nested = new IfStatement(filter, List.of(nested), List.of(), List.of(), filter.location());
+            }
+            boolean simpleTarget = !clause.sequenceTarget() && clause.targets().size() == 1
+                    && !clause.targets().get(0).nested() && !clause.targets().get(0).starred();
+            Name target = simpleTarget ? clause.targets().get(0).name()
+                    : new Name("<comprehension-target:" + id + ":" + clauseIndex + ">", clause.location());
+            Expression iterable = clauseIndex == 0 ? iterableParameter : clause.iterable();
+            if (simpleTarget) {
+                nested = new ForStatement(target, iterable, List.of(nested), clause.location());
+            } else {
+                List<Statement> unpacked = new ArrayList<>();
+                unpacked.add(new UnpackAssignment(clause.targets(), new Name(target.name(), target.location()),
+                        clause.location()));
+                unpacked.add(nested);
+                nested = new ForStatement(target, iterable, unpacked, clause.location());
+            }
+        }
+        body.add(nested);
+        body.add(new ReturnStatement(Optional.of(new Name(resultName, location)), location));
+        FunctionDefinition definition = new FunctionDefinition(
+                new Name("<comprehension:" + id + ">", location), List.of(iterableParameter), body, location);
+        LambdaExpression lambda = new LambdaExpression(definition, location);
+        return new FunctionCall(lambda, List.of(clauses.get(0).iterable()), location);
     }
 
     private Expression parseLambda() {

@@ -10,12 +10,12 @@ public final class Ast {
     }
 
     public sealed interface Node permits Program, Statement, Expression, ClassItem, ElifBranch, ExceptClause,
-            KeywordArgument {
+            KeywordArgument, ComprehensionClause {
         SourceLocation location();
     }
 
     public sealed interface Statement extends Node permits Assignment, SubscriptAssignment, AttributeAssignment,
-            UnpackAssignment,
+            UnpackAssignment, ListAppendStatement,
             ExpressionStatement, FunctionDefinition, ClassDefinition, IfStatement, WhileStatement, ForStatement,
             ReturnStatement, YieldStatement, BreakStatement, ContinueStatement, PassStatement, TryStatement,
             RaiseStatement, ImportStatement, FromImportStatement, ExportStatement {
@@ -23,7 +23,7 @@ public final class Ast {
 
     public sealed interface Expression extends Node permits Literal, Name, UnaryExpression, BinaryExpression,
             ComparisonExpression, ConditionalExpression, FunctionCall, AttributeAccess, ListLiteral, DictLiteral, Subscript,
-            Slice, LambdaExpression, SuperExpression, TypeExpr {
+            Slice, LambdaExpression, SuperExpression, TypeExpr, ListComprehension, DictComprehension {
     }
 
     public sealed interface ClassItem extends Node permits FieldDeclaration, ClassAttribute, MethodDefinition,
@@ -159,6 +159,28 @@ public final class Ast {
             targets = immutableList(targets);
             value = required(value);
             location = required(location);
+        }
+    }
+
+    public record ListAppendStatement(Name target, Expression value, SourceLocation location) implements Statement {
+        public ListAppendStatement {
+            target = required(target);
+            value = required(value);
+            location = required(location);
+        }
+    }
+
+    public record ComprehensionClause(List<UnpackTarget> targets, Expression iterable,
+                                      List<Expression> filters, SourceLocation location,
+                                      boolean sequenceTarget) implements Node {
+        public ComprehensionClause {
+            targets = immutableList(targets);
+            iterable = required(iterable);
+            filters = immutableList(filters);
+            location = required(location);
+            if (targets.isEmpty()) {
+                throw new IllegalArgumentException("Comprehension clause requires a target");
+            }
         }
     }
 
@@ -584,6 +606,33 @@ public final class Ast {
         public DictLiteral {
             entries = immutableList(entries);
             location = required(location);
+        }
+    }
+
+    public record ListComprehension(Expression element, List<ComprehensionClause> clauses,
+                                    FunctionCall loweredCall, SourceLocation location) implements Expression {
+        public ListComprehension {
+            element = required(element);
+            clauses = immutableList(clauses);
+            loweredCall = required(loweredCall);
+            location = required(location);
+            if (clauses.isEmpty()) {
+                throw new IllegalArgumentException("List comprehension requires at least one for clause");
+            }
+        }
+    }
+
+    public record DictComprehension(Expression key, Expression value, List<ComprehensionClause> clauses,
+                                    FunctionCall loweredCall, SourceLocation location) implements Expression {
+        public DictComprehension {
+            key = required(key);
+            value = required(value);
+            clauses = immutableList(clauses);
+            loweredCall = required(loweredCall);
+            location = required(location);
+            if (clauses.isEmpty()) {
+                throw new IllegalArgumentException("Dictionary comprehension requires at least one for clause");
+            }
         }
     }
 

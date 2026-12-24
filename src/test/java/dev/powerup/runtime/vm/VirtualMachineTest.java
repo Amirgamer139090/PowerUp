@@ -181,10 +181,8 @@ class VirtualMachineTest {
 
     @Test
     void validButUnsupportedOpcodeFailsExplicitly() {
-        // LOAD_NONE, LOAD_NONE, APPEND_LIST, HALT: a verifier-valid module whose APPEND_LIST
-        // opcode (0x44) is defined in PBC v1.0 but not yet implemented by the VM.
-        byte[] code = new byte[] {0x02, 0x02, 0x44, (byte) 0x91};
-        PbcModule module = moduleWithCode(code, 4, 2, 0, 0);
+        byte[] code = new byte[] {0x02, 0x02, 0x02, 0x47, 0x03, (byte) 0x91};
+        PbcModule module = moduleWithCode(code, 6, 3, 0, 0);
         assertTrue(PbcVerifier.verify(module).isValid(), PbcVerifier.verify(module).diagnostics().toString());
         assertFailure(VmExecutionStatus.UNSUPPORTED_INSTRUCTION, "UNSUPPORTED_OPCODE",
                 VirtualMachine.execute(module));

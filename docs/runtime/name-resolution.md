@@ -54,9 +54,10 @@ Declarations are collected throughout a scope before any references are resolved
 - function parameters;
 - assignment targets, including assignments nested in conditionals and loops;
 - function definition names in the enclosing scope;
-- `for` loop targets.
+- `for` loop targets, including comprehension targets;
+- synthetic comprehension result and iterator bindings.
 
-Nested function bodies are collected in their own function scopes, never in the enclosing scope. Blocks do not create bindings scopes of their own. Repeated assignments to one name reuse one symbol and retain its declaration locations.
+Nested function bodies and synthetic comprehension functions are collected in their own function scopes, never in the enclosing scope. Blocks do not create bindings scopes of their own. Repeated assignments to one name reuse one symbol and retain its declaration locations. A comprehension's outermost iterable is resolved in the enclosing scope; its targets and remaining clauses are resolved in the synthetic function scope, preserving isolation and closure capture.
 
 Lookup checks the current scope, then enclosing function scopes, then module declarations, and finally the explicit built-in registry. A local declaration shadows every outer declaration, including a built-in, even when the read textually precedes the assignment.
 
@@ -117,7 +118,7 @@ This is compile-time metadata consumed by the compiler. The resolver itself does
 
 Unknown module globals and reads before local assignment do **not** produce resolver diagnostics. The bounded VM produces `NameError` for an uninitialized synthetic global and `UnboundLocalError` for a local or captured binding read before initialization. The resolver does not duplicate the validator's return, break, or continue placement checks.
 
-Typed and bare `except` suites are resolved in the enclosing lexical scope; an `except Type as name` binding is a declaration in that scope and follows the same local/capture rules as other bindings. Exception type names are checked against the explicit registry. The parser continues to reject unsupported imports, classes, comprehensions, bare `raise`, custom exception classes, `global`, and `nonlocal`; those constructs are not given invented resolver semantics.
+Typed and bare `except` suites are resolved in the enclosing lexical scope; an `except Type as name` binding is a declaration in that scope and follows the same local/capture rules as other bindings. Exception type names are checked against the explicit registry. The parser continues to reject unsupported imports, classes, generator expressions, bare `raise`, custom exception classes, `global`, and `nonlocal`; those constructs are not given invented resolver semantics. List and dictionary comprehensions instead use the isolated synthetic-function scope described above.
 
 ## 7. Implemented runtime closure contract
 

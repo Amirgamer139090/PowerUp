@@ -156,6 +156,7 @@ public final class Validator {
                 case RaiseStatement raiseStatement -> validateExpression(raiseStatement.value(), context);
                 case Assignment assignment -> validateExpression(assignment.value(), context);
                 case UnpackAssignment unpack -> validateExpression(unpack.value(), context);
+                case ListAppendStatement append -> validateExpression(append.value(), context);
                 case SubscriptAssignment assignment -> {
                     validateExpression(assignment.target(), context);
                     validateExpression(assignment.value(), context);
@@ -209,6 +210,8 @@ public final class Validator {
                         validateExpression(entry.value(), context);
                     }
                 }
+                case ListComprehension comprehension -> validateExpression(comprehension.loweredCall(), context);
+                case DictComprehension comprehension -> validateExpression(comprehension.loweredCall(), context);
                 case Subscript subscript -> {
                     validateExpression(subscript.object(), context);
                     validateExpression(subscript.index(), context);
@@ -296,6 +299,13 @@ public final class Validator {
                             checkUnpackTargets(unpack.targets(), context.self);
                         }
                         scanExpression(unpack.value(), context);
+                    }
+                    case ListAppendStatement append -> {
+                        if (context.self != null && append.target().name().equals(context.self)) {
+                            report(append.target().location(), "READ_ONLY_SELF",
+                                    "The explicit self parameter is read-only.");
+                        }
+                        scanExpression(append.value(), context);
                     }
                     case AttributeAssignment assignment -> {
                         if (assignment.target().object() instanceof SuperExpression) {
@@ -503,6 +513,8 @@ public final class Validator {
                         scanExpression(entry.value(), context);
                     }
                 }
+                case ListComprehension comprehension -> scanExpression(comprehension.loweredCall(), context);
+                case DictComprehension comprehension -> scanExpression(comprehension.loweredCall(), context);
                 case Subscript subscript -> {
                     scanExpression(subscript.object(), context);
                     scanExpression(subscript.index(), context);

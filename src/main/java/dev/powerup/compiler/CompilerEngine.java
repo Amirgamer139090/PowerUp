@@ -186,6 +186,10 @@ final class CompilerEngine {
                     collectUnpackTargets(unpack.targets());
                     collectExpression(unpack.value());
                 }
+                case ListAppendStatement append -> {
+                    collectName(append.target());
+                    collectExpression(append.value());
+                }
                 case SubscriptAssignment subscriptAssignment -> {
                     collectExpression(subscriptAssignment.target());
                     collectExpression(subscriptAssignment.value());
@@ -411,6 +415,8 @@ final class CompilerEngine {
                     collectExpression(entry.value());
                 }
             }
+            case ListComprehension comprehension -> collectExpression(comprehension.loweredCall());
+            case DictComprehension comprehension -> collectExpression(comprehension.loweredCall());
             case Subscript subscript -> {
                 collectExpression(subscript.object());
                 collectExpression(subscript.index());
@@ -1161,6 +1167,11 @@ final class CompilerEngine {
                     }
                 }
             }
+            case ListAppendStatement append -> {
+                emitLoad(append.target(), plan);
+                emitExpression(append.value(), plan);
+                emitter.emit(PbcOpcode.APPEND_LIST, append.location());
+            }
             case ExpressionStatement expressionStatement -> {
                 emitExpression(expressionStatement.expression(), plan);
                 emitter.emit(PbcOpcode.POP, expressionStatement.location());
@@ -1572,6 +1583,8 @@ final class CompilerEngine {
                 }
                 emitter.emit(PbcOpcode.BUILD_DICT, count, dict.location());
             }
+            case ListComprehension comprehension -> emitExpression(comprehension.loweredCall(), plan);
+            case DictComprehension comprehension -> emitExpression(comprehension.loweredCall(), plan);
             case Subscript subscript -> {
                 emitExpression(subscript.object(), plan);
                 emitExpression(subscript.index(), plan);

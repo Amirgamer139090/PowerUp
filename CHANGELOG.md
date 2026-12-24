@@ -60,5 +60,6 @@ First public alpha release of Power Up! for Minecraft 1.21.11 with NeoForge 21.1
 
 ## [Unreleased]
 
+- Added list and dictionary comprehensions with multiple clauses and filters, isolated scope, recursive targets, and existing bytecode/resource/GC integration.
 - Added nested destructuring with verified recursive unpack-pattern descriptors, atomic nested assignment, and bounded starred-capture resource accounting.
 - Release preparation: public README, release workflow, packaging and clean-install verification.

@@ -99,6 +99,8 @@ public final class NameResolver {
                 switch (statement) {
                     case Assignment assignment -> declare(scope, assignment.target(), SymbolKind.VARIABLE);
                     case UnpackAssignment unpack -> declareUnpackTargets(unpack.targets(), scope);
+                    case ListAppendStatement ignored -> {
+                    }
                     case FunctionDefinition function -> declare(scope, function.name(), SymbolKind.FUNCTION);
                     case ClassDefinition classDefinition -> declare(scope, classDefinition.name(), SymbolKind.CLASS);
                     case ImportStatement importStatement -> {
@@ -270,6 +272,10 @@ public final class NameResolver {
                 case SubscriptAssignment subscriptAssignment -> {
                     resolveExpression(subscriptAssignment.target(), scope);
                     resolveExpression(subscriptAssignment.value(), scope);
+                }
+                case ListAppendStatement append -> {
+                    resolveName(append.target(), scope, BindingRole.READ);
+                    resolveExpression(append.value(), scope);
                 }
                 case ExpressionStatement expressionStatement -> resolveExpression(expressionStatement.expression(), scope);
                 case FunctionDefinition function -> {
@@ -453,6 +459,8 @@ public final class NameResolver {
                         resolveExpression(entry.value(), scope);
                     }
                 }
+                case ListComprehension comprehension -> resolveExpression(comprehension.loweredCall(), scope);
+                case DictComprehension comprehension -> resolveExpression(comprehension.loweredCall(), scope);
                 case Subscript subscript -> {
                     resolveExpression(subscript.object(), scope);
                     resolveExpression(subscript.index(), scope);
@@ -478,6 +486,7 @@ public final class NameResolver {
                         }
                         declare(lambdaScope, parameter, SymbolKind.PARAMETER);
                     }
+                    collectDeclarations(definition.body(), lambdaScope);
                     resolveStatements(definition.body(), lambdaScope);
                 }
                 default -> reportUnsupported(expression);

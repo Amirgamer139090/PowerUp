@@ -103,7 +103,20 @@ primary              ::= INTEGER
                        | "None"
                        | IDENTIFIER
                        | "(" expression ")"
+                       | list_literal
+                       | dict_literal
+                       | list_comprehension
+                       | dict_comprehension
+
+list_literal         ::= "[" (expression ("," expression)* [","])? "]"
+dict_literal         ::= "{" (dict_entry ("," dict_entry)* [","])? "}"
+dict_entry           ::= expression ":" expression
+list_comprehension   ::= "[" expression comprehension_clause+ "]"
+dict_comprehension   ::= "{" expression ":" expression comprehension_clause+ "}"
+comprehension_clause ::= "for" pattern "in" or_expression ("if" or_expression)*
 ```
+
+List and dictionary comprehensions use the same `pattern` production as unpacking assignments, including flat, parenthesized, nested, and starred targets. Clauses and filters are evaluated from left to right. The outermost iterable is evaluated in the enclosing scope; the remaining clauses and the element, key, and value expressions execute in an isolated synthetic comprehension function scope. Comprehension iteration variables therefore do not leak into the enclosing scope. Generator expression syntax is not included.
 
 Function calls and attribute accesses can be chained, including calls on attribute accesses and nested calls. Argument lists may be empty, but may not contain keyword arguments, variadic arguments, or a trailing comma.
 
@@ -131,7 +144,7 @@ Integer literals retain their source lexeme, including decimal and base-prefixed
 
 The following are diagnosed as unsupported rather than silently accepted:
 
-- list and dictionary literals, comprehensions, and generator expressions
+- generator expressions
 - classes, decorators, lambdas, and `yield`
 - `async` and `await` syntax
 - bare `raise`, custom exception classes, exception groups, chained-exception syntax, and arbitrary imports
@@ -143,22 +156,19 @@ The following are diagnosed as unsupported rather than silently accepted:
 
 Other lexer keywords outside this grammar remain lexical tokens for forward compatibility, but the parser rejects them when used as unsupported syntax. This list describes current parser behavior; the planned extensions below are not exceptions to it. Source-level `yield` remains unsupported; the scheduler API can execute a verified in-memory PBC module containing the `YIELD` opcode without adding language syntax.
 
-## Planned language v1 extensions (not implemented)
+## Language v1 extension and implementation status
 
-The following EBNF-like fragments describe **target syntax only**. They are not accepted by the current `Parser`, do not have corresponding AST nodes yet, and must not be read as implemented behavior. The semantic contracts are in the [language specification](language-specification.md) and [runtime documentation index](runtime/README.md).
+The following EBNF-like fragments describe **target syntax only** unless a subsection explicitly identifies them as implemented. They must not be read as implemented behavior without that qualification. The semantic contracts are in the [language specification](language-specification.md) and [runtime documentation index](runtime/README.md).
 
-### Collections, subscription, and slicing
+### Collections, subscription, and slicing (implemented)
 
 ```ebnf
-list_literal         ::= "[" (expression ("," expression)*)? "]"
-dict_literal         ::= "{" (dict_entry ("," dict_entry)*)? "}"
-dict_entry           ::= expression ":" expression
 subscript_expression ::= postfix "[" expression "]"
 slice_expression     ::= postfix "[" expression? ":" expression? (":" expression)? "]"
 item_assignment      ::= subscript_expression "=" expression
 ```
 
-These productions require new AST forms, parser integration, validation, and bounded runtime collection support. The current identifier-only assignment rule remains unchanged until that work is complete.
+List and dictionary literal productions are defined with the current primary expressions above. Subscription, slicing, and item assignment use the existing collection AST, compiler, verifier, and VM pipeline. The ordinary identifier-only assignment rule remains unchanged.
 
 ### Identity comparisons
 

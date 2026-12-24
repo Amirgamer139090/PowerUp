@@ -62,6 +62,7 @@ The implemented execution rules for the compiler-supported AST are:
 - `if`/`elif`/`else` evaluate conditions in order and execute the first true branch;
 - `while` reevaluates its condition before each iteration;
 - `for` obtains an iterator and assigns each produced value to its target before executing the body;
+- list and dictionary comprehensions evaluate the outermost iterable in the enclosing scope, then evaluate clauses and filters left to right in an isolated synthetic function scope; result growth uses the ordinary collection instructions and resource limits;
 - `break` exits the nearest valid loop in the current function/program context;
 - `continue` starts the next iteration of that loop;
 - `pass` has no effect;

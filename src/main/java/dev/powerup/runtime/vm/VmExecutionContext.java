@@ -806,6 +806,14 @@ final class VmExecutionContext {
                 }
                 stack.push(dictionary);
             }
+            case APPEND_LIST -> {
+                Value value = stack.pop();
+                Value container = stack.pop();
+                if (!(container instanceof ListValue list)) {
+                    throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR", "APPEND_LIST requires a list");
+                }
+                list.add(value);
+            }
             case GET_ITEM -> {
                 Value key = stack.pop();
                 Value container = stack.pop();
