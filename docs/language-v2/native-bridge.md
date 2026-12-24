@@ -184,7 +184,51 @@ exhausted, a guest `INSTRUCTION_LIMIT_EXCEEDED` failure is thrown.
 
 ---
 
-## 10. Security Boundary
+## 10. Memory Safety
+
+### Allocation Accounting
+
+All value creation through `NativeCallContext` uses the existing
+`ValueRuntime` / `ResourceAccounting` / `ManagedHeap` infrastructure:
+
+- `string(s)` → `StringValue.create()` with `checkStringMemory()` and
+  `stringAllocated()`
+- `list(elements)` → `ValueRuntime.list()` with `checkAllocation()` and
+  `objectAllocated()`
+- `dict(entries)` → `ValueRuntime.dictionary()` + `DictValue.put()` with
+  `collectionGrown()` per entry
+- `integer(l)`, `floating(d)` → `objectAllocated()` with appropriate
+  byte counts
+- `nativeFunction(...)` → explicit `checkAllocation()` / `objectAllocated()`
+  with rollback on failure
+
+Failed allocations roll back cleanly — no partially registered objects
+or incorrectly accounted memory.
+
+### GC Root Safety
+
+GC runs only between VM instructions (`collectIfRequested()` in the
+main execution loop), never during a native call. This means:
+
+- Values created during a native call cannot be collected mid-call
+- The return value is pushed onto the stack before the next instruction
+- Non-returned intermediate values become garbage and are collected
+  normally
+- No temporary root mechanism is needed — the instruction boundary
+  provides the safety guarantee
+
+### Memory vs Instruction Budgets
+
+Memory exhaustion and instruction exhaustion produce distinct errors:
+- Memory: `MEMORY_LIMIT_EXCEEDED` (from `ResourceAccounting`)
+- Instructions: `INSTRUCTION_LIMIT_EXCEEDED` (from `consumeWork` or
+  the instruction loop)
+
+A memory failure does not corrupt the instruction counter or VM state.
+
+---
+
+## 11. Security Boundary
 
 - No filesystem, process, reflection, classloader, or network access
 - No raw Java objects exposed to guest code
@@ -194,7 +238,7 @@ exhausted, a guest `INSTRUCTION_LIMIT_EXCEEDED` failure is thrown.
 
 ---
 
-## 11. Future Modules
+## 12. Future Modules
 
 To add a production standard library module:
 
