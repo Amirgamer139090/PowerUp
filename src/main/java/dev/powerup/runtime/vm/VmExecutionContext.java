@@ -204,11 +204,6 @@ final class VmExecutionContext {
     private VmNativeFunction.NativeCallContext nativeContext() {
         return new VmNativeFunction.NativeCallContext() {
             @Override
-            public VmExecutionContext context() {
-                return VmExecutionContext.this;
-            }
-
-            @Override
             public Value none() {
                 return runtime.none();
             }
@@ -265,6 +260,19 @@ final class VmExecutionContext {
             @Override
             public VmFailure memoryError(String message) {
                 return failure(VmExecutionStatus.FAILED, "MEMORY_ERROR", message);
+            }
+
+            @Override
+            public void consumeWork(long units) throws VmFailure {
+                if (units <= 0) {
+                    throw new IllegalArgumentException("Work units must be positive");
+                }
+                executedInstructions += units;
+                if (executedInstructions >= profile.maxInstructions()) {
+                    throw failure(VmExecutionStatus.INSTRUCTION_LIMIT_EXCEEDED,
+                            "INSTRUCTION_LIMIT_EXCEEDED",
+                            "Executed instruction budget is exhausted");
+                }
             }
 
             @Override

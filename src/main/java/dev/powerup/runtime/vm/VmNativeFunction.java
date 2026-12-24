@@ -21,8 +21,6 @@ public final class VmNativeFunction implements ReferenceValue {
      * internal VM state.
      */
     public interface NativeCallContext {
-        VmExecutionContext context();
-
         Value none();
 
         Value bool(boolean value);
@@ -44,6 +42,18 @@ public final class VmNativeFunction implements ReferenceValue {
         VmFailure runtimeError(String message);
 
         VmFailure memoryError(String message);
+
+        /**
+         * Consumes bounded work units from the VM execution budget.
+         * Native implementations must call this periodically during
+         * long-running computations. Host CPU execution is NOT
+         * automatically preemptible — native code must cooperate by
+         * consuming work units.
+         *
+         * @param units Number of work units to consume (must be positive)
+         * @throws VmFailure if the execution budget is exhausted
+         */
+        void consumeWork(long units) throws VmFailure;
 
         /**
          * Creates a native function value with proper VM identity allocation.

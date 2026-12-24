@@ -15,7 +15,20 @@ public final class NativeRegistries {
     private NativeRegistries() {
     }
 
+    /**
+     * Production default registry. Contains no test-only modules.
+     * Production standard-library modules will be registered here in
+     * future missions.
+     */
     public static NativeModuleRegistry createDefault() {
+        return NativeModuleRegistry.empty();
+    }
+
+    /**
+     * Test-only registry including the "native_test" fixture module.
+     * Tests must explicitly inject this registry into the VM session.
+     */
+    public static NativeModuleRegistry createTestRegistry() {
         Map<String, NativeModuleProvider> providers = new HashMap<>();
         providers.put("native_test", new NativeTestProvider());
         return NativeModuleRegistry.of(providers);
@@ -72,8 +85,18 @@ public final class NativeRegistries {
                 long total = 0;
                 for (long i = 0; i < 1000; i++) {
                     total += i;
+                    if (i % 100 == 0) {
+                        c.consumeWork(1); // Cooperatively consume work budget
+                    }
                 }
                 return c.integer(total);
+            }, 0, 0));
+            exports.put("busy_over", ctx.nativeFunction("busy_over", (c, args) -> {
+                // Consumes more work than a typical slice allows
+                for (long i = 0; i < 100000; i++) {
+                    c.consumeWork(1);
+                }
+                return c.integer(0);
             }, 0, 0));
             exports.put("answer", ctx.integer(42));
             return Map.copyOf(exports);

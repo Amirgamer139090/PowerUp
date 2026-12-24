@@ -75,7 +75,8 @@ public final class VirtualMachine {
     public static VmSessionCreationResult createSession(PbcModule module, VmExecutionProfile profile,
                                                         String functionName, List<Value> arguments,
                                                         VmDeviceBridge deviceBridge, VmOutput output,
-                                                        VmModuleLoader moduleLoader) {
+                                                        VmModuleLoader moduleLoader,
+                                                        NativeModuleRegistry nativeRegistry) {
         Objects.requireNonNull(module, "module");
         Objects.requireNonNull(profile, "profile");
         if (functionName != null) {
@@ -96,7 +97,7 @@ public final class VirtualMachine {
             if (moduleLoader != null) {
                 context.setModuleLoader(moduleLoader);
             }
-            context.setNativeRegistry(NativeRegistries.createDefault());
+            context.setNativeRegistry(nativeRegistry);
             return VmSessionCreationResult.success(new VmExecutionSession(context));
         } catch (VmFailure failure) {
             return VmSessionCreationResult.failure(List.of(failure.diagnostic()));
@@ -110,6 +111,14 @@ public final class VirtualMachine {
             return VmSessionCreationResult.failure(List.of(new VmDiagnostic("INTERNAL_ERROR",
                     "Internal VM failure: " + error.getClass().getSimpleName(), -1, -1)));
         }
+    }
+
+    public static VmSessionCreationResult createSession(PbcModule module, VmExecutionProfile profile,
+                                                        String functionName, List<Value> arguments,
+                                                        VmDeviceBridge deviceBridge, VmOutput output,
+                                                        VmModuleLoader moduleLoader) {
+        return createSession(module, profile, functionName, arguments, deviceBridge, output, moduleLoader,
+                NativeModuleRegistry.empty());
     }
 
     public static VmSessionCreationResult restoreSession(PbcModule module, VmExecutionProfile profile,
