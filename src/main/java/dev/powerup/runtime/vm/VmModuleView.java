@@ -21,11 +21,21 @@ final class VmModuleView {
     private final PbcModule module;
     private final List<VmFunction> functions;
     private final List<String> names;
+    private String moduleName;
 
     private VmModuleView(PbcModule module, List<VmFunction> functions, List<String> names) {
         this.module = module;
         this.functions = List.copyOf(functions);
         this.names = List.copyOf(names);
+        this.moduleName = "";
+    }
+
+    void setModuleName(String name) {
+        this.moduleName = name;
+    }
+
+    String moduleName() {
+        return moduleName;
     }
 
     static VmModuleView decode(PbcModule module) {

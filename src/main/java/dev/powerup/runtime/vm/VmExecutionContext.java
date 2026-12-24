@@ -1643,10 +1643,15 @@ final class VmExecutionContext {
                     dev.powerup.language.types.TypeDescriptor.unknown());
             case OBJECT -> {
                 if (value instanceof VmObjectValue obj) {
-                    String className = obj.classValue().record() != null
-                            ? obj.classValue().moduleView().name(
-                                    obj.classValue().record().nameIndex())
+                    VmClassValue cls = obj.classValue();
+                    String className = cls.record() != null
+                            ? cls.moduleView().name(cls.record().nameIndex())
                             : "<object>";
+                    String moduleName = cls.moduleView().moduleName();
+                    if (!moduleName.isEmpty()) {
+                        yield new dev.powerup.language.types.TypeDescriptor.ClassRef(
+                                className, java.util.Optional.of(moduleName));
+                    }
                     yield new dev.powerup.language.types.TypeDescriptor.ClassRef(className);
                 }
                 yield dev.powerup.language.types.TypeDescriptor.unknown();
@@ -1656,6 +1661,11 @@ final class VmExecutionContext {
                     String className = cls.record() != null
                             ? cls.moduleView().name(cls.record().nameIndex())
                             : "<class>";
+                    String moduleName = cls.moduleView().moduleName();
+                    if (!moduleName.isEmpty()) {
+                        yield new dev.powerup.language.types.TypeDescriptor.ClassRef(
+                                className, java.util.Optional.of(moduleName));
+                    }
                     yield new dev.powerup.language.types.TypeDescriptor.ClassRef(className);
                 }
                 yield dev.powerup.language.types.TypeDescriptor.unknown();
@@ -1867,6 +1877,7 @@ final class VmExecutionContext {
         VmModuleView importedView;
         try {
             importedView = VmModuleView.decode(importedModule);
+            importedView.setModuleName(moduleName);
         } catch (RuntimeException error) {
             throw failure(VmExecutionStatus.FAILED, "IMPORT_ERROR",
                     "Module '" + moduleName + "' could not be decoded: " + error.getMessage());
