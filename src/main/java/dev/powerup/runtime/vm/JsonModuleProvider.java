@@ -65,8 +65,9 @@ public final class JsonModuleProvider implements NativeModuleProvider {
             if (args.size() < 1 || args.size() > 2) {
                 throw c.typeError("dumps expects 1 or 2 arguments");
             }
-            // Pre-flight: estimate serialized size to bound StringBuilder growth
-            long estimatedSize = estimateSerializedSize(args.get(0), 0);
+            // Pre-flight: estimate serialized size to bound StringBuilder growth.
+            // Estimation consumes work budget proportionally to traversal size.
+            long estimatedSize = estimateSerializedSize(c, args.get(0), 0);
             if (estimatedSize > MAX_OUTPUT_LENGTH) {
                 throw c.valueError("JSON output too large (estimated " + estimatedSize + " chars)");
             }
@@ -288,9 +289,13 @@ public final class JsonModuleProvider implements NativeModuleProvider {
     /**
      * Estimates the serialized size of a guest value to bound StringBuilder
      * growth before expansion. Returns an upper-bound estimate in chars.
+     * Consumes work budget proportionally to traversal size to prevent
+     * CPU-work bypass on large nested structures.
      */
-    private static long estimateSerializedSize(Value value, int depth) {
+    private static long estimateSerializedSize(VmNativeFunction.NativeCallContext ctx,
+            Value value, int depth) {
         if (depth > MAX_DEPTH) return MAX_OUTPUT_LENGTH + 1;
+        ctx.consumeWork(1);
         if (value instanceof NoneValue) return 4; // "null"
         if (value instanceof BooleanValue) return 5; // "true"/"false"
         if (value instanceof IntValue iv) {
@@ -301,13 +306,14 @@ public final class JsonModuleProvider implements NativeModuleProvider {
         }
         if (value instanceof StringValue sv) {
             // Each char may need escaping (up to 6 chars for unicode escape)
+            ctx.consumeWork(sv.value().length() / 64 + 1);
             return 2L + 6L * sv.value().length();
         }
         if (value instanceof ListValue lv) {
             long total = 2; // [ ]
             for (int i = 0; i < lv.size(); i++) {
                 if (i > 0) total += 1; // ,
-                total += estimateSerializedSize(lv.get(i), depth + 1);
+                total += estimateSerializedSize(ctx, lv.get(i), depth + 1);
                 if (total > MAX_OUTPUT_LENGTH) return total;
             }
             return total;
@@ -321,7 +327,7 @@ public final class JsonModuleProvider implements NativeModuleProvider {
                 if (!(entry.key() instanceof StringValue sk)) return MAX_OUTPUT_LENGTH + 1;
                 total += 2L + 6L * sk.value().length(); // "key"
                 total += 1; // :
-                total += estimateSerializedSize(entry.value(), depth + 1);
+                total += estimateSerializedSize(ctx, entry.value(), depth + 1);
                 if (total > MAX_OUTPUT_LENGTH) return total;
             }
             return total;

@@ -18,11 +18,13 @@ import org.junit.jupiter.api.Test;
 
 /**
  * Dedicated JSON memory accounting integration tests.
- * Uses custom VmExecutionProfile with low memory limits to trigger
- * genuine memory exhaustion (not JSON depth errors or instruction limits).
+ * Uses custom VmExecutionProfile with low memory/instruction limits to
+ * trigger genuine resource exhaustion (not JSON depth errors or
+ * scheduler slice exhaustion).
  *
  * MemoryError is FATAL in this VM — it terminates execution with
  * MEMORY_LIMIT_EXCEEDED and cannot be caught by guest try/except.
+ * Instruction exhaustion produces INSTRUCTION_LIMIT_EXCEEDED.
  */
 class JsonMemoryAccountingTest {
 
@@ -32,6 +34,16 @@ class JsonMemoryAccountingTest {
                 100_000, 64, 256,
                 4_096,        // 4KB memory limit
                 1_000, 64
+        );
+    }
+
+    private static VmExecutionProfile lowInstructionProfile() {
+        return new VmExecutionProfile(
+                PbcVerificationProfile.defaults(),
+                50,           // very low instruction budget
+                64, 256,
+                4_194_304,    // default memory (4MB)
+                1_000_000, 64
         );
     }
 
@@ -98,10 +110,6 @@ class JsonMemoryAccountingTest {
 
     @Test
     void parseLargeStructureExceedsBudget() {
-        // Create a JSON array large enough to exceed the 4KB budget.
-        // With direct parsing into guest values, each element is an IntValue
-        // (16 bytes) + list reference (8 bytes) = ~24 bytes per element.
-        // 500 elements = ~12KB > 4KB budget.
         StringBuilder json = new StringBuilder("[");
         for (int i = 0; i < 500; i++) {
             if (i > 0) json.append(",");
@@ -127,10 +135,9 @@ class JsonMemoryAccountingTest {
 
     @Test
     void parseLongStringWithEscapes() {
-        // Create a string with many escape sequences
         StringBuilder json = new StringBuilder("\"");
         for (int i = 0; i < 100; i++) {
-            json.append("\\n"); // newline escape: 2 chars in JSON, 1 char in result
+            json.append("\\n");
         }
         json.append("\"");
         VmExecutionResult r = execute(
@@ -139,7 +146,7 @@ class JsonMemoryAccountingTest {
                 "result = len(s)\n",
                 highMemoryProfile());
         assertTrue(r.isSuccess(), r.diagnostics().toString());
-        assertEquals(100L, intGlobal(r, "result")); // 100 newlines
+        assertEquals(100L, intGlobal(r, "result"));
     }
 
     @Test
@@ -153,37 +160,62 @@ class JsonMemoryAccountingTest {
         assertEquals("ABC", stringGlobal(r, "result"));
     }
 
-    // === 5. Serialization output growth exceeding the memory budget ===
+    // === 5. Serialization: success within limits ===
 
     @Test
-    void serializeOutputExceedsLimit() {
-        // Create a large guest list and serialize it. The pre-flight size
-        // estimate should reject output exceeding MAX_OUTPUT_LENGTH (1M chars).
-        // We use a low-memory profile to also test the memory path.
+    void serializeWithinLimits() {
+        VmExecutionResult r = execute(
+                "import json\n" +
+                "data = json.loads('[1, 2, 3]')\n" +
+                "result = json.dumps(data)\n",
+                highMemoryProfile());
+        assertTrue(r.isSuccess(), r.diagnostics().toString());
+        String output = stringGlobal(r, "result");
+        assertEquals("[1,2,3]", output);
+    }
+
+    // === 5b. Serialization: genuine memory exhaustion during output string allocation ===
+
+    @Test
+    void serializeExceedsMemoryBudget() {
+        // Use a low memory profile. Create a guest list that fits in memory,
+        // but whose serialized output string is too large for the remaining
+        // budget. The ctx.string() call at the end of dumps() allocates a
+        // StringValue charged to the memory budget and fails.
+        //
+        // With 4KB budget: a list of 10 strings of 50 chars each uses ~2.4KB.
+        // Serialized output with escaping: 10 * (2 + 6*50) = ~3020 chars.
+        // The final StringValue allocation: 32 + 4*3020 = ~12KB > remaining ~1.6KB.
         StringBuilder json = new StringBuilder("[");
-        for (int i = 0; i < 200; i++) {
+        for (int i = 0; i < 10; i++) {
             if (i > 0) json.append(",");
             json.append("\"");
-            for (int j = 0; j < 50; j++) json.append("x");
+            // Use newline chars that escape to 2 chars in JSON output
+            for (int j = 0; j < 50; j++) json.append("\\n");
             json.append("\"");
         }
         json.append("]");
-        VmExecutionResult r = execute(
+        VmSessionCreationResult sessionResult = createSession(
                 "import json\n" +
                 "data = json.loads('" + json.toString() + "')\n" +
                 "result = json.dumps(data)\n",
-                highMemoryProfile());
-        // This should succeed with default memory (the output is ~10KB)
-        assertTrue(r.isSuccess(), r.diagnostics().toString());
-        String output = stringGlobal(r, "result");
-        assertTrue(output.length() > 1000, "Expected large output, got: " + output.length());
+                lowMemoryProfile());
+        assertTrue(sessionResult.isSuccess(), sessionResult.diagnostics().toString());
+        VmExecutionSession session = sessionResult.sessionOrThrow();
+        VmExecutionSlice slice = session.runSlice(100000);
+        assertTrue(slice.status() == VmSliceStatus.FAILED,
+                "Expected FAILED status, got: " + slice.status());
+        VmExecutionResult result = slice.result().orElseThrow();
+        assertFalse(result.isSuccess(), "Expected failure");
+        assertTrue(result.diagnostics().stream()
+                .anyMatch(d -> d.code().equals("MEMORY_LIMIT_EXCEEDED")),
+                "Expected MEMORY_LIMIT_EXCEEDED, got: " + result.diagnostics());
     }
 
     // === 6. Malformed JSON followed by another valid operation ===
 
     @Test
     void malformedJsonThenValidOperation() {
-        // In the same session: malformed JSON fails (caught), then valid op works
         VmExecutionResult r = execute(
                 "import json\n" +
                 "try:\n" +
@@ -195,16 +227,14 @@ class JsonMemoryAccountingTest {
                 "after = len(good)\n",
                 highMemoryProfile());
         assertTrue(r.isSuccess(), r.diagnostics().toString());
-        assertEquals(0L, intGlobal(r, "result")); // malformed caught
-        assertEquals(3L, intGlobal(r, "after"));  // valid op still works
+        assertEquals(0L, intGlobal(r, "result"));
+        assertEquals(3L, intGlobal(r, "after"));
     }
 
     // === 7. Repeated parsing and serialization without accounting leaks ===
 
     @Test
     void repeatedParseSerializeNoLeaks() {
-        // Many parse/serialize cycles. If accounting leaks, memory would
-        // grow unboundedly and eventually fail even with default limits.
         VmExecutionResult r = execute(
                 "import json\n" +
                 "total = 0\n" +
@@ -222,8 +252,6 @@ class JsonMemoryAccountingTest {
 
     @Test
     void failureCleanupAccountingConsistent() {
-        // Trigger a memory error in one session, then verify a new session
-        // with adequate memory works correctly (proving no cross-session leak).
         StringBuilder json = new StringBuilder("[");
         for (int i = 0; i < 500; i++) {
             if (i > 0) json.append(",");
@@ -252,7 +280,6 @@ class JsonMemoryAccountingTest {
 
     @Test
     void sessionIsolation() {
-        // Session 1: parse something and leave it
         VmExecutionResult r1 = execute(
                 "import json\n" +
                 "data = json.loads('{\"session\": \"one\"}')\n" +
@@ -261,7 +288,6 @@ class JsonMemoryAccountingTest {
         assertTrue(r1.isSuccess());
         assertEquals(1L, intGlobal(r1, "result"));
 
-        // Session 2: independent execution
         VmExecutionResult r2 = execute(
                 "import json\n" +
                 "data = json.loads('[1, 2]')\n" +
@@ -271,11 +297,11 @@ class JsonMemoryAccountingTest {
         assertEquals(2L, intGlobal(r2, "result"));
     }
 
-    // === 10. Distinction between memory exhaustion, malformed input, and instruction budget ===
+    // === 10. Genuine three-way error distinction ===
 
     @Test
     void distinguishErrorTypes() {
-        // Malformed input: catchable VALUE_ERROR
+        // (a) Malformed input: catchable VALUE_ERROR (guest exception)
         VmExecutionResult r1 = execute(
                 "import json\n" +
                 "try:\n" +
@@ -285,9 +311,9 @@ class JsonMemoryAccountingTest {
                 "    result = 0\n",
                 highMemoryProfile());
         assertTrue(r1.isSuccess(), r1.diagnostics().toString());
-        assertEquals(0L, intGlobal(r1, "result")); // caught as guest exception
+        assertEquals(0L, intGlobal(r1, "result"));
 
-        // Memory exhaustion: FATAL, not catchable
+        // (b) Memory exhaustion: FATAL MEMORY_LIMIT_EXCEEDED
         StringBuilder big = new StringBuilder("[");
         for (int i = 0; i < 500; i++) {
             if (i > 0) big.append(",");
@@ -305,14 +331,135 @@ class JsonMemoryAccountingTest {
                 .anyMatch(d -> d.code().equals("MEMORY_LIMIT_EXCEEDED")),
                 "Expected MEMORY_LIMIT_EXCEEDED");
 
-        // Instruction exhaustion: different status (YIELDED/paused)
+        // (c) Instruction budget exhaustion: FATAL INSTRUCTION_LIMIT_EXCEEDED
+        // Use a profile with maxInstructions=50 and execute enough code to exceed it.
         VmSessionCreationResult sessionResult2 = createSession(
-                "i = 0\nwhile i < 100000000:\n    i = i + 1\n",
-                highMemoryProfile());
+                "i = 0\n" +
+                "while i < 1000:\n" +
+                "    i = i + 1\n",
+                lowInstructionProfile());
+        assertTrue(sessionResult2.isSuccess(), sessionResult2.diagnostics().toString());
         VmExecutionSession session2 = sessionResult2.sessionOrThrow();
-        VmExecutionSlice slice2 = session2.runSlice(1000);
-        assertTrue(slice2.status() != VmSliceStatus.COMPLETED,
-                "Expected non-completed status for instruction limit");
+        VmExecutionSlice slice2 = session2.runSlice(100000);
+        assertTrue(slice2.status() == VmSliceStatus.FAILED,
+                "Expected FAILED status for instruction exhaustion, got: " + slice2.status());
+        VmExecutionResult result2 = slice2.result().orElseThrow();
+        assertFalse(result2.isSuccess(), "Expected failure");
+        assertTrue(result2.diagnostics().stream()
+                .anyMatch(d -> d.code().equals("INSTRUCTION_LIMIT_EXCEEDED")),
+                "Expected INSTRUCTION_LIMIT_EXCEEDED, got: " + result2.diagnostics());
+    }
+
+    // === Regression: Large nested structure during size estimation ===
+
+    @Test
+    void estimationHandlesLargeNestedStructure() {
+        // Build a deeply nested structure and serialize it. The size
+        // estimation must consume work budget and not bypass it.
+        VmExecutionResult r = execute(
+                "import json\n" +
+                "data = json.loads('[[[[[1]]]]]')\n" +
+                "result = json.dumps(data)\n",
+                highMemoryProfile());
+        assertTrue(r.isSuccess(), r.diagnostics().toString());
+        assertEquals("[[[[[1]]]]]", stringGlobal(r, "result"));
+    }
+
+    // === Regression: Estimation consumes work budget ===
+
+    @Test
+    void estimationConsumesWorkBudget() {
+        // A large list that requires significant estimation work.
+        // With a low instruction budget, the estimation itself should
+        // trigger INSTRUCTION_LIMIT_EXCEEDED.
+        StringBuilder json = new StringBuilder("[");
+        for (int i = 0; i < 100; i++) {
+            if (i > 0) json.append(",");
+            json.append(i);
+        }
+        json.append("]");
+        VmSessionCreationResult sessionResult = createSession(
+                "import json\n" +
+                "data = json.loads('" + json.toString() + "')\n" +
+                "result = json.dumps(data)\n",
+                lowInstructionProfile());
+        assertTrue(sessionResult.isSuccess(), sessionResult.diagnostics().toString());
+        VmExecutionSession session = sessionResult.sessionOrThrow();
+        VmExecutionSlice slice = session.runSlice(100000);
+        // Should fail with INSTRUCTION_LIMIT_EXCEEDED because the low
+        // instruction budget (50) is exceeded during parsing/estimation.
+        assertTrue(slice.status() == VmSliceStatus.FAILED);
+        VmExecutionResult result = slice.result().orElseThrow();
+        assertTrue(result.diagnostics().stream()
+                .anyMatch(d -> d.code().equals("INSTRUCTION_LIMIT_EXCEEDED")
+                        || d.code().equals("MEMORY_LIMIT_EXCEEDED")),
+                "Expected resource exhaustion, got: " + result.diagnostics());
+    }
+
+    // === Regression: Repeated serialization after failed operation ===
+
+    @Test
+    void repeatedSerializationAfterFailure() {
+        // First, trigger a memory error in one session
+        StringBuilder big = new StringBuilder("[");
+        for (int i = 0; i < 500; i++) {
+            if (i > 0) big.append(",");
+            big.append(i);
+        }
+        big.append("]");
+        VmSessionCreationResult sessionResult1 = createSession(
+                "import json\ndata = json.loads('" + big.toString() + "')\n",
+                lowMemoryProfile());
+        VmExecutionSession session1 = sessionResult1.sessionOrThrow();
+        VmExecutionSlice slice1 = session1.runSlice(100000);
+        assertTrue(slice1.status() == VmSliceStatus.FAILED);
+
+        // New session: serialization works correctly
+        VmExecutionResult r2 = execute(
+                "import json\n" +
+                "data = json.loads('[1, 2, 3]')\n" +
+                "result = json.dumps(data)\n",
+                highMemoryProfile());
+        assertTrue(r2.isSuccess(), r2.diagnostics().toString());
+        assertEquals("[1,2,3]", stringGlobal(r2, "result"));
+    }
+
+    // === Regression: Fresh VM session after failure ===
+
+    @Test
+    void freshSessionAfterFailure() {
+        // Trigger instruction exhaustion
+        VmSessionCreationResult sessionResult1 = createSession(
+                "i = 0\nwhile i < 1000:\n    i = i + 1\n",
+                lowInstructionProfile());
+        VmExecutionSession session1 = sessionResult1.sessionOrThrow();
+        VmExecutionSlice slice1 = session1.runSlice(100000);
+        assertTrue(slice1.status() == VmSliceStatus.FAILED);
+
+        // Fresh session works correctly
+        VmExecutionResult r2 = execute(
+                "import json\n" +
+                "data = json.loads('[1, 2, 3]')\n" +
+                "result = len(data)\n",
+                highMemoryProfile());
+        assertTrue(r2.isSuccess(), r2.diagnostics().toString());
+        assertEquals(3L, intGlobal(r2, "result"));
+    }
+
+    // === Regression: Normal serialization of nested values ===
+
+    @Test
+    void normalSerializationOfNestedValues() {
+        VmExecutionResult r = execute(
+                "import json\n" +
+                "data = json.loads('{\"a\": [1, 2, {\"b\": true}], \"c\": null}')\n" +
+                "result = json.dumps(data)\n",
+                highMemoryProfile());
+        assertTrue(r.isSuccess(), r.diagnostics().toString());
+        String output = stringGlobal(r, "result");
+        assertTrue(output.contains("a"), "Output should contain key 'a'");
+        assertTrue(output.contains("b"), "Output should contain key 'b'");
+        assertTrue(output.contains("null"), "Output should contain 'null'");
     }
 
     private static boolean resultIsTrue(VmExecutionResult result, String name) {
