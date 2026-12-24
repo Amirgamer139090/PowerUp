@@ -8,7 +8,6 @@ import dev.powerup.runtime.ListValue;
 import dev.powerup.runtime.NoneValue;
 import dev.powerup.runtime.StringValue;
 import dev.powerup.runtime.Value;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -17,10 +16,25 @@ import java.util.Map;
  * Native implementation of the "json" standard library module.
  * Provides a bounded JSON parser and serializer.
  * Supports: null, booleans, numbers, strings, arrays, objects.
+ *
+ * Memory accounting:
+ * - The parser builds guest values DIRECTLY (no intermediate host
+ *   ArrayList/HashMap object graph). Each guest value is created through
+ *   NativeCallContext, which routes through ValueRuntime/ResourceAccounting/
+ *   ManagedHeap. List and dict growth is accounted via collectionGrown().
+ * - String parsing uses a JVM StringBuilder as a temporary buffer. This is
+ *   bounded JVM overhead (max input 1M chars); the final guest StringValue
+ *   is accounted via ctx.string().
+ * - Serialization builds a JVM StringBuilder. Its growth is bounded by the
+ *   size of the guest value being serialized (which is itself bounded by
+ *   the VM memory budget). The final guest StringValue is accounted via
+ *   ctx.string(). A pre-flight size estimate rejects output exceeding
+ *   MAX_OUTPUT_LENGTH before buffer expansion.
  */
 public final class JsonModuleProvider implements NativeModuleProvider {
     private static final int MAX_DEPTH = 64;
     private static final int MAX_INPUT_LENGTH = 1_000_000;
+    private static final int MAX_OUTPUT_LENGTH = 1_000_000;
 
     @Override
     public String moduleName() {
@@ -41,8 +55,7 @@ public final class JsonModuleProvider implements NativeModuleProvider {
                 throw c.valueError("JSON input too large");
             }
             try {
-                Object parsed = new Parser(input, c).parse();
-                return toGuest(c, parsed, 0);
+                return new Parser(input, c).parse();
             } catch (JsonException e) {
                 throw c.valueError("Invalid JSON: " + e.getMessage());
             }
@@ -52,11 +65,19 @@ public final class JsonModuleProvider implements NativeModuleProvider {
             if (args.size() < 1 || args.size() > 2) {
                 throw c.typeError("dumps expects 1 or 2 arguments");
             }
-            StringBuilder sb = new StringBuilder();
+            // Pre-flight: estimate serialized size to bound StringBuilder growth
+            long estimatedSize = estimateSerializedSize(args.get(0), 0);
+            if (estimatedSize > MAX_OUTPUT_LENGTH) {
+                throw c.valueError("JSON output too large (estimated " + estimatedSize + " chars)");
+            }
+            StringBuilder sb = new StringBuilder((int) Math.min(estimatedSize, 65536));
             try {
                 writeGuest(c, args.get(0), sb, 0);
             } catch (JsonException e) {
                 throw c.valueError(e.getMessage());
+            }
+            if (sb.length() > MAX_OUTPUT_LENGTH) {
+                throw c.valueError("JSON output exceeds maximum length");
             }
             return c.string(sb.toString());
         }, 1, 2));
@@ -64,7 +85,7 @@ public final class JsonModuleProvider implements NativeModuleProvider {
         return Map.copyOf(exports);
     }
 
-    // === Parser ===
+    // === Parser: builds guest values directly ===
 
     private static final class JsonException extends RuntimeException {
         JsonException(String message) { super(message); }
@@ -80,9 +101,9 @@ public final class JsonModuleProvider implements NativeModuleProvider {
             this.ctx = ctx;
         }
 
-        Object parse() {
+        Value parse() {
             skipWhitespace();
-            Object result = parseValue(0);
+            Value result = parseValue(0);
             skipWhitespace();
             if (pos != input.length()) {
                 throw new JsonException("Unexpected trailing characters");
@@ -91,31 +112,27 @@ public final class JsonModuleProvider implements NativeModuleProvider {
         }
 
         private void work(int units) {
-            try {
-                ctx.consumeWork(units);
-            } catch (VmFailure e) {
-                throw e;
-            }
+            ctx.consumeWork(units);
         }
 
-        private Object parseValue(int depth) {
+        private Value parseValue(int depth) {
             if (depth > MAX_DEPTH) throw new JsonException("Nesting too deep");
             work(1);
             skipWhitespace();
             if (pos >= input.length()) throw new JsonException("Unexpected end of input");
             char ch = input.charAt(pos);
             return switch (ch) {
-                case 'n' -> parseLiteral("null", null);
-                case 't' -> parseLiteral("true", Boolean.TRUE);
-                case 'f' -> parseLiteral("false", Boolean.FALSE);
-                case '"' -> parseString();
+                case 'n' -> parseLiteral("null", ctx.none());
+                case 't' -> parseLiteral("true", ctx.bool(true));
+                case 'f' -> parseLiteral("false", ctx.bool(false));
+                case '"' -> ctx.string(parseStringRaw());
                 case '[' -> parseArray(depth);
                 case '{' -> parseObject(depth);
                 default -> parseNumber();
             };
         }
 
-        private Object parseLiteral(String literal, Object value) {
+        private Value parseLiteral(String literal, Value value) {
             if (!input.startsWith(literal, pos)) {
                 throw new JsonException("Invalid literal");
             }
@@ -123,7 +140,13 @@ public final class JsonModuleProvider implements NativeModuleProvider {
             return value;
         }
 
-        private String parseString() {
+        /**
+         * Parses a JSON string and returns the raw Java String.
+         * Used for dict keys (which need a raw String before creating
+         * a guest StringValue) and for string values (wrapped by ctx.string()).
+         * The StringBuilder is bounded JVM overhead (max input 1M chars).
+         */
+        private String parseStringRaw() {
             expect('"');
             StringBuilder sb = new StringBuilder();
             while (pos < input.length()) {
@@ -157,9 +180,10 @@ public final class JsonModuleProvider implements NativeModuleProvider {
             throw new JsonException("Unterminated string");
         }
 
-        private List<Object> parseArray(int depth) {
+        private Value parseArray(int depth) {
             expect('[');
-            List<Object> list = new ArrayList<>();
+            // Create an empty guest ListValue — header is accounted via ctx.list()
+            ListValue list = (ListValue) ctx.list(List.of());
             skipWhitespace();
             if (peek(']')) {
                 pos++;
@@ -167,7 +191,13 @@ public final class JsonModuleProvider implements NativeModuleProvider {
             }
             while (true) {
                 work(1);
-                list.add(parseValue(depth + 1));
+                Value element = parseValue(depth + 1);
+                try {
+                    // list.add() accounts via accounting.collectionGrown()
+                    list.add(element);
+                } catch (dev.powerup.runtime.MemoryError e) {
+                    throw ctx.memoryError("JSON array growth exceeded memory budget: " + e.getMessage());
+                }
                 skipWhitespace();
                 if (peek(',')) {
                     pos++;
@@ -178,33 +208,42 @@ public final class JsonModuleProvider implements NativeModuleProvider {
             }
         }
 
-        private Map<String, Object> parseObject(int depth) {
+        private Value parseObject(int depth) {
             expect('{');
-            Map<String, Object> map = new HashMap<>();
+            // Create an empty guest DictValue — header is accounted via ctx.dict()
+            DictValue dict = (DictValue) ctx.dict(Map.of());
             skipWhitespace();
             if (peek('}')) {
                 pos++;
-                return map;
+                return dict;
             }
             while (true) {
                 work(1);
                 skipWhitespace();
-                String key = parseString();
+                String rawKey = parseStringRaw();
                 skipWhitespace();
                 expect(':');
-                Object value = parseValue(depth + 1);
-                map.put(key, value); // Last duplicate key wins
+                Value value = parseValue(depth + 1);
+                try {
+                    Value keyValue = ctx.string(rawKey);
+                    // dict.put() accounts via accounting.collectionGrown() for new entries
+                    dict.put(keyValue, value);
+                } catch (dev.powerup.runtime.TypeError e) {
+                    throw ctx.typeError("Invalid JSON object key: " + e.getMessage());
+                } catch (dev.powerup.runtime.MemoryError e) {
+                    throw ctx.memoryError("JSON object growth exceeded memory budget: " + e.getMessage());
+                }
                 skipWhitespace();
                 if (peek(',')) {
                     pos++;
                     continue;
                 }
                 expect('}');
-                return map;
+                return dict;
             }
         }
 
-        private Object parseNumber() {
+        private Value parseNumber() {
             work(1);
             int start = pos;
             if (peek('-')) pos++;
@@ -222,9 +261,9 @@ public final class JsonModuleProvider implements NativeModuleProvider {
             String numStr = input.substring(start, pos);
             try {
                 if (numStr.contains(".") || numStr.contains("e") || numStr.contains("E")) {
-                    return Double.parseDouble(numStr);
+                    return ctx.floating(Double.parseDouble(numStr));
                 }
-                return Long.parseLong(numStr);
+                return ctx.integer(Long.parseLong(numStr));
             } catch (NumberFormatException e) {
                 throw new JsonException("Invalid number: " + numStr);
             }
@@ -246,14 +285,54 @@ public final class JsonModuleProvider implements NativeModuleProvider {
 
     // === Serializer ===
 
+    /**
+     * Estimates the serialized size of a guest value to bound StringBuilder
+     * growth before expansion. Returns an upper-bound estimate in chars.
+     */
+    private static long estimateSerializedSize(Value value, int depth) {
+        if (depth > MAX_DEPTH) return MAX_OUTPUT_LENGTH + 1;
+        if (value instanceof NoneValue) return 4; // "null"
+        if (value instanceof BooleanValue) return 5; // "true"/"false"
+        if (value instanceof IntValue iv) {
+            return Math.max(1, Long.toString(iv.value()).length());
+        }
+        if (value instanceof FloatValue fv) {
+            return Math.max(1, Double.toString(fv.value()).length());
+        }
+        if (value instanceof StringValue sv) {
+            // Each char may need escaping (up to 6 chars for unicode escape)
+            return 2L + 6L * sv.value().length();
+        }
+        if (value instanceof ListValue lv) {
+            long total = 2; // [ ]
+            for (int i = 0; i < lv.size(); i++) {
+                if (i > 0) total += 1; // ,
+                total += estimateSerializedSize(lv.get(i), depth + 1);
+                if (total > MAX_OUTPUT_LENGTH) return total;
+            }
+            return total;
+        }
+        if (value instanceof DictValue dv) {
+            long total = 2; // { }
+            boolean first = true;
+            for (dev.powerup.runtime.DictionaryEntry entry : dv.entries()) {
+                if (!first) total += 1; // ,
+                first = false;
+                if (!(entry.key() instanceof StringValue sk)) return MAX_OUTPUT_LENGTH + 1;
+                total += 2L + 6L * sk.value().length(); // "key"
+                total += 1; // :
+                total += estimateSerializedSize(entry.value(), depth + 1);
+                if (total > MAX_OUTPUT_LENGTH) return total;
+            }
+            return total;
+        }
+        return MAX_OUTPUT_LENGTH + 1; // unsupported type
+    }
+
     private static void writeGuest(VmNativeFunction.NativeCallContext ctx, Value value,
             StringBuilder sb, int depth) {
         if (depth > MAX_DEPTH) throw new JsonException("Nesting too deep");
-        try {
-            ctx.consumeWork(1);
-        } catch (VmFailure e) {
-            throw e;
-        }
+        ctx.consumeWork(1);
         if (value instanceof NoneValue) {
             sb.append("null");
         } else if (value instanceof BooleanValue bv) {
@@ -295,11 +374,7 @@ public final class JsonModuleProvider implements NativeModuleProvider {
     private static void writeString(VmNativeFunction.NativeCallContext ctx, StringBuilder sb, String s) {
         sb.append('"');
         for (char ch : s.toCharArray()) {
-            try {
-                ctx.consumeWork(1);
-            } catch (VmFailure e) {
-                throw e;
-            }
+            ctx.consumeWork(1);
             switch (ch) {
                 case '"' -> sb.append("\\\"");
                 case '\\' -> sb.append("\\\\");
@@ -318,35 +393,5 @@ public final class JsonModuleProvider implements NativeModuleProvider {
             }
         }
         sb.append('"');
-    }
-
-    // === Conversion ===
-
-    private static Value toGuest(VmNativeFunction.NativeCallContext ctx, Object obj, int depth) {
-        if (depth > MAX_DEPTH) throw new JsonException("Nesting too deep");
-        try {
-            ctx.consumeWork(1);
-        } catch (VmFailure e) {
-            throw e;
-        }
-        if (obj == null) return ctx.none();
-        if (obj instanceof Boolean b) return ctx.bool(b);
-        if (obj instanceof Long l) return ctx.integer(l);
-        if (obj instanceof Double d) return ctx.floating(d);
-        if (obj instanceof String s) return ctx.string(s);
-        if (obj instanceof List<?> list) {
-            List<Value> items = new ArrayList<>();
-            for (Object item : list) items.add(toGuest(ctx, item, depth + 1));
-            return ctx.list(items);
-        }
-        if (obj instanceof Map<?, ?> map) {
-            Map<Value, Value> entries = new HashMap<>();
-            for (Map.Entry<?, ?> entry : map.entrySet()) {
-                entries.put(ctx.string((String) entry.getKey()),
-                        toGuest(ctx, entry.getValue(), depth + 1));
-            }
-            return ctx.dict(entries);
-        }
-        throw new JsonException("Unsupported parsed value");
     }
 }

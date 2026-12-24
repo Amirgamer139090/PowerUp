@@ -339,6 +339,44 @@ are module-level functions taking the deque as the first argument:
 - `collections.deque_extendleft(d, iterable)` — extend from left (reversed)
 - `len(d)` — length (uses the existing `len()` builtin)
 
+### JSON memory accounting
+
+The JSON module (`json.loads` / `json.dumps`) implements explicit memory
+accounting:
+
+**Parsing (`loads`):**
+- Parses JSON **directly into guest values** — no intermediate host
+  `ArrayList`/`HashMap` object graph is created.
+- Each guest value is created through `NativeCallContext`, routing through
+  `ValueRuntime`/`ResourceAccounting`/`ManagedHeap`.
+- List growth is accounted via `ListValue.add()` → `collectionGrown()`.
+- Dict growth is accounted via `DictValue.put()` → `collectionGrown()`.
+- String parsing uses a JVM `StringBuilder` as a temporary buffer. This is
+  **bounded JVM overhead** (max input 1M chars); the final guest
+  `StringValue` is accounted via `ctx.string()`.
+- Input size is bounded (1M chars), nesting depth bounded (64 levels).
+- Parsing work consumes the instruction budget via `consumeWork()`.
+
+**Serialization (`dumps`):**
+- Pre-flight size estimation (`estimateSerializedSize`) rejects output
+  exceeding `MAX_OUTPUT_LENGTH` (1M chars) before buffer expansion.
+- The output `StringBuilder` is **bounded JVM overhead** — its growth is
+  bounded by the size of the guest value being serialized (which is itself
+  bounded by the VM memory budget).
+- The final guest `StringValue` is accounted via `ctx.string()`.
+- Serialization work consumes the instruction budget via `consumeWork()`.
+
+**What is and is not accounted:**
+- ✅ Guest-managed memory: all `Value` objects (strings, lists, dicts,
+  numbers, booleans, None) are accounted through the VM's
+  `ResourceAccounting`/`ManagedHeap`.
+- ✅ Accounted temporary native memory: list/dict growth during parsing.
+- ⚠️ JVM runtime overhead (not precisely measurable by the guest budget):
+  `StringBuilder` buffers during string parsing and serialization. These
+  are bounded by the input size limit (1M chars) and the guest value size
+  (bounded by the VM memory budget), but the JVM does not charge them to
+  `ResourceAccounting`.
+
 ### GC safety for native iterators
 
 `NativeIteratorValue` implements `HeapReferenceValue`, allowing the GC
