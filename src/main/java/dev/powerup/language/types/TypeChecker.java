@@ -4,9 +4,11 @@ import dev.powerup.language.SourceLocation;
 import dev.powerup.language.ast.Ast.*;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Conservative static type checker for the Power Up! language.
@@ -17,8 +19,18 @@ import java.util.Optional;
  */
 public final class TypeChecker {
     private final List<TypeCheckDiagnostic> diagnostics = new ArrayList<>();
-    private final Map<String, TypeDescriptor> functionSignatures = new HashMap<>();
+    private final Map<String, FuncSig> functionSignatures = new HashMap<>();
+    private final Map<String, ClassInfo> classInfos = new HashMap<>();
     private TypeDescriptor currentReturnType = TypeDescriptor.unknown();
+
+    private record FuncSig(List<String> paramNames, List<ParameterKind> paramKinds,
+                           List<TypeDescriptor> paramTypes, List<Boolean> hasDefaults,
+                           TypeDescriptor returnType) {
+    }
+
+    private record ClassInfo(String name, Optional<String> baseName,
+                             Map<String, FuncSig> methods) {
+    }
 
     public static TypeCheckResult check(Program program) {
         TypeChecker checker = new TypeChecker();
@@ -28,24 +40,134 @@ public final class TypeChecker {
 
     private void checkProgram(Program program) {
         collectFunctionSignatures(program.statements());
+        collectClassInfos(program.statements());
         checkStatements(program.statements(), new HashMap<>());
+        checkMethodOverrides();
     }
 
     private void collectFunctionSignatures(List<Statement> statements) {
         for (Statement statement : statements) {
             if (statement instanceof FunctionDefinition func) {
-                List<TypeDescriptor> paramTypes = new ArrayList<>();
-                for (Optional<TypeExpr> ann : func.parameterAnnotations()) {
-                    paramTypes.add(ann.map(TypeResolver::resolve)
-                            .map(TypeResolver.TypeResolutionResult::descriptor)
-                            .orElse(TypeDescriptor.unknown()));
+                functionSignatures.put(func.name().name(), buildFuncSig(func));
+            }
+        }
+    }
+
+    private void collectClassInfos(List<Statement> statements) {
+        for (Statement statement : statements) {
+            if (statement instanceof ClassDefinition classDef) {
+                Map<String, FuncSig> methods = new HashMap<>();
+                for (ClassItem item : classDef.items()) {
+                    if (item instanceof MethodDefinition method) {
+                        methods.put(method.function().name().name(),
+                                buildFuncSig(method.function()));
+                    }
                 }
-                TypeDescriptor returnType = func.returnAnnotation()
-                        .map(TypeResolver::resolve)
-                        .map(TypeResolver.TypeResolutionResult::descriptor)
-                        .orElse(TypeDescriptor.unknown());
-                functionSignatures.put(func.name().name(),
-                        new TypeDescriptor.Function(paramTypes, returnType));
+                String baseName = classDef.base().isPresent()
+                        && classDef.base().orElseThrow() instanceof Name baseNameExpr
+                        ? baseNameExpr.name() : null;
+                classInfos.put(classDef.name().name(),
+                        new ClassInfo(classDef.name().name(), Optional.ofNullable(baseName), methods));
+            }
+        }
+    }
+
+    private FuncSig buildFuncSig(FunctionDefinition func) {
+        List<String> paramNames = new ArrayList<>();
+        List<ParameterKind> paramKinds = new ArrayList<>();
+        List<TypeDescriptor> paramTypes = new ArrayList<>();
+        List<Boolean> hasDefaults = new ArrayList<>();
+        for (int i = 0; i < func.parameters().size(); i++) {
+            paramNames.add(func.parameters().get(i).name());
+            paramKinds.add(i < func.parameterKinds().size()
+                    ? func.parameterKinds().get(i) : ParameterKind.POSITIONAL_OR_KEYWORD);
+            paramTypes.add(func.parameterAnnotations().get(i)
+                    .map(TypeResolver::resolve)
+                    .map(TypeResolver.TypeResolutionResult::descriptor)
+                    .orElse(TypeDescriptor.unknown()));
+            hasDefaults.add(i < func.defaults().size() && func.defaults().get(i).isPresent());
+        }
+        TypeDescriptor returnType = func.returnAnnotation()
+                .map(TypeResolver::resolve)
+                .map(TypeResolver.TypeResolutionResult::descriptor)
+                .orElse(TypeDescriptor.unknown());
+        return new FuncSig(paramNames, paramKinds, paramTypes, hasDefaults, returnType);
+    }
+
+    private void checkMethodOverrides() {
+        for (ClassInfo classInfo : classInfos.values()) {
+            if (classInfo.baseName().isEmpty()) {
+                continue;
+            }
+            String baseName = classInfo.baseName().orElseThrow();
+            ClassInfo baseInfo = classInfos.get(baseName);
+            if (baseInfo == null) {
+                continue; // Base class not in same module — cannot check
+            }
+            for (Map.Entry<String, FuncSig> entry : classInfo.methods().entrySet()) {
+                String methodName = entry.getKey();
+                // Constructors can have different signatures in subclasses
+                if (methodName.equals("__init__")) {
+                    continue;
+                }
+                FuncSig childSig = entry.getValue();
+                FuncSig baseSig = findMethodInHierarchy(baseInfo, methodName);
+                if (baseSig == null) {
+                    continue;
+                }
+                checkOverrideCompatibility(classInfo.name(), baseName, methodName, baseSig, childSig);
+            }
+        }
+    }
+
+    private FuncSig findMethodInHierarchy(ClassInfo classInfo, String methodName) {
+        FuncSig sig = classInfo.methods().get(methodName);
+        if (sig != null) {
+            return sig;
+        }
+        if (classInfo.baseName().isPresent()) {
+            ClassInfo baseInfo = classInfos.get(classInfo.baseName().orElseThrow());
+            if (baseInfo != null) {
+                return findMethodInHierarchy(baseInfo, methodName);
+            }
+        }
+        return null;
+    }
+
+    private void checkOverrideCompatibility(String className, String baseName, String methodName,
+            FuncSig baseSig, FuncSig childSig) {
+        // Check return type compatibility (covariant: child return must be assignable to base return)
+        if (!baseSig.returnType().isUnknown() && !childSig.returnType().isUnknown()
+                && !baseSig.returnType().isAssignableFrom(childSig.returnType())) {
+            report(new SourceLocation(0, 1, 1), "OVERRIDE_RETURN_TYPE_MISMATCH",
+                    "Method '" + methodName + "' in class '" + className + "' overrides '" + baseName
+                            + "' but return type " + childSig.returnType().displayName()
+                            + " is not assignable to base return type "
+                            + baseSig.returnType().displayName());
+        }
+        // Check parameter count compatibility
+        int baseCount = (int) baseSig.paramKinds().stream()
+                .filter(k -> k != ParameterKind.VARIADIC_POSITIONAL
+                        && k != ParameterKind.VARIADIC_KEYWORD).count();
+        int childCount = (int) childSig.paramKinds().stream()
+                .filter(k -> k != ParameterKind.VARIADIC_POSITIONAL
+                        && k != ParameterKind.VARIADIC_KEYWORD).count();
+        if (baseCount != childCount) {
+            report(new SourceLocation(0, 1, 1), "OVERRIDE_PARAMETER_COUNT_MISMATCH",
+                    "Method '" + methodName + "' in class '" + className + "' overrides '" + baseName
+                            + "' but has " + childCount + " parameters instead of " + baseCount);
+            return;
+        }
+        // Check parameter type compatibility (contravariant: child param must accept base param type)
+        for (int i = 0; i < baseCount; i++) {
+            TypeDescriptor baseParam = baseSig.paramTypes().get(i);
+            TypeDescriptor childParam = childSig.paramTypes().get(i);
+            if (!baseParam.isUnknown() && !childParam.isUnknown()
+                    && !childParam.isAssignableFrom(baseParam)) {
+                report(new SourceLocation(0, 1, 1), "OVERRIDE_PARAMETER_TYPE_MISMATCH",
+                        "Method '" + methodName + "' in class '" + className + "' overrides '" + baseName
+                                + "' but parameter " + i + " type " + childParam.displayName()
+                                + " does not accept base parameter type " + baseParam.displayName());
             }
         }
     }
@@ -270,10 +392,10 @@ public final class TypeChecker {
 
     private TypeDescriptor inferCall(FunctionCall call, Map<String, TypeDescriptor> scope) {
         if (call.callee() instanceof Name name) {
-            TypeDescriptor sig = functionSignatures.get(name.name());
-            if (sig instanceof TypeDescriptor.Function funcSig) {
-                checkCallArguments(call, funcSig, scope);
-                return funcSig.returnType();
+            FuncSig sig = functionSignatures.get(name.name());
+            if (sig != null) {
+                checkCallArguments(call, sig, scope);
+                return sig.returnType();
             }
         }
         // Also check arguments even for unknown functions
@@ -286,16 +408,30 @@ public final class TypeChecker {
         return TypeDescriptor.unknown();
     }
 
-    private void checkCallArguments(FunctionCall call, TypeDescriptor.Function sig,
+    private void checkCallArguments(FunctionCall call, FuncSig sig,
             Map<String, TypeDescriptor> scope) {
-        List<TypeDescriptor> paramTypes = sig.parameterTypes();
+        List<TypeDescriptor> paramTypes = sig.paramTypes();
+        List<String> paramNames = sig.paramNames();
+        List<ParameterKind> paramKinds = sig.paramKinds();
         List<Expression> args = call.arguments();
+
+        // Track which parameters have been filled
+        boolean[] filled = new boolean[paramTypes.size()];
 
         // Check positional arguments
         int count = Math.min(paramTypes.size(), args.size());
         for (int i = 0; i < count; i++) {
+            // Skip variadic positional
+            if (i < paramKinds.size() && paramKinds.get(i) == ParameterKind.VARIADIC_POSITIONAL) {
+                for (int j = i; j < args.size(); j++) {
+                    inferExpression(args.get(j), scope);
+                }
+                break;
+            }
+            filled[i] = true;
             TypeDescriptor expected = paramTypes.get(i);
             if (expected.isUnknown()) {
+                inferExpression(args.get(i), scope);
                 continue;
             }
             TypeDescriptor actual = inferExpression(args.get(i), scope);
@@ -307,9 +443,46 @@ public final class TypeChecker {
         }
 
         // Check keyword arguments
+        Set<String> seenKeywords = new HashSet<>();
         for (KeywordArgument kw : call.keywords()) {
-            inferExpression(kw.value(), scope);
-            // TODO: match keyword names to parameter names for precise checking
+            String kwName = kw.name().name();
+            if (!seenKeywords.add(kwName)) {
+                report(kw.location(), "DUPLICATE_KEYWORD_ARGUMENT",
+                        "Duplicate keyword argument: " + kwName);
+                continue;
+            }
+            int paramIndex = paramNames.indexOf(kwName);
+            if (paramIndex < 0) {
+                // Check for variadic keyword
+                boolean hasVariadicKw = paramKinds.stream()
+                        .anyMatch(k -> k == ParameterKind.VARIADIC_KEYWORD);
+                if (!hasVariadicKw) {
+                    report(kw.location(), "UNEXPECTED_KEYWORD_ARGUMENT",
+                            "Unexpected keyword argument: " + kwName);
+                }
+                inferExpression(kw.value(), scope);
+                continue;
+            }
+            if (filled[paramIndex]) {
+                report(kw.location(), "DUPLICATE_ARGUMENT",
+                        "Parameter '" + kwName + "' already filled by positional argument");
+                continue;
+            }
+            if (paramIndex < paramKinds.size()
+                    && paramKinds.get(paramIndex) == ParameterKind.POSITIONAL_ONLY) {
+                report(kw.location(), "KEYWORD_NOT_ALLOWED",
+                        "Parameter '" + kwName + "' is positional-only");
+                continue;
+            }
+            filled[paramIndex] = true;
+            TypeDescriptor expected = paramTypes.get(paramIndex);
+            TypeDescriptor actual = inferExpression(kw.value(), scope);
+            if (!expected.isUnknown() && !actual.isUnknown()
+                    && !expected.isAssignableFrom(actual)) {
+                report(kw.location(), "ARGUMENT_TYPE_MISMATCH",
+                        "Keyword argument '" + kwName + "' expects " + expected.displayName()
+                                + " but got " + actual.displayName());
+            }
         }
     }
 

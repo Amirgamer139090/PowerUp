@@ -68,6 +68,10 @@ final class InstructionEmitter {
         instructions.add(new Instruction(opcode, operand, null, location, -1));
     }
 
+    Instruction lastInstruction() {
+        return instructions.get(instructions.size() - 1);
+    }
+
     void emitMakeFunction(long functionId, int defaultCount, SourceLocation location) throws CompilationException {
         if (defaultCount < 0) {
             throw new IllegalArgumentException("defaultCount must be non-negative");

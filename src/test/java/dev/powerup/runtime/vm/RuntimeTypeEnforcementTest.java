@@ -178,6 +178,53 @@ class RuntimeTypeEnforcementTest {
         assertTrue(result.isSuccess(), result.diagnostics().toString());
     }
 
+    @Test
+    void typedLocalAcceptsCorrectType() {
+        VmExecutionResult result = execute(
+                "def foo():\n    x: int = 42\n    return x\nresult = foo()\n");
+        assertTrue(result.isSuccess(), result.diagnostics().toString());
+        assertEquals(42, intGlobal(result, "result"));
+    }
+
+    @Test
+    void typedLocalRejectsWrongTypeAtRuntime() {
+        VmExecutionResult result = execute(
+                "def foo():\n    x: int = 0\n    def dynamic():\n        return \"hello\"\n    x = dynamic()\n    return x\nresult = foo()\n");
+        assertFalse(result.isSuccess(), "Expected runtime type error");
+        assertTrue(result.diagnostics().stream().anyMatch(d -> d.code().equals("TYPE_ERROR")),
+                "Expected TYPE_ERROR, got: " + result.diagnostics());
+    }
+
+    @Test
+    void typedLocalReassignmentRejectsWrongType() {
+        VmExecutionResult result = execute(
+                "def foo():\n    x: int = 0\n    def dynamic():\n        return \"hello\"\n    x = 42\n    x = dynamic()\n    return x\nresult = foo()\n");
+        assertFalse(result.isSuccess(), "Expected runtime type error");
+        assertTrue(result.diagnostics().stream().anyMatch(d -> d.code().equals("TYPE_ERROR")),
+                "Expected TYPE_ERROR, got: " + result.diagnostics());
+    }
+
+    @Test
+    void typedLocalUnionAcceptsEitherType() {
+        VmExecutionResult result = execute(
+                "def foo():\n    x: int | str = 42\n    return x\nresult = foo()\n");
+        assertTrue(result.isSuccess(), result.diagnostics().toString());
+    }
+
+    @Test
+    void typedLocalNullableAcceptsNone() {
+        VmExecutionResult result = execute(
+                "def foo():\n    x: int | None = None\n    return x\nresult = foo()\n");
+        assertTrue(result.isSuccess(), result.diagnostics().toString());
+    }
+
+    @Test
+    void untypedLocalHasNoRuntimeCheck() {
+        VmExecutionResult result = execute(
+                "def foo():\n    x = 0\n    def dynamic():\n        return \"hello\"\n    x = dynamic()\n    return x\nresult = foo()\n");
+        assertTrue(result.isSuccess(), result.diagnostics().toString());
+    }
+
     private static VmExecutionResult execute(String source) {
         PbcModule module = compile(source);
         VmSessionCreationResult sessionResult = VirtualMachine.createSession(module,

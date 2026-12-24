@@ -161,6 +161,77 @@ class TypeCheckerTest {
                 + result.diagnostics());
     }
 
+    @Test
+    void keywordArgumentMatchingPasses() {
+        TypeChecker.TypeCheckResult result = check(
+                "def foo(a: int, b: str):\n    return a\nfoo(a=42, b=\"hello\")\n");
+        assertFalse(result.hasErrors(), result.diagnostics().toString());
+    }
+
+    @Test
+    void keywordArgumentTypeMismatchFails() {
+        TypeChecker.TypeCheckResult result = check(
+                "def foo(a: int):\n    return a\nfoo(a=\"hello\")\n");
+        assertTrue(result.hasErrors(), "Expected keyword argument type mismatch");
+        assertTrue(result.diagnostics().stream()
+                .anyMatch(d -> d.code().equals("ARGUMENT_TYPE_MISMATCH")));
+    }
+
+    @Test
+    void unexpectedKeywordArgumentFails() {
+        TypeChecker.TypeCheckResult result = check(
+                "def foo(a: int):\n    return a\nfoo(b=42)\n");
+        assertTrue(result.hasErrors(), "Expected unexpected keyword argument error");
+        assertTrue(result.diagnostics().stream()
+                .anyMatch(d -> d.code().equals("UNEXPECTED_KEYWORD_ARGUMENT")));
+    }
+
+    @Test
+    void positionalAndKeywordDuplicateFails() {
+        TypeChecker.TypeCheckResult result = check(
+                "def foo(a: int):\n    return a\nfoo(42, a=42)\n");
+        assertTrue(result.hasErrors(), "Expected duplicate argument error");
+        assertTrue(result.diagnostics().stream()
+                .anyMatch(d -> d.code().equals("DUPLICATE_ARGUMENT")));
+    }
+
+    @Test
+    void methodOverrideReturnTypeMismatchFails() {
+        TypeChecker.TypeCheckResult result = check(
+                "class Base:\n    def get(self) -> int:\n        return 1\n"
+                + "class Child(Base):\n    def get(self) -> str:\n        return \"hi\"\n");
+        assertTrue(result.hasErrors(), "Expected override return type mismatch");
+        assertTrue(result.diagnostics().stream()
+                .anyMatch(d -> d.code().equals("OVERRIDE_RETURN_TYPE_MISMATCH")));
+    }
+
+    @Test
+    void methodOverrideParameterCountMismatchFails() {
+        TypeChecker.TypeCheckResult result = check(
+                "class Base:\n    def compute(self, x: int) -> int:\n        return x\n"
+                + "class Child(Base):\n    def compute(self, x: int, y: int) -> int:\n        return x\n");
+        assertTrue(result.hasErrors(), "Expected override parameter count mismatch");
+        assertTrue(result.diagnostics().stream()
+                .anyMatch(d -> d.code().equals("OVERRIDE_PARAMETER_COUNT_MISMATCH")));
+    }
+
+    @Test
+    void methodOverrideCompatiblePasses() {
+        TypeChecker.TypeCheckResult result = check(
+                "class Base:\n    def get(self) -> int:\n        return 1\n"
+                + "class Child(Base):\n    def get(self) -> int:\n        return 2\n");
+        assertFalse(result.hasErrors(), result.diagnostics().toString());
+    }
+
+    @Test
+    void initOverrideWithDifferentSignaturePasses() {
+        TypeChecker.TypeCheckResult result = check(
+                "class Base:\n    def __init__(self, x):\n        pass\n"
+                + "class Child(Base):\n    def __init__(self, x, y):\n        pass\n");
+        assertFalse(result.hasErrors(), "Constructors may have different signatures: "
+                + result.diagnostics());
+    }
+
     private static TypeChecker.TypeCheckResult check(String source) {
         LexerResult lexed = Lexer.lex(source);
         assertFalse(lexed.hasErrors(), lexed.diagnostics().toString());

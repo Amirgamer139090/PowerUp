@@ -56,6 +56,7 @@ final class VmExecutionContext {
     private Map<Integer, dev.powerup.runtime.pbc.TypeMetadata.FunctionTypes> functionTypeMetadata = Map.of();
     private Map<Integer, dev.powerup.language.types.TypeDescriptor> globalTypeMetadata = Map.of();
     private Map<dev.powerup.runtime.pbc.FieldTypeMetadata.Key, dev.powerup.language.types.TypeDescriptor> fieldTypeMetadata = Map.of();
+    private Map<dev.powerup.runtime.pbc.LocalTypeMetadata.Key, dev.powerup.language.types.TypeDescriptor> localTypeMetadata = Map.of();
     private final Set<VmObjectValue> pendingObjects = Collections.newSetFromMap(new IdentityHashMap<>());
     private final ArrayDeque<VmFrame> callStack = new ArrayDeque<>();
     private final Map<Integer, Integer> activeCalls = new HashMap<>();
@@ -568,7 +569,11 @@ final class VmExecutionContext {
             case DUP -> stack.push(stack.peek());
             case ROT -> stack.rotate(Math.toIntExact(operand));
             case LOAD_LOCAL -> stack.push(frame.loadLocal(Math.toIntExact(operand)));
-            case STORE_LOCAL -> frame.storeLocal(Math.toIntExact(operand), stack.pop());
+            case STORE_LOCAL -> {
+                Value value = stack.pop();
+                checkLocalType(currentFunctionId, (int) currentOffset, value);
+                frame.storeLocal(Math.toIntExact(operand), value);
+            }
             case LOAD_CELL -> stack.push(frame.loadCell(Math.toIntExact(operand)));
             case STORE_CELL -> frame.storeCell(Math.toIntExact(operand), stack.pop());
             case LOAD_FREE -> stack.push(frame.loadFree(Math.toIntExact(operand)));
@@ -1224,14 +1229,26 @@ final class VmExecutionContext {
         byte[] fieldTypePayload = module.optionalSectionPayloads().get(PbcModule.SECTION_FIELD_TYPES);
         if (fieldTypePayload == null) {
             fieldTypeMetadata = Map.of();
+        } else {
+            try {
+                fieldTypeMetadata = dev.powerup.runtime.pbc.FieldTypeMetadata.decode(
+                        fieldTypePayload, module.names());
+            } catch (RuntimeException error) {
+                throw failure(VmExecutionStatus.FAILED, "TYPE_METADATA_INVALID",
+                        "Invalid field type metadata: " + error.getMessage());
+            }
+        }
+        byte[] localTypePayload = module.optionalSectionPayloads().get(PbcModule.SECTION_LOCAL_TYPES);
+        if (localTypePayload == null) {
+            localTypeMetadata = Map.of();
             return;
         }
         try {
-            fieldTypeMetadata = dev.powerup.runtime.pbc.FieldTypeMetadata.decode(
-                    fieldTypePayload, module.names());
+            localTypeMetadata = dev.powerup.runtime.pbc.LocalTypeMetadata.decode(
+                    localTypePayload, module.names());
         } catch (RuntimeException error) {
             throw failure(VmExecutionStatus.FAILED, "TYPE_METADATA_INVALID",
-                    "Invalid field type metadata: " + error.getMessage());
+                    "Invalid local type metadata: " + error.getMessage());
         }
     }
 
@@ -2351,6 +2368,23 @@ final class VmExecutionContext {
             throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR",
                     "Cannot assign " + actual.displayName() + " to field '" + fieldName
                             + "' of type " + expected.displayName());
+        }
+    }
+
+    private void checkLocalType(int functionId, int bytecodeOffset, Value value) {
+        if (localTypeMetadata.isEmpty()) {
+            return;
+        }
+        dev.powerup.language.types.TypeDescriptor expected = localTypeMetadata.get(
+                new dev.powerup.runtime.pbc.LocalTypeMetadata.Key(functionId, bytecodeOffset));
+        if (expected == null || expected.isUnknown()) {
+            return;
+        }
+        dev.powerup.language.types.TypeDescriptor actual = valueToTypeDescriptor(value);
+        if (!actual.isUnknown() && !expected.isAssignableFrom(actual)) {
+            throw failure(VmExecutionStatus.FAILED, "TYPE_ERROR",
+                    "Cannot assign " + actual.displayName() + " to local variable of type "
+                            + expected.displayName());
         }
     }
 

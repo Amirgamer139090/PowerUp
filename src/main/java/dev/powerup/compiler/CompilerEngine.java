@@ -68,6 +68,9 @@ final class CompilerEngine {
     private final List<dev.powerup.runtime.pbc.TypeMetadata.FunctionTypes> typeRecords = new ArrayList<>();
     private final Map<Integer, dev.powerup.language.types.TypeDescriptor> globalTypeRecords = new HashMap<>();
     private final Map<dev.powerup.runtime.pbc.FieldTypeMetadata.Key, dev.powerup.language.types.TypeDescriptor> fieldTypeRecords = new HashMap<>();
+    private final Map<InstructionEmitter.Instruction, dev.powerup.language.types.TypeDescriptor> localStoreTypes = new IdentityHashMap<>();
+    private final Map<dev.powerup.runtime.pbc.LocalTypeMetadata.Key, dev.powerup.language.types.TypeDescriptor> localTypeRecords = new HashMap<>();
+    private final Map<FunctionPlan, Map<String, dev.powerup.language.types.TypeDescriptor>> typedLocalsByPlan = new IdentityHashMap<>();
     private boolean keywordCalls;
     private boolean hasImports;
     private FunctionPlan modulePlan;
@@ -1030,7 +1033,27 @@ final class CompilerEngine {
         switch (statement) {
             case Assignment assignment -> {
                 emitExpression(assignment.value(), plan);
+                BindingReference ref = referencesByNode.get(assignment.target());
+                dev.powerup.language.types.TypeDescriptor storeType = null;
+                if (ref != null && ref.category() == AccessCategory.LOCAL) {
+                    Map<String, dev.powerup.language.types.TypeDescriptor> typedLocals =
+                            typedLocalsByPlan.computeIfAbsent(plan, k -> new HashMap<>());
+                    if (assignment.annotation().isPresent()) {
+                        var resolved = dev.powerup.language.types.TypeResolver.resolve(
+                                assignment.annotation().orElseThrow());
+                        dev.powerup.language.types.TypeDescriptor descriptor = resolved.descriptor();
+                        if (!descriptor.isUnknown()) {
+                            typedLocals.put(assignment.target().name(), descriptor);
+                            storeType = descriptor;
+                        }
+                    } else {
+                        storeType = typedLocals.get(assignment.target().name());
+                    }
+                }
                 emitStore(assignment.target(), plan);
+                if (storeType != null) {
+                    localStoreTypes.put(emitter.lastInstruction(), storeType);
+                }
             }
             case SubscriptAssignment subscriptAssignment -> {
                 Subscript target = subscriptAssignment.target();
@@ -1596,6 +1619,20 @@ final class CompilerEngine {
             FunctionPlan plan = allPlans.get(index);
             EncodedFunction function = encoded.get(index);
             functions.add(functionRecord(plan, function, codeOffset));
+            if (!localStoreTypes.isEmpty()) {
+                List<InstructionEmitter.Instruction> instrs = plan.relocated.instructions();
+                int relativeOffset = 0;
+                for (InstructionEmitter.Instruction instr : instrs) {
+                    dev.powerup.language.types.TypeDescriptor type = localStoreTypes.get(instr);
+                    if (type != null) {
+                        localTypeRecords.put(
+                                new dev.powerup.runtime.pbc.LocalTypeMetadata.Key(
+                                        plan.functionId, (int) (codeOffset + relativeOffset)),
+                                type);
+                    }
+                    relativeOffset += 1 + instr.opcode().operandBytes();
+                }
+            }
             for (EncodedException exception : function.exceptions()) {
                 exceptionRecords.add(new PbcModule.ExceptionRecord(index, exception.kind(),
                         exception.protectedStart() + codeOffset, exception.protectedLength(),
@@ -1704,16 +1741,28 @@ final class CompilerEngine {
                         "Field type metadata encoding failed: " + error.getMessage());
             }
         }
+        byte[] localTypeMetadataBytes = null;
+        if (!localTypeRecords.isEmpty()) {
+            try {
+                localTypeMetadataBytes = dev.powerup.runtime.pbc.LocalTypeMetadata.encode(
+                        localTypeRecords, tables.names());
+            } catch (IllegalArgumentException error) {
+                throw error(CompilationDiagnosticCodes.INVALID_NAME, program.location(),
+                        "Local type metadata encoding failed: " + error.getMessage());
+            }
+        }
         long typeMetadataSize = typeMetadataBytes == null ? 0 : typeMetadataBytes.length;
         long globalTypeMetadataSize = globalTypeMetadataBytes == null ? 0 : globalTypeMetadataBytes.length;
         long fieldTypeMetadataSize = fieldTypeMetadataBytes == null ? 0 : fieldTypeMetadataBytes.length;
+        long localTypeMetadataSize = localTypeMetadataBytes == null ? 0 : localTypeMetadataBytes.length;
         long oopSize = oop ? 12L + 32L * classes.size() + 24L * members.size() : 0;
         int sectionCount = 6 + (v2 ? 2 : 0) + (oop ? 1 : 0) + (typeMetadataBytes != null ? 1 : 0)
-                + (globalTypeMetadataBytes != null ? 1 : 0) + (fieldTypeMetadataBytes != null ? 1 : 0);
+                + (globalTypeMetadataBytes != null ? 1 : 0) + (fieldTypeMetadataBytes != null ? 1 : 0)
+                + (localTypeMetadataBytes != null ? 1 : 0);
         long headerSize = 32L + 20L * sectionCount;
         long fileSize = headerSize + constantSize + nameSize + functionSize + requirementsSize + exceptionSize
                 + totalCodeSize + signatureSize + callDescriptorSize + oopSize + typeMetadataSize
-                + globalTypeMetadataSize + fieldTypeMetadataSize + 8;
+                + globalTypeMetadataSize + fieldTypeMetadataSize + localTypeMetadataSize + 8;
         if (constantSize > limits.maxSectionSize() || nameSize > limits.maxSectionSize()
                 || functionSize > limits.maxSectionSize() || requirementsSize > limits.maxSectionSize()
                 || exceptionSize > limits.maxSectionSize()
@@ -1749,12 +1798,16 @@ final class CompilerEngine {
         if (fieldTypeMetadataBytes != null) {
             lengths.add(fieldTypeMetadataSize); counts.add(0L); ids.add(PbcModule.SECTION_FIELD_TYPES);
         }
+        if (localTypeMetadataBytes != null) {
+            lengths.add(localTypeMetadataSize); counts.add(0L); ids.add(PbcModule.SECTION_LOCAL_TYPES);
+        }
         List<PbcModule.Section> sections = new ArrayList<>();
         long offset = headerSize;
         for (int index = 0; index < sectionCount; index++) {
             boolean isTypeSection = (typeMetadataBytes != null && ids.get(index) == PbcModule.SECTION_TYPES)
                     || (globalTypeMetadataBytes != null && ids.get(index) == PbcModule.SECTION_GLOBAL_TYPES)
-                    || (fieldTypeMetadataBytes != null && ids.get(index) == PbcModule.SECTION_FIELD_TYPES);
+                    || (fieldTypeMetadataBytes != null && ids.get(index) == PbcModule.SECTION_FIELD_TYPES)
+                    || (localTypeMetadataBytes != null && ids.get(index) == PbcModule.SECTION_LOCAL_TYPES);
             int flags = isTypeSection ? 2 : 1;
             long elementCount = isTypeSection ? 0 : counts.get(index);
             sections.add(new PbcModule.Section(ids.get(index), flags, offset, lengths.get(index), elementCount, 0));
@@ -1770,28 +1823,18 @@ final class CompilerEngine {
             System.arraycopy(function.code(), 0, stream, streamOffset, function.code().length);
             streamOffset += function.code().length;
         }
-        Map<Integer, byte[]> optionalPayloads;
-        if (typeMetadataBytes != null && globalTypeMetadataBytes != null && fieldTypeMetadataBytes != null) {
-            optionalPayloads = Map.of(PbcModule.SECTION_TYPES, typeMetadataBytes,
-                    PbcModule.SECTION_GLOBAL_TYPES, globalTypeMetadataBytes,
-                    PbcModule.SECTION_FIELD_TYPES, fieldTypeMetadataBytes);
-        } else if (typeMetadataBytes != null && globalTypeMetadataBytes != null) {
-            optionalPayloads = Map.of(PbcModule.SECTION_TYPES, typeMetadataBytes,
-                    PbcModule.SECTION_GLOBAL_TYPES, globalTypeMetadataBytes);
-        } else if (typeMetadataBytes != null && fieldTypeMetadataBytes != null) {
-            optionalPayloads = Map.of(PbcModule.SECTION_TYPES, typeMetadataBytes,
-                    PbcModule.SECTION_FIELD_TYPES, fieldTypeMetadataBytes);
-        } else if (globalTypeMetadataBytes != null && fieldTypeMetadataBytes != null) {
-            optionalPayloads = Map.of(PbcModule.SECTION_GLOBAL_TYPES, globalTypeMetadataBytes,
-                    PbcModule.SECTION_FIELD_TYPES, fieldTypeMetadataBytes);
-        } else if (typeMetadataBytes != null) {
-            optionalPayloads = Map.of(PbcModule.SECTION_TYPES, typeMetadataBytes);
-        } else if (globalTypeMetadataBytes != null) {
-            optionalPayloads = Map.of(PbcModule.SECTION_GLOBAL_TYPES, globalTypeMetadataBytes);
-        } else if (fieldTypeMetadataBytes != null) {
-            optionalPayloads = Map.of(PbcModule.SECTION_FIELD_TYPES, fieldTypeMetadataBytes);
-        } else {
-            optionalPayloads = Map.of();
+        Map<Integer, byte[]> optionalPayloads = new HashMap<>();
+        if (typeMetadataBytes != null) {
+            optionalPayloads.put(PbcModule.SECTION_TYPES, typeMetadataBytes);
+        }
+        if (globalTypeMetadataBytes != null) {
+            optionalPayloads.put(PbcModule.SECTION_GLOBAL_TYPES, globalTypeMetadataBytes);
+        }
+        if (fieldTypeMetadataBytes != null) {
+            optionalPayloads.put(PbcModule.SECTION_FIELD_TYPES, fieldTypeMetadataBytes);
+        }
+        if (localTypeMetadataBytes != null) {
+            optionalPayloads.put(PbcModule.SECTION_LOCAL_TYPES, localTypeMetadataBytes);
         }
         if (v2) {
             return new PbcModule(header, fileSize, sections, tables.constants(), tables.names(), functions,

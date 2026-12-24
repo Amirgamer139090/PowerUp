@@ -142,7 +142,7 @@ class OopStage4Test {
 
     @Test
     void invalidCallsAndVisibilityFailAsGuestErrors() {
-        VmExecutionResult unknown = execute("def f(a):\n    return a\nr = f(b=2)\n");
+        VmExecutionResult unknown = execute("def f(a):\n    return a\nfuncs = [f]\nr = funcs[0](b=2)\n");
         assertFalse(unknown.isSuccess());
         assertEquals("TYPE_ERROR", unknown.diagnostics().get(0).code());
 
