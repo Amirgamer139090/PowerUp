@@ -68,8 +68,12 @@ access to VM services:
 | `none()`, `bool(b)`, `integer(l)`, `floating(d)`, `string(s)` | Create scalar values |
 | `list(List<Value>)`, `dict(Map<Value,Value>)` | Create collections |
 | `nativeFunction(name, impl, min, max)` | Create a native function |
+| `consumeWork(units)` | Consume execution budget units (cooperative) |
 | `typeError(msg)`, `valueError(msg)`, etc. | Create guest exceptions |
-| `context()` | Access the VM execution context |
+
+**No raw `VmExecutionContext` access.** The `context()` method was removed
+to enforce the host/guest boundary. Native implementations can only use
+the narrowly scoped operations above.
 
 Native implementations **never** receive raw Java objects or the
 `VmExecutionContext` directly. All value creation goes through the context,
@@ -140,7 +144,18 @@ and follow existing exception semantics.
 
 ## 8. Test-Only Module: `native_test`
 
-The default registry includes a test-only module for exercising the bridge:
+The test-only module is available via `NativeRegistries.createTestRegistry()`.
+Tests must explicitly inject this registry:
+
+```java
+VirtualMachine.createSession(module, profile, null, null, null, null, null,
+        NativeRegistries.createTestRegistry());
+```
+
+The production default (`NativeRegistries.createDefault()`) returns an
+**empty registry** — `native_test` cannot be imported in production.
+
+Exports:
 
 | Export | Type | Description |
 |--------|------|-------------|
@@ -150,12 +165,26 @@ The default registry includes a test-only module for exercising the bridge:
 | `make_dict(k, v)` | function | Create a dict with one entry |
 | `fail_type()` | function | Throws guest TYPE_ERROR |
 | `fail_host()` | function | Throws host IllegalStateException |
-| `busy()` | function | Bounded computation |
+| `busy()` | function | Bounded computation (consumes work) |
+| `busy_over()` | function | Exceeds instruction budget |
 | `answer` | constant | Integer 42 |
 
 ---
 
-## 9. Security Boundary
+## 9. Execution Budgets
+
+Native implementations must cooperatively consume work units via
+`ctx.consumeWork(units)`. Host CPU execution is **not** automatically
+preemptible — native code that runs long loops without consuming work
+can exhaust host resources.
+
+`consumeWork` integrates with the existing `executedInstructions`
+counter and `maxInstructions` profile limit. When the budget is
+exhausted, a guest `INSTRUCTION_LIMIT_EXCEEDED` failure is thrown.
+
+---
+
+## 10. Security Boundary
 
 - No filesystem, process, reflection, classloader, or network access
 - No raw Java objects exposed to guest code
@@ -165,7 +194,7 @@ The default registry includes a test-only module for exercising the bridge:
 
 ---
 
-## 10. Future Modules
+## 11. Future Modules
 
 To add a production standard library module:
 
