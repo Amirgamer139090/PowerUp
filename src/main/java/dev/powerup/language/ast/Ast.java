@@ -22,7 +22,7 @@ public final class Ast {
 
     public sealed interface Expression extends Node permits Literal, Name, UnaryExpression, BinaryExpression,
             ComparisonExpression, ConditionalExpression, FunctionCall, AttributeAccess, ListLiteral, DictLiteral, Subscript,
-            LambdaExpression, SuperExpression, TypeExpr {
+            Slice, LambdaExpression, SuperExpression, TypeExpr {
     }
 
     public sealed interface ClassItem extends Node permits FieldDeclaration, ClassAttribute, MethodDefinition,
@@ -554,6 +554,17 @@ public final class Ast {
         public Subscript {
             object = required(object);
             index = required(index);
+            location = required(location);
+        }
+    }
+
+    public record Slice(Expression object, Optional<Expression> start, Optional<Expression> stop,
+            Optional<Expression> step, SourceLocation location) implements Expression {
+        public Slice {
+            object = required(object);
+            start = Objects.requireNonNull(start, "start");
+            stop = Objects.requireNonNull(stop, "stop");
+            step = Objects.requireNonNull(step, "step");
             location = required(location);
         }
     }

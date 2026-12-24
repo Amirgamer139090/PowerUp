@@ -387,6 +387,12 @@ final class CompilerEngine {
                 collectExpression(subscript.object());
                 collectExpression(subscript.index());
             }
+            case Slice slice -> {
+                collectExpression(slice.object());
+                if (slice.start().isPresent()) collectExpression(slice.start().orElseThrow());
+                if (slice.stop().isPresent()) collectExpression(slice.stop().orElseThrow());
+                if (slice.step().isPresent()) collectExpression(slice.step().orElseThrow());
+            }
             case LambdaExpression lambda -> {
                 collectName(lambda.definition().name());
                 collectStatements(lambda.definition().body());
@@ -1471,6 +1477,25 @@ final class CompilerEngine {
                 emitExpression(subscript.object(), plan);
                 emitExpression(subscript.index(), plan);
                 emitter.emit(PbcOpcode.GET_ITEM, subscript.location());
+            }
+            case Slice slice -> {
+                emitExpression(slice.object(), plan);
+                if (slice.start().isPresent()) {
+                    emitExpression(slice.start().orElseThrow(), plan);
+                } else {
+                    emitter.emit(PbcOpcode.LOAD_NONE, slice.location());
+                }
+                if (slice.stop().isPresent()) {
+                    emitExpression(slice.stop().orElseThrow(), plan);
+                } else {
+                    emitter.emit(PbcOpcode.LOAD_NONE, slice.location());
+                }
+                if (slice.step().isPresent()) {
+                    emitExpression(slice.step().orElseThrow(), plan);
+                } else {
+                    emitter.emit(PbcOpcode.LOAD_NONE, slice.location());
+                }
+                emitter.emit(PbcOpcode.GET_SLICE, slice.location());
             }
             case LambdaExpression lambda -> {
                 FunctionPlan lambdaPlan = plansByDefinition.get(lambda.definition());

@@ -5,6 +5,7 @@ import dev.powerup.runtime.GuestExceptionType;
 import dev.powerup.runtime.GuestExceptionValue;
 import dev.powerup.runtime.IdentityAllocator;
 import dev.powerup.runtime.IndexError;
+import dev.powerup.runtime.IntValue;
 import dev.powerup.runtime.KeyError;
 import dev.powerup.runtime.ListValue;
 import dev.powerup.runtime.ManagedHeap;
@@ -805,6 +806,13 @@ final class VmExecutionContext {
                 Value container = stack.pop();
                 stack.push(getItem(container, key));
             }
+            case GET_SLICE -> {
+                Value step = stack.pop();
+                Value stop = stack.pop();
+                Value start = stack.pop();
+                Value container = stack.pop();
+                stack.push(getSlice(container, start, stop, step));
+            }
             case SET_ITEM -> {
                 Value value = stack.pop();
                 Value key = stack.pop();
@@ -1274,6 +1282,105 @@ final class VmExecutionContext {
             return dictionary.get(key);
         }
         throw new TypeError("Value is not subscriptable: " + container.kind());
+    }
+
+    private Value getSlice(Value container, Value start, Value stop, Value step) {
+        Long startVal = asSliceIndex(start);
+        Long stopVal = asSliceIndex(stop);
+        Long stepVal = asSliceIndex(step);
+        if (stepVal != null && stepVal == 0) {
+            throw new ValueError("Slice step cannot be zero");
+        }
+        if (container instanceof ListValue list) {
+            return sliceList(list, startVal, stopVal, stepVal);
+        }
+        if (container instanceof dev.powerup.runtime.StringValue string) {
+            return sliceString(string, startVal, stopVal, stepVal);
+        }
+        throw new TypeError("Value is not sliceable: " + container.kind());
+    }
+
+    private static Long asSliceIndex(Value value) {
+        if (value instanceof dev.powerup.runtime.NoneValue) {
+            return null;
+        }
+        if (value instanceof IntValue iv) {
+            return iv.value();
+        }
+        throw new TypeError("Slice indices must be integers or None");
+    }
+
+    private ListValue sliceList(ListValue list, Long start, Long stop, Long step) {
+        long n = list.size();
+        long actualStep = step != null ? step : 1;
+        long actualStart;
+        long actualStop;
+        
+        if (actualStep > 0) {
+            actualStart = start != null ? normalizeSliceIndex(start, n) : 0;
+            actualStop = stop != null ? normalizeSliceIndex(stop, n) : n;
+        } else {
+            actualStart = start != null ? normalizeSliceIndex(start, n) : n - 1;
+            actualStop = stop != null ? normalizeSliceIndex(stop, n) : -1;
+        }
+        
+        List<Value> result = new ArrayList<>();
+        if (actualStep > 0) {
+            for (long i = actualStart; i < actualStop; i += actualStep) {
+                if (i >= 0 && i < n) {
+                    result.add(list.get(i));
+                }
+            }
+        } else {
+            for (long i = actualStart; i > actualStop; i += actualStep) {
+                if (i >= 0 && i < n) {
+                    result.add(list.get(i));
+                }
+            }
+        }
+        return runtime.list(result.toArray(new Value[0]));
+    }
+
+    private dev.powerup.runtime.StringValue sliceString(dev.powerup.runtime.StringValue string,
+            Long start, Long stop, Long step) {
+        String s = string.value();
+        long n = s.length();
+        long actualStep = step != null ? step : 1;
+        long actualStart;
+        long actualStop;
+        
+        if (actualStep > 0) {
+            actualStart = start != null ? normalizeSliceIndex(start, n) : 0;
+            actualStop = stop != null ? normalizeSliceIndex(stop, n) : n;
+        } else {
+            actualStart = start != null ? normalizeSliceIndex(start, n) : n - 1;
+            actualStop = stop != null ? normalizeSliceIndex(stop, n) : -1;
+        }
+        
+        StringBuilder sb = new StringBuilder();
+        if (actualStep > 0) {
+            for (long i = actualStart; i < actualStop; i += actualStep) {
+                if (i >= 0 && i < n) {
+                    sb.append(s.charAt((int) i));
+                }
+            }
+        } else {
+            for (long i = actualStart; i > actualStop; i += actualStep) {
+                if (i >= 0 && i < n) {
+                    sb.append(s.charAt((int) i));
+                }
+            }
+        }
+        return runtime.string(sb.toString());
+    }
+
+    private static long normalizeSliceIndex(long index, long length) {
+        if (index < 0) {
+            index += length;
+        }
+        if (index < 0) index = 0;
+        if (index > length) index = length;
+        return index;
     }
 
     private void setItem(Value container, Value key, Value value) {

@@ -212,6 +212,12 @@ public final class Validator {
                     validateExpression(subscript.object(), context);
                     validateExpression(subscript.index(), context);
                 }
+                case Slice slice -> {
+                    validateExpression(slice.object(), context);
+                    slice.start().ifPresent(e -> validateExpression(e, context));
+                    slice.stop().ifPresent(e -> validateExpression(e, context));
+                    slice.step().ifPresent(e -> validateExpression(e, context));
+                }
                 case LambdaExpression lambda -> validateStatements(lambda.definition().body(), context.lambdaContext());
                 case SuperExpression ignored -> {
                 }
@@ -483,6 +489,12 @@ public final class Validator {
                 case Subscript subscript -> {
                     scanExpression(subscript.object(), context);
                     scanExpression(subscript.index(), context);
+                }
+                case Slice slice -> {
+                    scanExpression(slice.object(), context);
+                    slice.start().ifPresent(e -> scanExpression(e, context));
+                    slice.stop().ifPresent(e -> scanExpression(e, context));
+                    slice.step().ifPresent(e -> scanExpression(e, context));
                 }
                 case LambdaExpression lambda -> scanStatements(lambda.definition().body(), context.nested());
                 case SuperExpression superExpression -> {

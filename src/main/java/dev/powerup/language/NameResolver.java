@@ -432,6 +432,12 @@ public final class NameResolver {
                     resolveExpression(subscript.object(), scope);
                     resolveExpression(subscript.index(), scope);
                 }
+                case Slice slice -> {
+                    resolveExpression(slice.object(), scope);
+                    slice.start().ifPresent(e -> resolveExpression(e, scope));
+                    slice.stop().ifPresent(e -> resolveExpression(e, scope));
+                    slice.step().ifPresent(e -> resolveExpression(e, scope));
+                }
                 case SuperExpression ignored -> {
                 }
                 case LambdaExpression lambda -> {

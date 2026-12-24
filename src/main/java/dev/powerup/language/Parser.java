@@ -838,9 +838,32 @@ public final class Parser {
                 expression = new FunctionCall(expression, arguments.positional(), arguments.keywords(),
                         arguments.positionalExpansion(), arguments.keywordExpansion(), expression.location());
             } else if (match(TokenType.LBRACKET)) {
-                Expression index = parseExpression();
+                // Check for slice syntax: [start:stop:step] where any part may be omitted
+                Optional<Expression> sliceStart = Optional.empty();
+                Optional<Expression> sliceStop = Optional.empty();
+                Optional<Expression> sliceStep = Optional.empty();
+                boolean isSlice = false;
+                
+                if (!check(TokenType.COLON)) {
+                    sliceStart = Optional.of(parseExpression());
+                }
+                if (match(TokenType.COLON)) {
+                    isSlice = true;
+                    if (!check(TokenType.COLON) && !check(TokenType.RBRACKET)) {
+                        sliceStop = Optional.of(parseExpression());
+                    }
+                    if (match(TokenType.COLON)) {
+                        if (!check(TokenType.RBRACKET)) {
+                            sliceStep = Optional.of(parseExpression());
+                        }
+                    }
+                }
                 expect(TokenType.RBRACKET, "EXPECTED_CLOSING_BRACKET", "Expected ']' after the index.");
-                expression = new Subscript(expression, index, expression.location());
+                if (isSlice) {
+                    expression = new Slice(expression, sliceStart, sliceStop, sliceStep, expression.location());
+                } else {
+                    expression = new Subscript(expression, sliceStart.orElseThrow(), expression.location());
+                }
             } else {
                 return expression;
             }

@@ -2746,8 +2746,10 @@ public final class PbcVerifier {
                 case DUP -> height >= 1 ? increment(height, 1) : -1;
                 case ROT -> height >= 2 && operand >= 2 && operand <= height ? height : -1;
                 case ADD, SUB, MUL, DIV, FLOOR_DIV, MOD, POW, COMPARE_EQ, COMPARE_NE, COMPARE_LT, COMPARE_LE,
-                        COMPARE_GT, COMPARE_GE, IS, IS_NOT, GET_ITEM, REMOVE_ITEM, GET_SLICE ->
+                        COMPARE_GT, COMPARE_GE, IS, IS_NOT, GET_ITEM, REMOVE_ITEM ->
                         height >= 2 ? decrement(height, 1) : -1;
+                case GET_SLICE ->
+                        height >= 4 ? (int) (height - 3) : -1;
                 case NEGATE, NOT, GET_ITER, ITER_NEXT -> height >= 1 ? height : -1;
                 case JUMP_IF_FALSE, JUMP_IF_TRUE -> height >= 1 ? decrement(height, 1) : -1;
                 case BUILD_LIST -> {
