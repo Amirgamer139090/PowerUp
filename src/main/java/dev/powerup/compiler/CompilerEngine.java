@@ -344,6 +344,11 @@ final class CompilerEngine {
                 collectExpression(comparison.left());
                 collectExpression(comparison.right());
             }
+            case ConditionalExpression conditional -> {
+                collectExpression(conditional.condition());
+                collectExpression(conditional.ifTrue());
+                collectExpression(conditional.ifFalse());
+            }
             case FunctionCall call -> {
                 collectExpression(call.callee());
                 for (Expression argument : call.arguments()) {
@@ -1420,6 +1425,17 @@ final class CompilerEngine {
                     case GREATER -> PbcOpcode.COMPARE_GT;
                     case GREATER_EQUAL -> PbcOpcode.COMPARE_GE;
                 }, comparison.location());
+            }
+            case ConditionalExpression conditional -> {
+                Label elseLabel = emitter.label();
+                Label endLabel = emitter.label();
+                emitExpression(conditional.condition(), plan);
+                emitter.jump(PbcOpcode.JUMP_IF_FALSE, elseLabel, conditional.location());
+                emitExpression(conditional.ifTrue(), plan);
+                emitter.jump(PbcOpcode.JUMP, endLabel, conditional.location());
+                emitter.mark(elseLabel);
+                emitExpression(conditional.ifFalse(), plan);
+                emitter.mark(endLabel);
             }
             case FunctionCall call -> emitCall(call, plan);
             case AttributeAccess access -> {

@@ -400,6 +400,11 @@ public final class NameResolver {
                     resolveExpression(comparison.left(), scope);
                     resolveExpression(comparison.right(), scope);
                 }
+                case ConditionalExpression conditional -> {
+                    resolveExpression(conditional.condition(), scope);
+                    resolveExpression(conditional.ifTrue(), scope);
+                    resolveExpression(conditional.ifFalse(), scope);
+                }
                 case FunctionCall call -> {
                     resolveExpression(call.callee(), scope);
                     for (Expression argument : call.arguments()) {

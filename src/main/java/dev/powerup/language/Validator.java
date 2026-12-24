@@ -180,6 +180,11 @@ public final class Validator {
                     validateExpression(comparison.left(), context);
                     validateExpression(comparison.right(), context);
                 }
+                case ConditionalExpression conditional -> {
+                    validateExpression(conditional.condition(), context);
+                    validateExpression(conditional.ifTrue(), context);
+                    validateExpression(conditional.ifFalse(), context);
+                }
                 case FunctionCall call -> {
                     validateExpression(call.callee(), context);
                     for (Expression argument : call.arguments()) {
@@ -446,6 +451,11 @@ public final class Validator {
                 case ComparisonExpression comparison -> {
                     scanExpression(comparison.left(), context);
                     scanExpression(comparison.right(), context);
+                }
+                case ConditionalExpression conditional -> {
+                    scanExpression(conditional.condition(), context);
+                    scanExpression(conditional.ifTrue(), context);
+                    scanExpression(conditional.ifFalse(), context);
                 }
                 case FunctionCall call -> {
                     scanExpression(call.callee(), context);

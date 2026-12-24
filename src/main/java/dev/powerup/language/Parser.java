@@ -704,7 +704,20 @@ public final class Parser {
     }
 
     private Expression parseExpression() {
-        return parseOr();
+        return parseConditional();
+    }
+
+    private Expression parseConditional() {
+        Expression expression = parseOr();
+        if (check(TokenType.IF)) {
+            Token ifToken = advance();
+            Expression condition = parseOr();
+            expect(TokenType.ELSE, "EXPECTED_ELSE", "Expected 'else' in conditional expression.");
+            Expression ifFalse = parseConditional();
+            return new ConditionalExpression(condition, expression, ifFalse,
+                    expression.location());
+        }
+        return expression;
     }
 
     private Expression parseOr() {

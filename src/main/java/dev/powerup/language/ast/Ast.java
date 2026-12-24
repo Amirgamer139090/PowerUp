@@ -21,7 +21,7 @@ public final class Ast {
     }
 
     public sealed interface Expression extends Node permits Literal, Name, UnaryExpression, BinaryExpression,
-            ComparisonExpression, FunctionCall, AttributeAccess, ListLiteral, DictLiteral, Subscript,
+            ComparisonExpression, ConditionalExpression, FunctionCall, AttributeAccess, ListLiteral, DictLiteral, Subscript,
             LambdaExpression, SuperExpression, TypeExpr {
     }
 
@@ -477,6 +477,16 @@ public final class Ast {
             left = required(left);
             operator = required(operator);
             right = required(right);
+            location = required(location);
+        }
+    }
+
+    public record ConditionalExpression(Expression condition, Expression ifTrue, Expression ifFalse,
+            SourceLocation location) implements Expression {
+        public ConditionalExpression {
+            condition = required(condition);
+            ifTrue = required(ifTrue);
+            ifFalse = required(ifFalse);
             location = required(location);
         }
     }
