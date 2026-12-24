@@ -282,15 +282,36 @@ print(c['a'])  # 2
 
 ### Deferred features
 
-- `itertools.takewhile` / `dropwhile`: require invoking guest predicate
-  callables from within iterator `next()`, which is not supported by the
-  current native call boundary (no raw `VmExecutionContext` access).
-- `collections.defaultdict`: requires factory callable invocation semantics
-  not supported by the current native call boundary.
+- `itertools.takewhile` / `dropwhile`: **architecturally blocked.** These
+  require invoking guest predicate callables synchronously from within
+  iterator `next()`. The current native call boundary does not expose a
+  synchronous guest-call mechanism — `invokeCallable` is opcode-driven
+  (asynchronous frame pushes), not reentrant. A nested execution loop
+  would be required. Tracked for a future architecture revision.
+- `collections.defaultdict`: requires factory callable invocation
+  semantics not supported by the current native call boundary (same
+  blocker as takewhile/dropwhile).
 - `collections.deque` with `maxlen`: `ListValue` does not carry per-instance
   metadata for max length constraints.
 - `itertools.zip_longest` with custom `fillvalue`: keyword arguments are
   not supported by the native call convention; `fillvalue` defaults to `None`.
+
+### GC safety for native iterators
+
+`NativeIteratorValue` implements `HeapReferenceValue`, allowing the GC
+to trace guest `Value` references held by native iterator sources.
+Each `NativeIteratorSource` that holds guest values overrides
+`collectReferences(ReferenceSink)` to register them:
+
+- `cycle`: registers the guest `ListValue` cache and source iterator
+- `chain`: registers all source iterators
+- `repeat`: registers the repeated value
+- `islice`, `enumerate`: register the source iterator
+- `zip_longest`: registers all source iterators and the fill value
+
+The `cycle` cache uses a guest `ListValue` (not a host `ArrayList`),
+so cache growth is memory-accounted via `collectionGrown()` and the
+cache becomes reclaimable when the iterator is GC'd.
 
 ### Iterator support
 

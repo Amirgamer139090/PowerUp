@@ -3,6 +3,7 @@ package dev.powerup.runtime.vm;
 import dev.powerup.runtime.IntValue;
 import dev.powerup.runtime.ListValue;
 import dev.powerup.runtime.Value;
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -14,6 +15,9 @@ import java.util.Random;
  * Provides a deterministic, seedable PRNG using java.util.Random.
  * State is scoped to the module provider instance (per VM session
  * when modules are cached).
+ *
+ * Range arithmetic uses BigInteger to avoid int64 overflow, then
+ * Random.nextLong(bound) for unbiased bounded selection.
  */
 public final class RandomModuleProvider implements NativeModuleProvider {
     private final Random random = new Random();
@@ -49,8 +53,14 @@ public final class RandomModuleProvider implements NativeModuleProvider {
             long a = asLong(c, args.get(0));
             long b = asLong(c, args.get(1));
             if (a > b) throw c.valueError("randint: empty range");
-            // Inclusive both ends
-            return c.integer(a + (long) (random.nextDouble() * (b - a + 1)));
+            // Inclusive both ends. Use BigInteger for overflow-safe range.
+            BigInteger range = BigInteger.valueOf(b).subtract(BigInteger.valueOf(a)).add(BigInteger.ONE);
+            if (range.signum() <= 0) throw c.valueError("randint: empty range");
+            if (range.compareTo(BigInteger.valueOf(Long.MAX_VALUE)) > 0) {
+                throw c.overflowError("randint: range too large for int64");
+            }
+            long offset = random.nextLong(range.longValue());
+            return c.integer(a + offset);
         }, 2, 2));
 
         exports.put("randrange", ctx.nativeFunction("randrange", (c, args) -> {
@@ -72,12 +82,27 @@ public final class RandomModuleProvider implements NativeModuleProvider {
                 step = asLong(c, args.get(2));
             }
             if (step == 0) throw c.valueError("randrange: zero step");
-            if ((step > 0 && start >= stop) || (step < 0 && start <= stop)) {
-                throw c.valueError("randrange: empty range");
+            // Compute number of elements using BigInteger for overflow safety.
+            BigInteger s = BigInteger.valueOf(start);
+            BigInteger e = BigInteger.valueOf(stop);
+            BigInteger st = BigInteger.valueOf(step);
+            BigInteger distance = e.subtract(s);
+            if (step > 0 && distance.signum() <= 0) throw c.valueError("randrange: empty range");
+            if (step < 0 && distance.signum() >= 0) throw c.valueError("randrange: empty range");
+            BigInteger absStep = st.abs();
+            BigInteger n = distance.abs().add(absStep).subtract(BigInteger.ONE).divide(absStep);
+            if (n.signum() <= 0) throw c.valueError("randrange: empty range");
+            if (n.compareTo(BigInteger.valueOf(Long.MAX_VALUE)) > 0) {
+                throw c.overflowError("randrange: range too large for int64");
             }
-            long n = (stop - start + (step > 0 ? step - 1 : step + 1)) / step;
-            long idx = (long) (random.nextDouble() * n);
-            return c.integer(start + idx * step);
+            long idx = random.nextLong(n.longValue());
+            // Compute start + idx * step using BigInteger to avoid overflow.
+            BigInteger result = s.add(BigInteger.valueOf(idx).multiply(st));
+            if (result.compareTo(BigInteger.valueOf(Long.MIN_VALUE)) < 0
+                    || result.compareTo(BigInteger.valueOf(Long.MAX_VALUE)) > 0) {
+                throw c.overflowError("randrange: result out of int64 range");
+            }
+            return c.integer(result.longValue());
         }, 1, 3));
 
         exports.put("choice", ctx.nativeFunction("choice", (c, args) -> {
@@ -100,31 +125,33 @@ public final class RandomModuleProvider implements NativeModuleProvider {
             if (list.size() == 0) throw c.valueError("choices from empty sequence");
             long k = args.size() == 3 ? asLong(c, args.get(2)) : 1;
             if (k < 0) throw c.valueError("choices: negative count");
+            if (k > 1_000_000) throw c.valueError("choices: count too large");
             List<Value> result = new ArrayList<>();
             for (long i = 0; i < k; i++) {
                 int idx = (int) (random.nextDouble() * list.size());
                 result.add(list.get(idx));
+                c.consumeWork(1);
             }
             return c.list(result);
         }, 2, 3));
 
+        // shuffle(list) -> mutates the list in place, returns None
         exports.put("shuffle", ctx.nativeFunction("shuffle", (c, args) -> {
             if (args.size() != 1) throw c.typeError("shuffle expects 1 argument");
             if (!(args.get(0) instanceof ListValue list)) {
                 throw c.typeError("shuffle expects a list");
             }
-            // Fisher-Yates shuffle on the list's internal values
-            // Note: ListValue may not support mutation; we create a new list
+            // In-place Fisher-Yates using ListValue.set()
             int n = list.size();
-            List<Value> items = new ArrayList<>();
-            for (int i = 0; i < n; i++) items.add(list.get(i));
             for (int i = n - 1; i > 0; i--) {
                 int j = (int) (random.nextDouble() * (i + 1));
-                Value tmp = items.get(i);
-                items.set(i, items.get(j));
-                items.set(j, tmp);
+                Value vi = list.get(i);
+                Value vj = list.get(j);
+                list.set(i, vj);
+                list.set(j, vi);
+                c.consumeWork(1);
             }
-            return c.list(items);
+            return c.none();
         }, 1, 1));
 
         exports.put("sample", ctx.nativeFunction("sample", (c, args) -> {
@@ -135,16 +162,18 @@ public final class RandomModuleProvider implements NativeModuleProvider {
             long k = asLong(c, args.get(1));
             if (k < 0) throw c.valueError("sample: negative count");
             if (k > list.size()) throw c.valueError("sample larger than population");
+            if (k > 1_000_000) throw c.valueError("sample: count too large");
             List<Value> items = new ArrayList<>();
             for (int i = 0; i < list.size(); i++) items.add(list.get(i));
             // Partial Fisher-Yates for sampling without replacement
             List<Value> result = new ArrayList<>();
-            for (int i = 0; i < k; i++) {
-                int j = i + (int) (random.nextDouble() * (items.size() - i));
-                Value tmp = items.get(i);
-                items.set(i, items.get(j));
+            for (long i = 0; i < k; i++) {
+                int j = (int) i + (int) (random.nextDouble() * (items.size() - i));
+                Value tmp = items.get((int) i);
+                items.set((int) i, items.get(j));
                 items.set(j, tmp);
-                result.add(items.get(i));
+                result.add(items.get((int) i));
+                c.consumeWork(1);
             }
             return c.list(result);
         }, 2, 2));

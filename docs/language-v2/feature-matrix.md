@@ -315,24 +315,30 @@ gap is called out explicitly.
   providers and registered in the production default registry
   (`NativeRegistries.createDefault()`):
   - `math` — constants (pi, e, tau) and functions (sqrt, floor, ceil, trunc,
-    fabs, pow, exp, log, log10, sin, cos, tan, asin, acos, atan, atan2,
+    abs, fabs, pow, exp, log, log10, sin, cos, tan, asin, acos, atan, atan2,
     degrees, radians, isfinite, isnan, isinf, gcd, lcm, factorial)
   - `string` — upper, lower, capitalize, title, strip, lstrip, rstrip,
     startswith, endswith, find, rfind, count, replace, split, join,
     isalpha, isdigit, isalnum, isspace, center, ljust, rjust
   - `json` — loads, dumps (bounded parser/serializer, max depth 64,
-    max input 1M chars)
-  - `random` — seed, random, randint, randrange, choice, choices, shuffle,
-    sample, uniform (deterministic PRNG, auto-seeds to 42 if unseeded)
+    max input 1M chars, work-budget consumption during parse/serialize)
+  - `random` — seed, random, randint, randrange, choice, choices, shuffle
+    (in-place mutation), sample, uniform (deterministic PRNG, overflow-safe
+    range arithmetic via BigInteger + unbiased nextLong(bound))
   - `statistics` — mean, median, median_low, median_high, mode, multimode,
     variance, pvariance, stdev, pstdev
-  - `itertools` — count (unbounded), cycle, repeat, chain, islice, enumerate,
-    zip_longest (lazy native iterators)
+  - `itertools` — count (unbounded), cycle (guest ListValue cache with
+    GC reference tracking), repeat, chain, islice, enumerate, zip_longest
+    (lazy native iterators with GC-traced references)
   - `collections` — counter (as DictValue), deque operations (append,
     appendleft, pop, popleft, clear, extend, extendleft)
-- **Deferred:** `itertools.takewhile`/`dropwhile` (need guest predicate
-  invocation), `collections.defaultdict` (need factory callable semantics),
-  `deque` maxlen (ListValue has no per-instance metadata).
+- **Deferred (architectural blockers):**
+  - `itertools.takewhile`/`dropwhile` — require synchronous guest predicate
+    invocation from native iterator next(); current native call boundary
+    does not expose a reentrant call mechanism
+  - `collections.defaultdict` — same blocker (factory callable semantics)
+  - `deque` maxlen — ListValue has no per-instance metadata
+  - `zip_longest` custom fillvalue — keyword args not supported
 - **Device API modules:** `powerup.system`, `powerup.time`, `powerup.energy`,
   `powerup.machine`, `powerup.sensor`, `powerup.robot`, `powerup.network`,
   `powerup.storage` (~80 operations, capability-gated) —
@@ -341,8 +347,9 @@ gap is called out explicitly.
   `OsBuiltinPackageProvider` provide a minimal package store
   (`runtime/computer/os/`).
 - **Evidence:** `runtime/vm/VmBuiltins.java`, `runtime/vm/*ModuleProvider.java`,
-  `runtime/vm/NativeRegistries.java`, `runtime/device/DeviceApis.java`,
-  `StandardLibraryTest.java`.
+  `runtime/vm/NativeRegistries.java`, `runtime/vm/NativeIteratorValue.java`,
+  `runtime/device/DeviceApis.java`, `StandardLibraryTest.java`,
+  `NativeMemoryGcIntegrationTest.java`.
 
 ### 2.24 Debugging (source maps and execution inspection) — **PARTIAL**
 

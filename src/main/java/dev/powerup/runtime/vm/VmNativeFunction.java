@@ -1,6 +1,7 @@
 package dev.powerup.runtime.vm;
 
 import dev.powerup.runtime.IteratorValue;
+import dev.powerup.runtime.ManagedHeap;
 import dev.powerup.runtime.ObjectIdentity;
 import dev.powerup.runtime.ReferenceValue;
 import dev.powerup.runtime.Value;
@@ -20,11 +21,21 @@ public final class VmNativeFunction implements ReferenceValue {
      * A source of values for a lazily-evaluated native iterator.
      * Implementations must be safe for repeated hasNext()/next() calls
      * within a single guest iteration step.
+     *
+     * Sources that hold guest Value references must override
+     * collectReferences so the GC can keep those values alive.
      */
     public interface NativeIteratorSource {
         boolean hasNext();
 
         Value next();
+
+        /**
+         * Registers guest Value references held by this source with
+         * the GC. Default is a no-op for sources holding only primitives.
+         */
+        default void collectReferences(ManagedHeap.ReferenceSink sink) {
+        }
     }
 
     /**

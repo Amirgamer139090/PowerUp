@@ -2,6 +2,8 @@ package dev.powerup.runtime.vm;
 
 import dev.powerup.runtime.IntValue;
 import dev.powerup.runtime.IteratorValue;
+import dev.powerup.runtime.ListValue;
+import dev.powerup.runtime.ManagedHeap;
 import dev.powerup.runtime.StopIteration;
 import dev.powerup.runtime.Value;
 import java.util.ArrayList;
@@ -13,9 +15,18 @@ import java.util.Map;
  * Provides lazy iterator helpers. All iterators are managed guest values
  * created through NativeCallContext.iterator().
  *
- * Deferred: takewhile/dropwhile require invoking guest predicate callables
- * from within iterator next(), which is not supported by the current
- * native call boundary. These will be added in a future mission.
+ * GC safety: every iterator source that holds guest Value references
+ * overrides collectReferences() so the GC can trace them.
+ *
+ * Deferred (architectural blocker): takewhile/dropwhile require invoking
+ * guest predicate callables synchronously from within iterator next().
+ * The current native call boundary does not expose a synchronous
+ * guest-call mechanism (invokeCallable is opcode-driven, not reentrant).
+ * These will be added when a nested execution loop is available.
+ *
+ * zip_longest: keyword arguments are not supported by the native call
+ * convention, so fillvalue defaults to None. Custom fill values are
+ * not supported.
  */
 public final class ItertoolsModuleProvider implements NativeModuleProvider {
     @Override
@@ -59,14 +70,15 @@ public final class ItertoolsModuleProvider implements NativeModuleProvider {
             });
         }, 0, 2));
 
-        // cycle(iterable) -> iterator that caches and cycles forever
+        // cycle(iterable) -> iterator that caches in a guest ListValue and cycles forever
         exports.put("cycle", ctx.nativeFunction("cycle", (c, args) -> {
             if (args.size() != 1) {
                 throw c.typeError("cycle expects 1 argument");
             }
             IteratorValue source = iterate(c, args.get(0));
+            // Guest-managed cache: memory-accounted and GC-traced.
+            ListValue cache = (ListValue) c.list(List.of());
             return c.iterator(new VmNativeFunction.NativeIteratorSource() {
-                private final List<Value> cache = new ArrayList<>();
                 private IteratorValue current = source;
                 private int index = 0;
                 private boolean caching = true;
@@ -74,9 +86,9 @@ public final class ItertoolsModuleProvider implements NativeModuleProvider {
                 @Override
                 public boolean hasNext() {
                     if (!caching) {
-                        return !cache.isEmpty();
+                        return cache.size() > 0;
                     }
-                    return current.hasNext() || !cache.isEmpty();
+                    return current.hasNext() || cache.size() > 0;
                 }
 
                 @Override
@@ -84,18 +96,28 @@ public final class ItertoolsModuleProvider implements NativeModuleProvider {
                     if (caching) {
                         if (current.hasNext()) {
                             Value v = current.next();
-                            cache.add(v);
+                            try {
+                                cache.add(v);
+                            } catch (dev.powerup.runtime.MemoryError e) {
+                                throw c.memoryError("cycle cache exceeded memory budget: " + e.getMessage());
+                            }
                             c.consumeWork(1);
                             return v;
                         }
                         caching = false;
-                        if (cache.isEmpty()) {
+                        if (cache.size() == 0) {
                             throw new StopIteration();
                         }
                     }
                     Value v = cache.get(index);
                     index = (index + 1) % cache.size();
                     return v;
+                }
+
+                @Override
+                public void collectReferences(ManagedHeap.ReferenceSink sink) {
+                    sink.accept(cache);
+                    sink.accept(current);
                 }
             });
         }, 1, 1));
@@ -132,6 +154,11 @@ public final class ItertoolsModuleProvider implements NativeModuleProvider {
                     }
                     return value;
                 }
+
+                @Override
+                public void collectReferences(ManagedHeap.ReferenceSink sink) {
+                    sink.accept(value);
+                }
             });
         }, 1, 2));
 
@@ -141,21 +168,22 @@ public final class ItertoolsModuleProvider implements NativeModuleProvider {
             for (Value arg : args) {
                 iterators.add(iterate(c, arg));
             }
+            final List<IteratorValue> fIterators = List.copyOf(iterators);
             return c.iterator(new VmNativeFunction.NativeIteratorSource() {
                 private int index = 0;
 
                 @Override
                 public boolean hasNext() {
-                    while (index < iterators.size() && !iterators.get(index).hasNext()) {
+                    while (index < fIterators.size() && !fIterators.get(index).hasNext()) {
                         index++;
                     }
-                    return index < iterators.size();
+                    return index < fIterators.size();
                 }
 
                 @Override
                 public Value next() {
-                    while (index < iterators.size()) {
-                        IteratorValue it = iterators.get(index);
+                    while (index < fIterators.size()) {
+                        IteratorValue it = fIterators.get(index);
                         if (it.hasNext()) {
                             return it.next();
                         }
@@ -163,6 +191,13 @@ public final class ItertoolsModuleProvider implements NativeModuleProvider {
                         c.consumeWork(1);
                     }
                     throw new StopIteration();
+                }
+
+                @Override
+                public void collectReferences(ManagedHeap.ReferenceSink sink) {
+                    for (IteratorValue it : fIterators) {
+                        sink.accept(it);
+                    }
                 }
             });
         }, 0, Integer.MAX_VALUE));
@@ -212,7 +247,6 @@ public final class ItertoolsModuleProvider implements NativeModuleProvider {
                     if (position >= fStop) {
                         throw new StopIteration();
                     }
-                    // Skip until nextYield
                     while (position < nextYield) {
                         if (!source.hasNext()) {
                             throw new StopIteration();
@@ -231,6 +265,11 @@ public final class ItertoolsModuleProvider implements NativeModuleProvider {
                         nextYield = position;
                     }
                     return result;
+                }
+
+                @Override
+                public void collectReferences(ManagedHeap.ReferenceSink sink) {
+                    sink.accept(source);
                 }
             });
         }, 2, 4));
@@ -266,29 +305,32 @@ public final class ItertoolsModuleProvider implements NativeModuleProvider {
                     index++;
                     return c.list(pair);
                 }
+
+                @Override
+                public void collectReferences(ManagedHeap.ReferenceSink sink) {
+                    sink.accept(source);
+                }
             });
         }, 1, 2));
 
-        // zip_longest(*iterables, fillvalue=None) -> iterator of lists
+        // zip_longest(*iterables) -> iterator of lists, fillvalue=None
+        // Note: keyword arguments are not supported by the native call
+        // convention, so a custom fillvalue cannot be supplied.
         exports.put("zip_longest", ctx.nativeFunction("zip_longest", (c, args) -> {
             if (args.size() < 1) {
                 throw c.typeError("zip_longest expects at least 1 iterable");
             }
             Value fillvalue = c.none();
-            List<Value> iterableArgs = args;
-            // Check for fillvalue as last arg if it's a keyword-like pattern.
-            // Since we don't support kwargs, we treat all args as iterables.
-            // For fillvalue, users can pass it as a separate mechanism.
-            // Simplified: all args are iterables, fillvalue defaults to None.
             List<IteratorValue> iterators = new ArrayList<>();
-            for (Value arg : iterableArgs) {
+            for (Value arg : args) {
                 iterators.add(iterate(c, arg));
             }
+            final List<IteratorValue> fIterators = List.copyOf(iterators);
             final Value fill = fillvalue;
             return c.iterator(new VmNativeFunction.NativeIteratorSource() {
                 @Override
                 public boolean hasNext() {
-                    for (IteratorValue it : iterators) {
+                    for (IteratorValue it : fIterators) {
                         if (it.hasNext()) {
                             return true;
                         }
@@ -299,8 +341,8 @@ public final class ItertoolsModuleProvider implements NativeModuleProvider {
                 @Override
                 public Value next() {
                     boolean any = false;
-                    List<Value> row = new ArrayList<>(iterators.size());
-                    for (IteratorValue it : iterators) {
+                    List<Value> row = new ArrayList<>(fIterators.size());
+                    for (IteratorValue it : fIterators) {
                         if (it.hasNext()) {
                             row.add(it.next());
                             any = true;
@@ -313,6 +355,14 @@ public final class ItertoolsModuleProvider implements NativeModuleProvider {
                     }
                     c.consumeWork(1);
                     return c.list(row);
+                }
+
+                @Override
+                public void collectReferences(ManagedHeap.ReferenceSink sink) {
+                    for (IteratorValue it : fIterators) {
+                        sink.accept(it);
+                    }
+                    sink.accept(fill);
                 }
             });
         }, 1, Integer.MAX_VALUE));

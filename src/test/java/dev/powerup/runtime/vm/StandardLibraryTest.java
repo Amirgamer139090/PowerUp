@@ -500,7 +500,108 @@ class StandardLibraryTest {
         assertEquals(3L, intGlobal(r, "result"));
     }
 
-    // ============ Module availability ============
+    @Test
+    void mathAbsInt() {
+        VmExecutionResult r = execute("import math\nresult = math.abs(-42)\n");
+        assertTrue(r.isSuccess(), r.diagnostics().toString());
+        assertEquals(42L, intGlobal(r, "result"));
+    }
+
+    @Test
+    void mathAbsFloat() {
+        VmExecutionResult r = execute("import math\nresult = math.abs(-3.5)\n");
+        assertTrue(r.isSuccess(), r.diagnostics().toString());
+        assertEquals(3.5, floatGlobal(r, "result"), 1e-10);
+    }
+
+    @Test
+    void mathAbsPositive() {
+        VmExecutionResult r = execute("import math\nresult = math.abs(42)\n");
+        assertTrue(r.isSuccess(), r.diagnostics().toString());
+        assertEquals(42L, intGlobal(r, "result"));
+    }
+
+    @Test
+    void mathAbsZero() {
+        VmExecutionResult r = execute("import math\nresult = math.abs(0)\n");
+        assertTrue(r.isSuccess(), r.diagnostics().toString());
+        assertEquals(0L, intGlobal(r, "result"));
+    }
+
+    @Test
+    void randomShuffleMutatesInPlace() {
+        VmExecutionResult r = execute(
+                "import random\n" +
+                "random.seed(42)\n" +
+                "items = [1, 2, 3, 4, 5]\n" +
+                "random.shuffle(items)\n" +
+                "result = len(items)\n");
+        assertTrue(r.isSuccess(), r.diagnostics().toString());
+        assertEquals(5L, intGlobal(r, "result"));
+        // The list should still have 5 elements (same identity, mutated in place)
+        ListValue list = listGlobal(r, "items");
+        assertEquals(5, list.size());
+    }
+
+    @Test
+    void randomShuffleReturnsNone() {
+        VmExecutionResult r = execute(
+                "import random\n" +
+                "random.seed(42)\n" +
+                "items = [1, 2, 3]\n" +
+                "result = random.shuffle(items)\n");
+        assertTrue(r.isSuccess(), r.diagnostics().toString());
+        assertTrue(resultIsNone(r, "result"));
+    }
+
+    @Test
+    void randomRandintLargeRange() {
+        VmExecutionResult r = execute(
+                "import random\n" +
+                "random.seed(42)\n" +
+                "result = random.randint(-1000000, 1000000)\n");
+        assertTrue(r.isSuccess(), r.diagnostics().toString());
+        long v = intGlobal(r, "result");
+        assertTrue(v >= -1000000 && v <= 1000000, "randint out of range: " + v);
+    }
+
+    @Test
+    void randomRandintNegativeRange() {
+        VmExecutionResult r = execute(
+                "import random\n" +
+                "random.seed(42)\n" +
+                "result = random.randint(-10, -5)\n");
+        assertTrue(r.isSuccess(), r.diagnostics().toString());
+        long v = intGlobal(r, "result");
+        assertTrue(v >= -10 && v <= -5, "randint out of range: " + v);
+    }
+
+    @Test
+    void randomRandrangeWithStep() {
+        VmExecutionResult r = execute(
+                "import random\n" +
+                "random.seed(42)\n" +
+                "result = random.randrange(0, 100, 10)\n");
+        assertTrue(r.isSuccess(), r.diagnostics().toString());
+        long v = intGlobal(r, "result");
+        assertTrue(v >= 0 && v < 100 && v % 10 == 0, "randrange out of range: " + v);
+    }
+
+    @Test
+    void randomRandrangeEmptyFails() {
+        VmExecutionResult r = execute("import random\nresult = random.randrange(10, 5)\n");
+        assertFalse(r.isSuccess(), "Expected failure for empty randrange");
+    }
+
+    @Test
+    void randomRandrangeZeroStepFails() {
+        VmExecutionResult r = execute("import random\nresult = random.randrange(0, 10, 0)\n");
+        assertFalse(r.isSuccess(), "Expected failure for zero step");
+    }
+
+    private static boolean resultIsNone(VmExecutionResult result, String name) {
+        return result.globals().get(name) instanceof dev.powerup.runtime.NoneValue;
+    }
 
     @Test
     void allStdlibModulesImportable() {

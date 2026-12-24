@@ -41,7 +41,7 @@ public final class JsonModuleProvider implements NativeModuleProvider {
                 throw c.valueError("JSON input too large");
             }
             try {
-                Object parsed = new Parser(input).parse();
+                Object parsed = new Parser(input, c).parse();
                 return toGuest(c, parsed, 0);
             } catch (JsonException e) {
                 throw c.valueError("Invalid JSON: " + e.getMessage());
@@ -72,10 +72,12 @@ public final class JsonModuleProvider implements NativeModuleProvider {
 
     private static final class Parser {
         private final String input;
+        private final VmNativeFunction.NativeCallContext ctx;
         private int pos;
 
-        Parser(String input) {
+        Parser(String input, VmNativeFunction.NativeCallContext ctx) {
             this.input = input;
+            this.ctx = ctx;
         }
 
         Object parse() {
@@ -88,8 +90,17 @@ public final class JsonModuleProvider implements NativeModuleProvider {
             return result;
         }
 
+        private void work(int units) {
+            try {
+                ctx.consumeWork(units);
+            } catch (VmFailure e) {
+                throw e;
+            }
+        }
+
         private Object parseValue(int depth) {
             if (depth > MAX_DEPTH) throw new JsonException("Nesting too deep");
+            work(1);
             skipWhitespace();
             if (pos >= input.length()) throw new JsonException("Unexpected end of input");
             char ch = input.charAt(pos);
@@ -116,6 +127,7 @@ public final class JsonModuleProvider implements NativeModuleProvider {
             expect('"');
             StringBuilder sb = new StringBuilder();
             while (pos < input.length()) {
+                work(1);
                 char ch = input.charAt(pos++);
                 if (ch == '"') return sb.toString();
                 if (ch == '\\') {
@@ -154,6 +166,7 @@ public final class JsonModuleProvider implements NativeModuleProvider {
                 return list;
             }
             while (true) {
+                work(1);
                 list.add(parseValue(depth + 1));
                 skipWhitespace();
                 if (peek(',')) {
@@ -174,6 +187,7 @@ public final class JsonModuleProvider implements NativeModuleProvider {
                 return map;
             }
             while (true) {
+                work(1);
                 skipWhitespace();
                 String key = parseString();
                 skipWhitespace();
@@ -191,6 +205,7 @@ public final class JsonModuleProvider implements NativeModuleProvider {
         }
 
         private Object parseNumber() {
+            work(1);
             int start = pos;
             if (peek('-')) pos++;
             while (pos < input.length() && Character.isDigit(input.charAt(pos))) pos++;
@@ -234,6 +249,11 @@ public final class JsonModuleProvider implements NativeModuleProvider {
     private static void writeGuest(VmNativeFunction.NativeCallContext ctx, Value value,
             StringBuilder sb, int depth) {
         if (depth > MAX_DEPTH) throw new JsonException("Nesting too deep");
+        try {
+            ctx.consumeWork(1);
+        } catch (VmFailure e) {
+            throw e;
+        }
         if (value instanceof NoneValue) {
             sb.append("null");
         } else if (value instanceof BooleanValue bv) {
@@ -245,7 +265,7 @@ public final class JsonModuleProvider implements NativeModuleProvider {
             if (!Double.isFinite(d)) throw new JsonException("Non-finite number cannot be serialized");
             sb.append(d);
         } else if (value instanceof StringValue sv) {
-            writeString(sb, sv.value());
+            writeString(ctx, sb, sv.value());
         } else if (value instanceof ListValue lv) {
             sb.append('[');
             for (int i = 0; i < lv.size(); i++) {
@@ -262,7 +282,7 @@ public final class JsonModuleProvider implements NativeModuleProvider {
                 if (!(entry.key() instanceof StringValue sk)) {
                     throw new JsonException("JSON object keys must be strings");
                 }
-                writeString(sb, sk.value());
+                writeString(ctx, sb, sk.value());
                 sb.append(':');
                 writeGuest(ctx, entry.value(), sb, depth + 1);
             }
@@ -272,9 +292,14 @@ public final class JsonModuleProvider implements NativeModuleProvider {
         }
     }
 
-    private static void writeString(StringBuilder sb, String s) {
+    private static void writeString(VmNativeFunction.NativeCallContext ctx, StringBuilder sb, String s) {
         sb.append('"');
         for (char ch : s.toCharArray()) {
+            try {
+                ctx.consumeWork(1);
+            } catch (VmFailure e) {
+                throw e;
+            }
             switch (ch) {
                 case '"' -> sb.append("\\\"");
                 case '\\' -> sb.append("\\\\");
@@ -299,6 +324,11 @@ public final class JsonModuleProvider implements NativeModuleProvider {
 
     private static Value toGuest(VmNativeFunction.NativeCallContext ctx, Object obj, int depth) {
         if (depth > MAX_DEPTH) throw new JsonException("Nesting too deep");
+        try {
+            ctx.consumeWork(1);
+        } catch (VmFailure e) {
+            throw e;
+        }
         if (obj == null) return ctx.none();
         if (obj instanceof Boolean b) return ctx.bool(b);
         if (obj instanceof Long l) return ctx.integer(l);

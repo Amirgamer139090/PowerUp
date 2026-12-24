@@ -64,6 +64,22 @@ public final class MathModuleProvider implements NativeModuleProvider {
             return c.floating(Math.abs(num.apply(args.get(0))));
         }, 1, 1));
 
+        exports.put("abs", ctx.nativeFunction("abs", (c, args) -> {
+            if (args.size() != 1) throw c.typeError("abs expects 1 argument");
+            Value v = args.get(0);
+            if (v instanceof IntValue i) {
+                long val = i.value();
+                if (val == Long.MIN_VALUE) {
+                    throw c.overflowError("abs of Long.MIN_VALUE overflows int64");
+                }
+                return c.integer(Math.abs(val));
+            }
+            if (v instanceof dev.powerup.runtime.FloatValue f) {
+                return c.floating(Math.abs(f.value()));
+            }
+            throw c.typeError("abs expects a numeric value");
+        }, 1, 1));
+
         exports.put("pow", ctx.nativeFunction("pow", (c, args) -> {
             if (args.size() != 2) throw c.typeError("pow expects 2 arguments");
             return c.floating(Math.pow(num.apply(args.get(0)), num.apply(args.get(1))));
