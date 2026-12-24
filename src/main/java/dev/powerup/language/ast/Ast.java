@@ -15,6 +15,7 @@ public final class Ast {
     }
 
     public sealed interface Statement extends Node permits Assignment, SubscriptAssignment, AttributeAssignment,
+            UnpackAssignment,
             ExpressionStatement, FunctionDefinition, ClassDefinition, IfStatement, WhileStatement, ForStatement,
             ReturnStatement, YieldStatement, BreakStatement, ContinueStatement, PassStatement, TryStatement,
             RaiseStatement, ImportStatement, FromImportStatement, ExportStatement {
@@ -120,6 +121,22 @@ public final class Ast {
             implements Statement {
         public AttributeAssignment {
             target = required(target);
+            value = required(value);
+            location = required(location);
+        }
+    }
+
+    public record UnpackTarget(Name name, boolean starred, SourceLocation location) {
+        public UnpackTarget {
+            name = required(name);
+            location = required(location);
+        }
+    }
+
+    public record UnpackAssignment(List<UnpackTarget> targets, Expression value, SourceLocation location)
+            implements Statement {
+        public UnpackAssignment {
+            targets = immutableList(targets);
             value = required(value);
             location = required(location);
         }

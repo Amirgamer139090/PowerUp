@@ -155,6 +155,7 @@ public final class Validator {
                 }
                 case RaiseStatement raiseStatement -> validateExpression(raiseStatement.value(), context);
                 case Assignment assignment -> validateExpression(assignment.value(), context);
+                case UnpackAssignment unpack -> validateExpression(unpack.value(), context);
                 case SubscriptAssignment assignment -> {
                     validateExpression(assignment.target(), context);
                     validateExpression(assignment.value(), context);
@@ -279,6 +280,17 @@ public final class Validator {
                                     "The explicit self parameter is read-only.");
                         }
                         scanExpression(assignment.value(), context);
+                    }
+                    case UnpackAssignment unpack -> {
+                        if (context.self != null) {
+                            for (UnpackTarget target : unpack.targets()) {
+                                if (target.name().name().equals(context.self)) {
+                                    report(target.location(), "READ_ONLY_SELF",
+                                            "The explicit self parameter is read-only.");
+                                }
+                            }
+                        }
+                        scanExpression(unpack.value(), context);
                     }
                     case AttributeAssignment assignment -> {
                         if (assignment.target().object() instanceof SuperExpression) {

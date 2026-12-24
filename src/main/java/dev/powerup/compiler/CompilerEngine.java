@@ -180,6 +180,12 @@ final class CompilerEngine {
                     collectName(assignment.target());
                     collectExpression(assignment.value());
                 }
+                case UnpackAssignment unpack -> {
+                    for (UnpackTarget target : unpack.targets()) {
+                        collectName(target.name());
+                    }
+                    collectExpression(unpack.value());
+                }
                 case SubscriptAssignment subscriptAssignment -> {
                     collectExpression(subscriptAssignment.target());
                     collectExpression(subscriptAssignment.value());
@@ -1109,6 +1115,22 @@ final class CompilerEngine {
                 emitExpression(target.index(), plan);
                 emitExpression(subscriptAssignment.value(), plan);
                 emitter.emit(PbcOpcode.SET_ITEM, subscriptAssignment.location());
+            }
+            case UnpackAssignment unpack -> {
+                emitExpression(unpack.value(), plan);
+                int count = unpack.targets().size();
+                int starPos = 0xFFFF;
+                for (int i = 0; i < unpack.targets().size(); i++) {
+                    if (unpack.targets().get(i).starred()) {
+                        starPos = i;
+                        break;
+                    }
+                }
+                long operand = ((long) starPos << 16) | (count & 0xFFFF);
+                emitter.emit(PbcOpcode.UNPACK_SEQUENCE, operand, unpack.location());
+                for (UnpackTarget target : unpack.targets()) {
+                    emitStore(target.name(), plan);
+                }
             }
             case ExpressionStatement expressionStatement -> {
                 emitExpression(expressionStatement.expression(), plan);

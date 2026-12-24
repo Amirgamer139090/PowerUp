@@ -604,6 +604,12 @@ final class InstructionEmitter {
                     height >= 2 ? decrement(height, 1) : -1;
             case GET_SLICE ->
                     height >= 4 ? (int) (height - 3) : -1;
+            case UNPACK_SEQUENCE -> {
+                // Operand: low 16 bits = target count K, high 16 bits = star position (0xFFFF = none)
+                // Consumes 1 (RHS), produces K values. Net: K - 1.
+                int count = (int) (operand & 0xFFFF);
+                yield height >= 1 && count >= 1 && count <= 0xFFFF ? height - 1 + count : -1;
+            }
             case NEGATE, NOT, GET_ITER, ITER_NEXT -> height >= 1 ? height : -1;
             case JUMP_IF_FALSE, JUMP_IF_TRUE -> height >= 1 ? decrement(height, 1) : -1;
             case BUILD_LIST -> height >= operand ? (int) (height - operand + 1) : -1;

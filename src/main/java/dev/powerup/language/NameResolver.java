@@ -98,6 +98,11 @@ public final class NameResolver {
             for (Statement statement : statements) {
                 switch (statement) {
                     case Assignment assignment -> declare(scope, assignment.target(), SymbolKind.VARIABLE);
+                    case UnpackAssignment unpack -> {
+                        for (UnpackTarget target : unpack.targets()) {
+                            declare(scope, target.name(), SymbolKind.VARIABLE);
+                        }
+                    }
                     case FunctionDefinition function -> declare(scope, function.name(), SymbolKind.FUNCTION);
                     case ClassDefinition classDefinition -> declare(scope, classDefinition.name(), SymbolKind.CLASS);
                     case ImportStatement importStatement -> {
@@ -241,6 +246,12 @@ public final class NameResolver {
                 case Assignment assignment -> {
                     resolveName(assignment.target(), scope, BindingRole.WRITE);
                     resolveExpression(assignment.value(), scope);
+                }
+                case UnpackAssignment unpack -> {
+                    for (UnpackTarget target : unpack.targets()) {
+                        resolveName(target.name(), scope, BindingRole.WRITE);
+                    }
+                    resolveExpression(unpack.value(), scope);
                 }
                 case SubscriptAssignment subscriptAssignment -> {
                     resolveExpression(subscriptAssignment.target(), scope);

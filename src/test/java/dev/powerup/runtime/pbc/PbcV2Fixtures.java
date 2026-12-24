@@ -237,6 +237,7 @@ public final class PbcV2Fixtures {
                 case ROT -> height;
                 case ADD, SUB, MUL, DIV, FLOOR_DIV, MOD, POW, COMPARE_EQ, COMPARE_NE, COMPARE_LT, COMPARE_LE,
                         COMPARE_GT, COMPARE_GE, IS, IS_NOT, GET_ITEM, REMOVE_ITEM, GET_SLICE -> height - 1;
+                case UNPACK_SEQUENCE -> height - 1 + (int) (operand & 0xFFFF);
                 case NEGATE, NOT, GET_ITER, ITER_NEXT -> height;
                 case BUILD_LIST -> height - (int) operand + 1;
                 case BUILD_DICT -> height - (int) operand * 2 + 1;

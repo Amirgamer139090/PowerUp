@@ -6,6 +6,7 @@ import dev.powerup.runtime.GuestExceptionValue;
 import dev.powerup.runtime.IdentityAllocator;
 import dev.powerup.runtime.IndexError;
 import dev.powerup.runtime.IntValue;
+import dev.powerup.runtime.IteratorValue;
 import dev.powerup.runtime.KeyError;
 import dev.powerup.runtime.ListValue;
 import dev.powerup.runtime.ManagedHeap;
@@ -813,6 +814,10 @@ final class VmExecutionContext {
                 Value container = stack.pop();
                 stack.push(getSlice(container, start, stop, step));
             }
+            case UNPACK_SEQUENCE -> {
+                Value rhs = stack.pop();
+                unpackSequence(rhs, (int) operand, stack);
+            }
             case SET_ITEM -> {
                 Value value = stack.pop();
                 Value key = stack.pop();
@@ -1374,6 +1379,119 @@ final class VmExecutionContext {
         return runtime.string(sb.toString());
     }
 
+    /**
+     * Executes UNPACK_SEQUENCE. Pops the RHS value from the stack, iterates it,
+     * extracts values according to the pattern encoded in the operand, and
+     * pushes all extracted values onto the stack in target order.
+     *
+     * Operand encoding (U32):
+     *   Low 16 bits:  K = number of targets (1..65535)
+     *   High 16 bits: star position (0xFFFF = no star, otherwise 0..K-1)
+     *
+     * Atomicity: values are only pushed onto the stack after ALL extraction
+     * and validation succeeds. If any check fails, a ValueError is thrown
+     * and no values are pushed, so subsequent STORE instructions never run.
+     */
+    private void unpackSequence(Value rhs, int operand, OperandStack stack) {
+        int count = operand & 0xFFFF;
+        int starPos = (operand >>> 16) & 0xFFFF;
+        boolean hasStar = starPos != 0xFFFF;
+
+        if (count < 1) {
+            throw new ValueError("Unpacking pattern must have at least one target");
+        }
+        if (hasStar && starPos >= count) {
+            throw new ValueError("Starred target position out of range");
+        }
+
+        IteratorValue iterator;
+        try {
+            iterator = runtime.iterator(rhs);
+        } catch (TypeError e) {
+            throw new TypeError("Value is not iterable for unpacking: " + e.getMessage());
+        }
+
+        List<Value> extracted = new ArrayList<>(count);
+
+        if (!hasStar) {
+            // Exact arity: need exactly 'count' elements
+            for (int i = 0; i < count; i++) {
+                if (!iterator.hasNext()) {
+                    throw new ValueError("Not enough values to unpack (expected " + count + ")");
+                }
+                try {
+                    extracted.add(iterator.next());
+                } catch (StopIteration e) {
+                    throw new ValueError("Not enough values to unpack (expected " + count + ")");
+                }
+                consumedInstructionsIncrement();
+            }
+            if (iterator.hasNext()) {
+                throw new ValueError("Too many values to unpack (expected " + count + ")");
+            }
+        } else {
+            // Starred: need at least (count - 1) elements
+            int beforeCount = starPos;
+            int afterCount = count - starPos - 1;
+            int minCount = beforeCount + afterCount;
+
+            // Extract targets before the star
+            for (int i = 0; i < beforeCount; i++) {
+                if (!iterator.hasNext()) {
+                    throw new ValueError("Not enough values to unpack (expected at least " + minCount + ")");
+                }
+                try {
+                    extracted.add(iterator.next());
+                } catch (StopIteration e) {
+                    throw new ValueError("Not enough values to unpack (expected at least " + minCount + ")");
+                }
+                consumedInstructionsIncrement();
+            }
+
+            // Collect all remaining elements
+            List<Value> remaining = new ArrayList<>();
+            while (iterator.hasNext()) {
+                try {
+                    remaining.add(iterator.next());
+                    consumedInstructionsIncrement();
+                } catch (StopIteration e) {
+                    break;
+                }
+            }
+
+            if (remaining.size() < afterCount) {
+                throw new ValueError("Not enough values to unpack (expected at least " + minCount + ")");
+            }
+
+            // Star capture: all but the last 'afterCount' elements
+            int starCount = remaining.size() - afterCount;
+            List<Value> starElements = new ArrayList<>(starCount);
+            for (int i = 0; i < starCount; i++) {
+                starElements.add(remaining.get(i));
+            }
+            extracted.add(runtime.list(starElements.toArray(new Value[0])));
+
+            // Targets after the star: last 'afterCount' elements
+            for (int i = 0; i < afterCount; i++) {
+                extracted.add(remaining.get(starCount + i));
+            }
+        }
+
+        // All extraction and validation succeeded — push values atomically.
+        // Push in reverse order so that the first target's value is on top
+        // of the stack (LIFO), matching the order of subsequent STORE ops.
+        for (int i = extracted.size() - 1; i >= 0; i--) {
+            stack.push(extracted.get(i));
+        }
+    }
+
+    private void consumedInstructionsIncrement() {
+        executedInstructions++;
+        if (executedInstructions >= profile.maxInstructions()) {
+            throw failure(VmExecutionStatus.INSTRUCTION_LIMIT_EXCEEDED, "INSTRUCTION_LIMIT_EXCEEDED",
+                    "Executed instruction budget is exhausted");
+        }
+    }
     private static long normalizeSliceIndex(long index, long length) {
         if (index < 0) {
             index += length;

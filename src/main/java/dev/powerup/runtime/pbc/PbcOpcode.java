@@ -45,6 +45,7 @@ public enum PbcOpcode {
     REMOVE_ITEM(0x45, Operand.NONE),
     GET_SLICE(0x46, Operand.NONE),
     BUILD_SLICE(0x47, Operand.NONE),
+    UNPACK_SEQUENCE(0x48, Operand.U32),
     GET_ITER(0x50, Operand.NONE),
     ITER_NEXT(0x51, Operand.NONE),
     FOR_ITER(0x52, Operand.I32),

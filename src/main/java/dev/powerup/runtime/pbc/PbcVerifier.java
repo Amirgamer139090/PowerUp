@@ -2750,6 +2750,10 @@ public final class PbcVerifier {
                         height >= 2 ? decrement(height, 1) : -1;
                 case GET_SLICE ->
                         height >= 4 ? (int) (height - 3) : -1;
+                case UNPACK_SEQUENCE -> {
+                    int count = (int) (operand & 0xFFFF);
+                    yield height >= 1 && count >= 1 && count <= 0xFFFF ? height - 1 + count : -1;
+                }
                 case NEGATE, NOT, GET_ITER, ITER_NEXT -> height >= 1 ? height : -1;
                 case JUMP_IF_FALSE, JUMP_IF_TRUE -> height >= 1 ? decrement(height, 1) : -1;
                 case BUILD_LIST -> {

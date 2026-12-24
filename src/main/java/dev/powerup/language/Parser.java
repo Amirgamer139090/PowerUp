@@ -86,6 +86,7 @@ public final class Parser {
         Token token = peek();
         return switch (token.type()) {
             case IDENTIFIER -> parseIdentifierStatement();
+            case STAR -> parseUnpackAssignment();
             case INTEGER, FLOAT, STRING, TRUE, FALSE, NONE, LPAREN, LBRACKET, LBRACE, LAMBDA, PLUS, MINUS, NOT ->
                     parseExpressionStatement();
             case RETURN -> parseReturn();
@@ -112,6 +113,10 @@ public final class Parser {
 
     private Statement parseIdentifierStatement() {
         rejectUnsupportedSoftKeyword(peek());
+        // Check for unpacking: identifier followed by ',' or '*' patterns
+        if (peek(1).type() == TokenType.COMMA || peek(1).type() == TokenType.STAR) {
+            return parseUnpackAssignment();
+        }
         if (peek(1).type() == TokenType.ASSIGN || peek(1).type() == TokenType.COLON) {
             Name target = parseName();
             Optional<TypeExpr> annotation = Optional.empty();
@@ -127,6 +132,39 @@ public final class Parser {
             throw unsupported(peek(1), "Only plain identifier assignment is supported.");
         }
         return parseExpressionStatement();
+    }
+
+    private Statement parseUnpackAssignment() {
+        List<UnpackTarget> targets = new ArrayList<>();
+        boolean starSeen = false;
+        while (true) {
+            boolean starred = false;
+            if (match(TokenType.STAR)) {
+                if (starSeen) {
+                    throw unsupported(peek(), "Multiple starred targets are not allowed in unpacking.");
+                }
+                starSeen = true;
+                starred = true;
+            }
+            Token nameToken = expect(TokenType.IDENTIFIER, "EXPECTED_TARGET",
+                    "Expected a target name in unpacking assignment.");
+            Name name = new Name(nameToken.lexeme(), nameToken.location());
+            targets.add(new UnpackTarget(name, starred, nameToken.location()));
+            if (!match(TokenType.COMMA)) {
+                break;
+            }
+            // Allow trailing comma: single, = [42]
+            if (check(TokenType.ASSIGN)) {
+                break;
+            }
+        }
+        if (targets.isEmpty()) {
+            throw unsupported(peek(), "Unpacking assignment requires at least one target.");
+        }
+        expect(TokenType.ASSIGN, "EXPECTED_ASSIGN", "Expected '=' after unpacking targets.");
+        Expression value = parseExpression();
+        expectStatementEnd();
+        return new UnpackAssignment(targets, value, targets.get(0).location());
     }
 
     private Statement parseExpressionStatement() {
