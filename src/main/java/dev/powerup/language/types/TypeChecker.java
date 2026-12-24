@@ -17,8 +17,8 @@ import java.util.Optional;
  */
 public final class TypeChecker {
     private final List<TypeCheckDiagnostic> diagnostics = new ArrayList<>();
-    private final Map<String, TypeDescriptor> variableTypes = new HashMap<>();
     private final Map<String, TypeDescriptor> functionSignatures = new HashMap<>();
+    private TypeDescriptor currentReturnType = TypeDescriptor.unknown();
 
     public static TypeCheckResult check(Program program) {
         TypeChecker checker = new TypeChecker();
@@ -80,11 +80,7 @@ public final class TypeChecker {
                 bodyScope.put(forStmt.target().name(), TypeDescriptor.unknown());
                 checkStatements(forStmt.body(), bodyScope);
             }
-            case ReturnStatement returnStmt -> {
-                if (returnStmt.value().isPresent()) {
-                    checkExpression(returnStmt.value().orElseThrow(), scope);
-                }
-            }
+            case ReturnStatement returnStmt -> checkReturn(returnStmt, scope);
             case TryStatement tryStmt -> {
                 checkStatements(tryStmt.body(), new HashMap<>(scope));
                 for (ExceptClause handler : tryStmt.handlers()) {
@@ -130,14 +126,79 @@ public final class TypeChecker {
                     .orElse(TypeDescriptor.unknown());
             funcScope.put(paramName, paramType);
         }
-        checkStatements(func.body(), funcScope);
 
+        TypeDescriptor previousReturnType = currentReturnType;
         if (func.returnAnnotation().isPresent()) {
             TypeResolver.TypeResolutionResult resolved =
                     TypeResolver.resolve(func.returnAnnotation().orElseThrow());
             for (TypeResolver.TypeResolutionDiagnostic diag : resolved.diagnostics()) {
                 report(diag.location(), diag.code(), diag.message());
             }
+            currentReturnType = resolved.descriptor();
+        } else {
+            currentReturnType = TypeDescriptor.unknown();
+        }
+
+        checkStatements(func.body(), funcScope);
+
+        if (!currentReturnType.isUnknown()
+                && !currentReturnType.isAssignableFrom(TypeDescriptor.noneType())
+                && !func.body().isEmpty()
+                && canCompleteNormally(func.body().getLast())) {
+            report(func.body().getLast().location(), "RETURN_TYPE_MISMATCH",
+                    "Function may return None implicitly but expected "
+                            + currentReturnType.displayName());
+        }
+        currentReturnType = previousReturnType;
+    }
+
+    private boolean canCompleteNormally(Statement stmt) {
+        return switch (stmt) {
+            case ReturnStatement ignored -> false;
+            case RaiseStatement ignored -> false;
+            case IfStatement ifStmt -> {
+                boolean thenCompletes = ifStmt.thenBody().isEmpty()
+                        || canCompleteNormally(ifStmt.thenBody().getLast());
+                if (ifStmt.elseBody().isEmpty()) {
+                    yield true;
+                }
+                boolean elseCompletes = canCompleteNormally(ifStmt.elseBody().getLast());
+                boolean elifCompletes = ifStmt.elifBranches().stream().anyMatch(b ->
+                        b.body().isEmpty() || canCompleteNormally(b.body().getLast()));
+                yield thenCompletes || elseCompletes || elifCompletes;
+            }
+            case WhileStatement whileStmt -> {
+                if (whileStmt.condition() instanceof Literal lit
+                        && lit.kind() == LiteralKind.TRUE) {
+                    yield false;
+                }
+                yield true;
+            }
+            default -> true;
+        };
+    }
+
+    private void checkReturn(ReturnStatement returnStmt, Map<String, TypeDescriptor> scope) {
+        if (currentReturnType.isUnknown()) {
+            if (returnStmt.value().isPresent()) {
+                checkExpression(returnStmt.value().orElseThrow(), scope);
+            }
+            return;
+        }
+        if (returnStmt.value().isEmpty()) {
+            // Implicit return of None
+            if (!currentReturnType.isAssignableFrom(TypeDescriptor.noneType())
+                    && !currentReturnType.isUnknown()) {
+                report(returnStmt.location(), "RETURN_TYPE_MISMATCH",
+                        "Function returns None but expected " + currentReturnType.displayName());
+            }
+            return;
+        }
+        TypeDescriptor valueType = inferExpression(returnStmt.value().orElseThrow(), scope);
+        if (!valueType.isUnknown() && !currentReturnType.isAssignableFrom(valueType)) {
+            report(returnStmt.location(), "RETURN_TYPE_MISMATCH",
+                    "Function returns " + valueType.displayName() + " but expected "
+                            + currentReturnType.displayName());
         }
     }
 
@@ -164,8 +225,17 @@ public final class TypeChecker {
             }
             case DictLiteral dict -> TypeDescriptor.dictOf(TypeDescriptor.unknown(), TypeDescriptor.unknown());
             case BinaryExpression binary -> inferBinary(binary, scope);
+            case UnaryExpression unary -> inferUnary(unary, scope);
             case FunctionCall call -> inferCall(call, scope);
             default -> TypeDescriptor.unknown();
+        };
+    }
+
+    private TypeDescriptor inferUnary(UnaryExpression unary, Map<String, TypeDescriptor> scope) {
+        TypeDescriptor operand = inferExpression(unary.operand(), scope);
+        return switch (unary.operator()) {
+            case NOT -> TypeDescriptor.boolType();
+            case PLUS, MINUS -> operand.isUnknown() ? TypeDescriptor.unknown() : operand;
         };
     }
 
@@ -186,6 +256,11 @@ public final class TypeChecker {
                             && rp.kind() == TypeDescriptor.PrimitiveKind.INT) {
                         yield TypeDescriptor.intType();
                     }
+                    // String concatenation
+                    if (lp.kind() == TypeDescriptor.PrimitiveKind.STR
+                            && binary.operator() == BinaryOperator.PLUS) {
+                        yield TypeDescriptor.strType();
+                    }
                 }
                 yield TypeDescriptor.unknown();
             }
@@ -197,10 +272,45 @@ public final class TypeChecker {
         if (call.callee() instanceof Name name) {
             TypeDescriptor sig = functionSignatures.get(name.name());
             if (sig instanceof TypeDescriptor.Function funcSig) {
+                checkCallArguments(call, funcSig, scope);
                 return funcSig.returnType();
             }
         }
+        // Also check arguments even for unknown functions
+        for (Expression arg : call.arguments()) {
+            inferExpression(arg, scope);
+        }
+        for (KeywordArgument kw : call.keywords()) {
+            inferExpression(kw.value(), scope);
+        }
         return TypeDescriptor.unknown();
+    }
+
+    private void checkCallArguments(FunctionCall call, TypeDescriptor.Function sig,
+            Map<String, TypeDescriptor> scope) {
+        List<TypeDescriptor> paramTypes = sig.parameterTypes();
+        List<Expression> args = call.arguments();
+
+        // Check positional arguments
+        int count = Math.min(paramTypes.size(), args.size());
+        for (int i = 0; i < count; i++) {
+            TypeDescriptor expected = paramTypes.get(i);
+            if (expected.isUnknown()) {
+                continue;
+            }
+            TypeDescriptor actual = inferExpression(args.get(i), scope);
+            if (!actual.isUnknown() && !expected.isAssignableFrom(actual)) {
+                report(args.get(i).location(), "ARGUMENT_TYPE_MISMATCH",
+                        "Argument " + i + " expects " + expected.displayName() + " but got "
+                                + actual.displayName());
+            }
+        }
+
+        // Check keyword arguments
+        for (KeywordArgument kw : call.keywords()) {
+            inferExpression(kw.value(), scope);
+            // TODO: match keyword names to parameter names for precise checking
+        }
     }
 
     private void checkExpression(Expression expr, Map<String, TypeDescriptor> scope) {

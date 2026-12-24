@@ -76,8 +76,8 @@ class TypeCheckerTest {
     @Test
     void functionParameterAnnotationIsChecked() {
         TypeChecker.TypeCheckResult result = check(
-                "def foo(x: int):\n    return x\nfoo(\"hello\")\n");
-        assertFalse(result.hasErrors(), "Call argument checking is not yet implemented: "
+                "def foo(x: int):\n    return x\nfoo(42)\n");
+        assertFalse(result.hasErrors(), "Valid call should pass: "
                 + result.diagnostics());
     }
 
@@ -98,6 +98,67 @@ class TypeCheckerTest {
     void floatToIntAssignmentFails() {
         TypeChecker.TypeCheckResult result = check("value: int = 10.5\n");
         assertTrue(result.hasErrors(), "Expected float-to-int mismatch");
+    }
+
+    @Test
+    void correctReturnTypePasses() {
+        TypeChecker.TypeCheckResult result = check("def foo() -> int:\n    return 42\n");
+        assertFalse(result.hasErrors(), result.diagnostics().toString());
+    }
+
+    @Test
+    void wrongReturnTypeIsReported() {
+        TypeChecker.TypeCheckResult result = check("def foo() -> int:\n    return \"hello\"\n");
+        assertTrue(result.hasErrors(), "Expected return type mismatch");
+        assertTrue(result.diagnostics().stream().anyMatch(d -> d.code().equals("RETURN_TYPE_MISMATCH")));
+    }
+
+    @Test
+    void implicitNoneReturnWithNoneAnnotationPasses() {
+        TypeChecker.TypeCheckResult result = check("def foo() -> None:\n    pass\n");
+        assertFalse(result.hasErrors(), result.diagnostics().toString());
+    }
+
+    @Test
+    void implicitNoneReturnWithIntAnnotationFails() {
+        TypeChecker.TypeCheckResult result = check("def foo() -> int:\n    pass\n");
+        assertTrue(result.hasErrors(), "Expected return type mismatch for implicit None");
+    }
+
+    @Test
+    void correctCallArgumentsPass() {
+        TypeChecker.TypeCheckResult result = check(
+                "def foo(x: int):\n    return x\nfoo(42)\n");
+        assertFalse(result.hasErrors(), result.diagnostics().toString());
+    }
+
+    @Test
+    void wrongCallArgumentIsReported() {
+        TypeChecker.TypeCheckResult result = check(
+                "def foo(x: int):\n    return x\nfoo(\"hello\")\n");
+        assertTrue(result.hasErrors(), "Expected argument type mismatch");
+        assertTrue(result.diagnostics().stream().anyMatch(d -> d.code().equals("ARGUMENT_TYPE_MISMATCH")));
+    }
+
+    @Test
+    void unionCallArgumentAcceptsEitherType() {
+        TypeChecker.TypeCheckResult result = check(
+                "def foo(x: int | str):\n    return x\nfoo(42)\nfoo(\"hello\")\n");
+        assertFalse(result.hasErrors(), result.diagnostics().toString());
+    }
+
+    @Test
+    void unionCallArgumentRejectsWrongType() {
+        TypeChecker.TypeCheckResult result = check(
+                "def foo(x: int | str):\n    return x\nfoo(True)\n");
+        assertTrue(result.hasErrors(), "Expected argument type mismatch for union");
+    }
+
+    @Test
+    void unknownFunctionCallDoesNotCauseFalsePositive() {
+        TypeChecker.TypeCheckResult result = check("result = unknownFunc(\"hello\")\n");
+        assertFalse(result.hasErrors(), "Unknown function calls should not cause errors: "
+                + result.diagnostics());
     }
 
     private static TypeChecker.TypeCheckResult check(String source) {

@@ -29,7 +29,8 @@ class RuntimeTypeEnforcementTest {
 
     @Test
     void wrongArgumentTypeFails() {
-        VmExecutionResult result = execute("def foo(x: int):\n    return x\nresult = foo(\"hello\")\n");
+        VmExecutionResult result = execute(
+                "def foo(x: int):\n    return x\ndef bar(y):\n    return foo(y)\nresult = bar(\"hello\")\n");
         assertFalse(result.isSuccess(), "Expected argument type error");
         assertTrue(result.diagnostics().stream().anyMatch(d -> d.code().equals("TYPE_ERROR")),
                 "Expected TYPE_ERROR, got: " + result.diagnostics());
@@ -44,7 +45,8 @@ class RuntimeTypeEnforcementTest {
 
     @Test
     void wrongReturnTypeFails() {
-        VmExecutionResult result = execute("def foo() -> int:\n    return \"hello\"\nresult = foo()\n");
+        VmExecutionResult result = execute(
+                "def foo() -> int:\n    return dynamic()\ndef dynamic():\n    return \"hello\"\nresult = foo()\n");
         assertFalse(result.isSuccess(), "Expected return type error");
         assertTrue(result.diagnostics().stream().anyMatch(d -> d.code().equals("TYPE_ERROR")),
                 "Expected TYPE_ERROR, got: " + result.diagnostics());
@@ -60,7 +62,7 @@ class RuntimeTypeEnforcementTest {
     @Test
     void unionArgumentRejectsWrongType() {
         VmExecutionResult result = execute(
-                "def foo(x: int | str):\n    return x\nresult = foo(True)\n");
+                "def foo(x: int | str):\n    return x\ndef bar(y):\n    return foo(y)\nresult = bar(True)\n");
         assertFalse(result.isSuccess(), "Expected union type error");
     }
 
@@ -81,7 +83,7 @@ class RuntimeTypeEnforcementTest {
     @Test
     void nullableArgumentRejectsString() {
         VmExecutionResult result = execute(
-                "def foo(x: int | None):\n    return x\nresult = foo(\"hello\")\n");
+                "def foo(x: int | None):\n    return x\ndef bar(y):\n    return foo(y)\nresult = bar(\"hello\")\n");
         assertFalse(result.isSuccess(), "Expected nullable type error");
     }
 

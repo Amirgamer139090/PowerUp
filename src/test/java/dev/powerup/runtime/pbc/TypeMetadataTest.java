@@ -36,7 +36,7 @@ class TypeMetadataTest {
 
     @Test
     void typeMetadataRoundTripsThroughCodec() {
-        PbcModule module = compile("def foo(x: int | str) -> list[int]:\n    return [x]\n");
+        PbcModule module = compile("def foo(x: int | str) -> list[int | str]:\n    return [x]\n");
         PbcEncodingResult encoded = PbcCodec.encode(module);
         assertTrue(encoded.isSuccess(), encoded.diagnostics().toString());
         PbcDecodingResult decoded = PbcCodec.decode(encoded.bytesOrThrow());
@@ -72,6 +72,61 @@ class TypeMetadataTest {
         assertFalse(paramRef.className().equals("<unresolved>"),
                 "ClassRef should not be unresolved after round-trip");
         assertTrue(record.returnType() instanceof TypeDescriptor.ClassRef);
+    }
+
+    @Test
+    void classRefWithMissingNameFailsEncoding() {
+        // Create a ClassRef that is not in the names table
+        TypeDescriptor.ClassRef orphanRef = new TypeDescriptor.ClassRef("NonExistentClass");
+        List<TypeMetadata.FunctionTypes> records = List.of(
+                new TypeMetadata.FunctionTypes(1, List.of(orphanRef),
+                        TypeDescriptor.unknown(), true));
+        List<PbcModule.Text> emptyNames = List.of();
+        try {
+            TypeMetadata.encode(records, emptyNames);
+            assertTrue(false, "Expected encoding to fail for missing class name");
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage().contains("not present in the PBC names table"));
+        }
+    }
+
+    @Test
+    void classRefWithSentinelIndexIsRejectedOnDecode() {
+        // Manually craft a type descriptor with the sentinel index
+        // kind=3 (classRef), nameIndex=0xFFFFFFFF
+        byte[] malformed = {
+            0, 0, 0, 1,       // record count = 1
+            0, 0, 0, 1,       // functionId = 1
+            0, 0, 0, 1,       // paramCount = 1
+            3,                 // kind = classRef
+            (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF,  // nameIndex = 0xFFFFFFFF
+            5                  // return type = unknown
+        };
+        try {
+            TypeMetadata.decode(malformed, List.of(PbcModule.Text.of("Foo")));
+            assertTrue(false, "Expected decode to fail for sentinel index");
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage().contains("unresolved name index sentinel"));
+        }
+    }
+
+    @Test
+    void classRefWithOutOfBoundsIndexIsRejectedOnDecode() {
+        // kind=3 (classRef), nameIndex=99 (out of bounds for 1-name table)
+        byte[] malformed = {
+            0, 0, 0, 1,       // record count = 1
+            0, 0, 0, 1,       // functionId = 1
+            0, 0, 0, 1,       // paramCount = 1
+            3,                 // kind = classRef
+            0, 0, 0, 99,      // nameIndex = 99
+            5                  // return type = unknown
+        };
+        try {
+            TypeMetadata.decode(malformed, List.of(PbcModule.Text.of("Foo")));
+            assertTrue(false, "Expected decode to fail for out-of-bounds index");
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage().contains("out of bounds"));
+        }
     }
 
     @Test

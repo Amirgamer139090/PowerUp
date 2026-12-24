@@ -130,8 +130,8 @@ public final class TypeMetadata {
                 return i;
             }
         }
-        // If not found, return 0xFFFFFFFF to indicate unresolved
-        return 0xFFFFFFFF;
+        throw new IllegalArgumentException(
+                "Class name '" + fullName + "' is not present in the PBC names table");
     }
 
     private static TypeDescriptor readTypeDescriptor(byte[] data, int[] pos, List<PbcModule.Text> names) {
@@ -176,7 +176,8 @@ public final class TypeMetadata {
             case 3 -> {
                 long nameIndex = readU32(data, pos);
                 if (nameIndex == 0xFFFFFFFFL) {
-                    yield new TypeDescriptor.ClassRef("<unresolved>");
+                    throw new IllegalArgumentException(
+                            "ClassRef contains unresolved name index sentinel");
                 }
                 if (nameIndex >= names.size()) {
                     throw new IllegalArgumentException("Class name index out of bounds: " + nameIndex);

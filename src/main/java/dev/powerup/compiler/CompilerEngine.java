@@ -1601,8 +1601,15 @@ final class CompilerEngine {
         long exceptionSize = totalExceptions * 28;
         long signatureSize = v2 ? signaturePayloadSize(signatures) : 0;
         long callDescriptorSize = v2 ? callDescriptorPayloadSize(callDescriptors) : 0;
-        byte[] typeMetadataBytes = typeRecords.isEmpty() ? null
-                : dev.powerup.runtime.pbc.TypeMetadata.encode(typeRecords, tables.names());
+        byte[] typeMetadataBytes = null;
+        if (!typeRecords.isEmpty()) {
+            try {
+                typeMetadataBytes = dev.powerup.runtime.pbc.TypeMetadata.encode(typeRecords, tables.names());
+            } catch (IllegalArgumentException error) {
+                throw error(CompilationDiagnosticCodes.INVALID_NAME, program.location(),
+                        "Type metadata encoding failed: " + error.getMessage());
+            }
+        }
         long typeMetadataSize = typeMetadataBytes == null ? 0 : typeMetadataBytes.length;
         long oopSize = oop ? 12L + 32L * classes.size() + 24L * members.size() : 0;
         int sectionCount = 6 + (v2 ? 2 : 0) + (oop ? 1 : 0) + (typeMetadataBytes != null ? 1 : 0);
