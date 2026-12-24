@@ -67,6 +67,16 @@ numbers: list[int] = [1, 2, 3]
 # Variable annotation (function-local, static-checked only)
 def baz():
     local: str = "hello"
+
+# Typed instance field (runtime-enforced)
+class Foo:
+    field x: int
+    def __init__(self, v):
+        self.x = v
+
+# Typed class attribute (runtime-enforced on write)
+class Bar:
+    count: int = 0
 ```
 
 ---
@@ -178,10 +188,26 @@ value = dynamic()  # TYPE_ERROR: Cannot assign str to global 'value' of type int
 The type is fixed at the first annotated assignment. Subsequent
 assignments (annotated or not) are checked against it.
 
-### 5.4 Enforcement rules
+### 5.4 Typed instance field checks
+
+Fields declared with `field x: Type` in a class body are enforced on
+every write (constructor initialization and reassignment):
+
+```python
+class Foo:
+    field x: int
+    def __init__(self, v):
+        self.x = v   # TYPE_ERROR if v is not int
+
+obj = Foo("hello")   # TYPE_ERROR: Cannot assign str to field 'x' of type int
+```
+
+Typed class attributes (`count: int = 0`) are also enforced on write.
+
+### 5.5 Enforcement rules
 
 - Unknown types skip enforcement (dynamic behavior preserved)
-- Unannotated functions/globals have no runtime checks
+- Unannotated functions/globals/fields have no runtime checks
 - `int` → `float` widening is allowed at runtime
 - Union types accept any member
 - Nullable types (`T | None`) accept `T` or `None`
@@ -200,6 +226,7 @@ Type annotations are stored in optional PBC sections:
 |---------|-----|-------|-------------|
 | `SECTION_TYPES` | `0x0103` | 2 (optional) | Function type metadata (params + return) |
 | `SECTION_GLOBAL_TYPES` | `0x0104` | 2 (optional) | Global variable type annotations (slot → type) |
+| `SECTION_FIELD_TYPES` | `0x0105` | 2 (optional) | Instance field and class attribute types ((class, field) → type) |
 
 Both sections use a compact binary format for `TypeDescriptor`
 serialization. Modules without annotations have no type sections, and
@@ -242,9 +269,9 @@ reference.
 | `TypeCheckerTest` | 23 | Static assignment, return, call-arg, fall-through, union, nullable checks |
 | `TypeCheckerIntegrationTest` | 7 | Public compiler-path integration |
 | `TypeMetadataTest` | 8 | PBC embedding, codec round-trip, ClassRef identity, malformed rejection |
-| `RuntimeTypeEnforcementTest` | 16 | Parameter/return/global checks, unions, nullable, widening, dynamic fallback |
+| `RuntimeTypeEnforcementTest` | 21 | Parameter/return/global/field checks, unions, nullable, widening, dynamic fallback |
 
-Total: **63 type-system tests**, all passing. Full suite: **1016/1019**
+Total: **68 type-system tests**, all passing. Full suite: **1021/1024**
 passing (3 pre-existing OS resource failures unrelated to Stage 6;
 these pass in CI where the OS package resource is available).
 
@@ -252,17 +279,15 @@ these pass in CI where the OS package resource is available).
 
 ## 9. Deferred Capabilities
 
-1. **Typed instance fields** — Field annotations in class bodies are not
-   yet parsed; requires grammar extension and per-field runtime metadata
-2. **Function-local variable runtime enforcement** — Local slots are
+1. **Function-local variable runtime enforcement** — Local slots are
    reused; would require per-instruction type metadata
-3. **Method override checking** — Static verification of override
+2. **Method override checking** — Static verification of override
    signature compatibility is deferred
-4. **Cross-module type identity** — Class references across modules use
+3. **Cross-module type identity** — Class references across modules use
    name-based resolution, not canonical module identity
-5. **Generic type variables** — Not yet supported
-6. **Type narrowing** — No control-flow-based type refinement
-7. **Generator return type distinction** — Yielded vs return value types
+4. **Generic type variables** — Not yet supported
+5. **Type narrowing** — No control-flow-based type refinement
+6. **Generator return type distinction** — Yielded vs return value types
    are not yet distinguished
-8. **Keyword/variadic call arg static checking** — Positional args are
+7. **Keyword/variadic call arg static checking** — Positional args are
    checked; `*args`/`**kwargs` expansion is runtime-only
