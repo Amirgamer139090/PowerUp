@@ -604,6 +604,60 @@ class StandardLibraryTest {
     }
 
     @Test
+    void collectionsCounterGetMissingReturnsZero() {
+        VmExecutionResult r = execute(
+                "import collections\n" +
+                "c = collections.counter(['a', 'b', 'a'])\n" +
+                "result = collections.counter_get(c, 'missing')\n");
+        assertTrue(r.isSuccess(), r.diagnostics().toString());
+        assertEquals(0L, intGlobal(r, "result"));
+    }
+
+    @Test
+    void collectionsCounterGetExisting() {
+        VmExecutionResult r = execute(
+                "import collections\n" +
+                "c = collections.counter(['a', 'b', 'a'])\n" +
+                "result = collections.counter_get(c, 'a')\n");
+        assertTrue(r.isSuccess(), r.diagnostics().toString());
+        assertEquals(2L, intGlobal(r, "result"));
+    }
+
+    @Test
+    void itertoolsZipLongestDefaultFill() {
+        VmExecutionResult r = execute(
+                "import itertools\n" +
+                "result = 0\n" +
+                "for row in itertools.zip_longest([1, 2], [3]):\n" +
+                "    result = result + row[0]\n");
+        assertTrue(r.isSuccess(), r.diagnostics().toString());
+        assertEquals(3L, intGlobal(r, "result")); // 1 + 2
+    }
+
+    @Test
+    void itertoolsZipLongestCustomFill() {
+        VmExecutionResult r = execute(
+                "import itertools\n" +
+                "result = 0\n" +
+                "for row in itertools.zip_longest([1, 2, 3], [10], 0):\n" +
+                "    result = result + row[1]\n");
+        assertTrue(r.isSuccess(), r.diagnostics().toString());
+        // row[1] values: 10, 0, 0 → sum = 10
+        assertEquals(10L, intGlobal(r, "result"));
+    }
+
+    @Test
+    void itertoolsZipLongestUnequalLengths() {
+        VmExecutionResult r = execute(
+                "import itertools\n" +
+                "count = 0\n" +
+                "for row in itertools.zip_longest([1], [2, 3, 4]):\n" +
+                "    count = count + 1\n");
+        assertTrue(r.isSuccess(), r.diagnostics().toString());
+        assertEquals(3L, intGlobal(r, "count")); // stops when all exhausted
+    }
+
+    @Test
     void allStdlibModulesImportable() {
         String[] modules = {"math", "string", "json", "random", "statistics", "itertools", "collections"};
         for (String mod : modules) {

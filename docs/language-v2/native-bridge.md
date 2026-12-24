@@ -284,17 +284,60 @@ print(c['a'])  # 2
 
 - `itertools.takewhile` / `dropwhile`: **architecturally blocked.** These
   require invoking guest predicate callables synchronously from within
-  iterator `next()`. The current native call boundary does not expose a
-  synchronous guest-call mechanism — `invokeCallable` is opcode-driven
-  (asynchronous frame pushes), not reentrant. A nested execution loop
-  would be required. Tracked for a future architecture revision.
+  iterator `next()`. The call chain is:
+  `VmExecutionContext.step()` → `ITER_NEXT` opcode → `iterator.next()` →
+  `NativeIteratorSource.next()` → needs to invoke guest closure.
+  Invoking a guest closure requires `invokeClosure()` which pushes a frame
+  onto `callStack` and executes via the main loop. But we are already
+  inside `step()` — re-entering would call `heap.collectIfRequested()`
+  during a native call, violating the GC-between-instructions guarantee.
+  The VM has no nested execution loop mechanism.
+  **Smallest future change required**: either (a) add a synchronous call
+  API to `NativeCallContext` that safely runs a nested execution loop,
+  or (b) implement `takewhile`/`dropwhile` as guest-source generators
+  compiled into the module at load time.
 - `collections.defaultdict`: requires factory callable invocation
   semantics not supported by the current native call boundary (same
   blocker as takewhile/dropwhile).
 - `collections.deque` with `maxlen`: `ListValue` does not carry per-instance
   metadata for max length constraints.
-- `itertools.zip_longest` with custom `fillvalue`: keyword arguments are
-  not supported by the native call convention; `fillvalue` defaults to `None`.
+
+### zip_longest fillvalue convention
+
+Since keyword arguments are not supported by the native call convention,
+`zip_longest` uses a positional fillvalue convention:
+
+- `zip_longest(iter1, iter2, ...)` — all arguments iterable, fillvalue = `None`
+- `zip_longest(iter1, iter2, ..., fillvalue)` — if the last argument is
+  NOT iterable and there are ≥ 2 arguments, it is treated as the fillvalue
+
+This is a documented deviation from Python's keyword-only `fillvalue`.
+
+### Counter API
+
+`Counter` is represented as a `DictValue` (not a full class). The
+guest-visible API is:
+
+- `collections.counter(iterable_or_dict)` — construct a counter
+- `collections.counter_update(counter, iterable)` — update counts in place
+- `collections.counter_get(counter, key)` — lookup returning 0 for missing
+  keys (Python Counter-compatible; normal dict access `counter[key]`
+  throws `KeyError` for missing keys)
+
+### deque API
+
+`deque` is represented as a `ListValue` (not a full class). Operations
+are module-level functions taking the deque as the first argument:
+
+- `collections.deque([iterable])` — construct
+- `collections.deque_append(d, x)` — append to right
+- `collections.deque_appendleft(d, x)` — append to left
+- `collections.deque_pop(d)` — remove and return rightmost
+- `collections.deque_popleft(d)` — remove and return leftmost
+- `collections.deque_clear(d)` — clear all elements
+- `collections.deque_extend(d, iterable)` — extend from right
+- `collections.deque_extendleft(d, iterable)` — extend from left (reversed)
+- `len(d)` — length (uses the existing `len()` builtin)
 
 ### GC safety for native iterators
 

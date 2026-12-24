@@ -75,6 +75,26 @@ public final class CollectionsModuleProvider implements NativeModuleProvider {
             return c.none();
         }, 2, 2));
 
+        // counter_get(counter, key) -> returns count or 0 for missing keys
+        // (Python Counter-compatible lookup; normal dict access throws KeyError)
+        exports.put("counter_get", ctx.nativeFunction("counter_get", (c, args) -> {
+            if (args.size() != 2) {
+                throw c.typeError("counter_get expects 2 arguments");
+            }
+            if (!(args.get(0) instanceof DictValue counter)) {
+                throw c.typeError("counter_get first argument must be a counter (dict)");
+            }
+            Value key = args.get(1);
+            try {
+                if (counter.containsKey(key)) {
+                    return counter.get(key);
+                }
+                return c.integer(0);
+            } catch (dev.powerup.runtime.TypeError e) {
+                throw c.typeError("Invalid counter key: " + e.getMessage());
+            }
+        }, 2, 2));
+
         // deque() -> empty ListValue
         exports.put("deque", ctx.nativeFunction("deque", (c, args) -> {
             if (args.size() > 1) {

@@ -313,17 +313,31 @@ public final class ItertoolsModuleProvider implements NativeModuleProvider {
             });
         }, 1, 2));
 
-        // zip_longest(*iterables) -> iterator of lists, fillvalue=None
-        // Note: keyword arguments are not supported by the native call
-        // convention, so a custom fillvalue cannot be supplied.
+        // zip_longest(*iterables, [fillvalue]) -> iterator of lists
+        // Positional fillvalue convention: if the last argument is not
+        // iterable and there are >= 2 arguments, it is treated as the
+        // fillvalue. Otherwise fillvalue defaults to None.
+        // Keyword arguments are not supported by the native call convention.
         exports.put("zip_longest", ctx.nativeFunction("zip_longest", (c, args) -> {
             if (args.size() < 1) {
                 throw c.typeError("zip_longest expects at least 1 iterable");
             }
             Value fillvalue = c.none();
+            List<Value> iterableArgs = new ArrayList<>(args);
+            // Check if the last argument is NOT iterable — treat it as fillvalue
+            if (args.size() >= 2) {
+                Value last = args.get(args.size() - 1);
+                if (!isIterable(last)) {
+                    fillvalue = last;
+                    iterableArgs = new ArrayList<>(args.subList(0, args.size() - 1));
+                }
+            }
             List<IteratorValue> iterators = new ArrayList<>();
-            for (Value arg : args) {
+            for (Value arg : iterableArgs) {
                 iterators.add(iterate(c, arg));
+            }
+            if (iterators.isEmpty()) {
+                throw c.typeError("zip_longest expects at least 1 iterable");
             }
             final List<IteratorValue> fIterators = List.copyOf(iterators);
             final Value fill = fillvalue;
@@ -383,5 +397,9 @@ public final class ItertoolsModuleProvider implements NativeModuleProvider {
         } catch (dev.powerup.runtime.TypeError e) {
             throw ctx.typeError("Value is not iterable: " + e.getMessage());
         }
+    }
+
+    private static boolean isIterable(Value value) {
+        return value instanceof dev.powerup.runtime.IterableValue;
     }
 }

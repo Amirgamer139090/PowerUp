@@ -329,16 +329,20 @@ gap is called out explicitly.
     variance, pvariance, stdev, pstdev
   - `itertools` — count (unbounded), cycle (guest ListValue cache with
     GC reference tracking), repeat, chain, islice, enumerate, zip_longest
-    (lazy native iterators with GC-traced references)
-  - `collections` — counter (as DictValue), deque operations (append,
-    appendleft, pop, popleft, clear, extend, extendleft)
+    (lazy native iterators with GC-traced references; positional fillvalue
+    convention: last non-iterable arg with ≥2 args is the fillvalue)
+  - `collections` — counter (as DictValue, with counter_get for zero-on-missing),
+    deque operations (append, appendleft, pop, popleft, clear, extend, extendleft)
 - **Deferred (architectural blockers):**
   - `itertools.takewhile`/`dropwhile` — require synchronous guest predicate
-    invocation from native iterator next(); current native call boundary
-    does not expose a reentrant call mechanism
+    invocation from native iterator next(); the VM has no nested execution
+    loop (re-entering step() during a native call would violate the
+    GC-between-instructions guarantee). Evidence: VmExecutionContext.step()
+    → ITER_NEXT opcode → iterator.next() → needs invokeClosure() which
+    pushes frames via the main loop. Smallest future change: synchronous
+    call API in NativeCallContext, or guest-source generator implementation.
   - `collections.defaultdict` — same blocker (factory callable semantics)
   - `deque` maxlen — ListValue has no per-instance metadata
-  - `zip_longest` custom fillvalue — keyword args not supported
 - **Device API modules:** `powerup.system`, `powerup.time`, `powerup.energy`,
   `powerup.machine`, `powerup.sensor`, `powerup.robot`, `powerup.network`,
   `powerup.storage` (~80 operations, capability-gated) —
