@@ -138,15 +138,22 @@ The checker analyzes:
 - **Variable annotations** vs assigned values (initial + reassignment)
 - **Return expressions** vs declared return types (explicit `return` and
   implicit fall-through `None`)
-- **Call arguments** vs parameter annotations (positional; keyword and
-  variadic where statically knowable)
+- **Call arguments** vs parameter annotations (positional + keyword)
+- **Keyword argument matching**: unexpected keywords, duplicates,
+  positional-only violations, positional+keyword duplicates
+- **Method overrides**: return type covariance, parameter count and
+  type contravariance (constructors `__init__` exempt — subclasses may
+  have different constructor signatures)
 - **Binary/unary operators** for definite primitive incompatibilities
 - **Collection literals** for element type consistency
 - **Function signatures** for call result types
 
 Diagnostics use codes: `TYPE_MISMATCH`, `RETURN_TYPE_MISMATCH`,
-`ARGUMENT_TYPE_MISMATCH`. The compilation fails with `TYPE_CHECK_FAILED`
-when definite errors are found.
+`ARGUMENT_TYPE_MISMATCH`, `UNEXPECTED_KEYWORD_ARGUMENT`,
+`DUPLICATE_ARGUMENT`, `DUPLICATE_KEYWORD_ARGUMENT`, `KEYWORD_NOT_ALLOWED`,
+`OVERRIDE_RETURN_TYPE_MISMATCH`, `OVERRIDE_PARAMETER_COUNT_MISMATCH`,
+`OVERRIDE_PARAMETER_TYPE_MISMATCH`. The compilation fails with
+`TYPE_CHECK_FAILED` when definite errors are found.
 
 ---
 
@@ -204,17 +211,32 @@ obj = Foo("hello")   # TYPE_ERROR: Cannot assign str to field 'x' of type int
 
 Typed class attributes (`count: int = 0`) are also enforced on write.
 
-### 5.5 Enforcement rules
+### 5.5 Local variable checks
+
+Function-local annotated variables are enforced on every store to the
+affected instruction:
+
+```python
+def foo():
+    x: int = 0
+    def dynamic():
+        return "hello"
+    x = dynamic()   # TYPE_ERROR: Cannot assign str to local variable of type int
+```
+
+The type persists for the variable for the rest of its scope — all
+subsequent stores (annotated or not) are checked. The metadata is tied
+to the specific STORE_LOCAL instruction (via `SECTION_LOCAL_TYPES`),
+so it remains correct when VM local slots are reused.
+
+### 5.6 Enforcement rules
 
 - Unknown types skip enforcement (dynamic behavior preserved)
-- Unannotated functions/globals/fields have no runtime checks
+- Unannotated functions/globals/fields/locals have no runtime checks
 - `int` → `float` widening is allowed at runtime
 - Union types accept any member
 - Nullable types (`T | None`) accept `T` or `None`
 - Violations produce guest-facing `TYPE_ERROR` (no host exceptions)
-- Function-local variable annotations are statically checked but not
-  runtime-enforced (local slots are reused; per-instruction metadata
-  would be required)
 
 ---
 
@@ -227,6 +249,7 @@ Type annotations are stored in optional PBC sections:
 | `SECTION_TYPES` | `0x0103` | 2 (optional) | Function type metadata (params + return) |
 | `SECTION_GLOBAL_TYPES` | `0x0104` | 2 (optional) | Global variable type annotations (slot → type) |
 | `SECTION_FIELD_TYPES` | `0x0105` | 2 (optional) | Instance field and class attribute types ((class, field) → type) |
+| `SECTION_LOCAL_TYPES` | `0x0106` | 2 (optional) | Per-instruction local variable types ((functionId, bytecodeOffset) → type) |
 
 Both sections use a compact binary format for `TypeDescriptor`
 serialization. Modules without annotations have no type sections, and
@@ -266,28 +289,48 @@ reference.
 | Test class | Tests | Coverage |
 |------------|-------|----------|
 | `TypeAnnotationParserTest` | 9 | Parameter, return, variable, union, nullable, collection annotations |
-| `TypeCheckerTest` | 23 | Static assignment, return, call-arg, fall-through, union, nullable checks |
+| `TypeCheckerTest` | 31 | Static assignment, return, call-arg, keyword-arg, override, fall-through, union, nullable checks |
 | `TypeCheckerIntegrationTest` | 7 | Public compiler-path integration |
 | `TypeMetadataTest` | 8 | PBC embedding, codec round-trip, ClassRef identity, malformed rejection |
-| `RuntimeTypeEnforcementTest` | 21 | Parameter/return/global/field checks, unions, nullable, widening, dynamic fallback |
+| `RuntimeTypeEnforcementTest` | 27 | Parameter/return/global/field/local checks, unions, nullable, widening, dynamic fallback |
 
-Total: **68 type-system tests**, all passing. Full suite: **1021/1024**
+Total: **82 type-system tests**, all passing. Full suite: **1027/1030**
 passing (3 pre-existing OS resource failures unrelated to Stage 6;
 these pass in CI where the OS package resource is available).
 
 ---
 
-## 9. Deferred Capabilities
+## 9. Deferred Capabilities and Owner-Approval Requirements
 
-1. **Function-local variable runtime enforcement** — Local slots are
-   reused; would require per-instruction type metadata
-2. **Method override checking** — Static verification of override
-   signature compatibility is deferred
-3. **Cross-module type identity** — Class references across modules use
-   name-based resolution, not canonical module identity
-4. **Generic type variables** — Not yet supported
-5. **Type narrowing** — No control-flow-based type refinement
-6. **Generator return type distinction** — Yielded vs return value types
-   are not yet distinguished
-7. **Keyword/variadic call arg static checking** — Positional args are
-   checked; `*args`/`**kwargs` expansion is runtime-only
+### Implemented in Stage 6
+
+- Static type checking (assignments, returns, call args, keyword args,
+  operators, collections, method overrides)
+- Runtime enforcement at function boundaries (params, returns)
+- Runtime enforcement for module-level globals
+- Runtime enforcement for typed instance fields and class attributes
+- Runtime enforcement for function-local variables (per-instruction)
+- ClassRef identity hardening (no `<unresolved>` sentinel)
+
+### Requires Owner Approval (PBC format / architectural change)
+
+1. **Cross-module class type identity** — Canonical module-qualified
+   ClassRef references (e.g., `module.ClassName`) with module identity
+   in the PBC. Currently ClassRef uses name-table indices within a
+   single module. Supporting cross-module identity requires:
+   - Module-qualified type reference encoding in PBC sections
+   - Module loader integration for resolving cross-module references
+   - Canonical module identity (not just class name) in descriptors
+   - Re-export chain resolution for type references
+   This is a PBC format change and must not be made silently.
+
+### Deferred (documented limitations)
+
+2. **Method override checking across modules** — Only checks overrides
+   within the same module (where both class definitions are visible
+   to the TypeChecker).
+3. **Generic type variables** — Not yet supported.
+4. **Type narrowing** — No control-flow-based type refinement.
+5. **Generator yield vs return type distinction** — Not yet separated.
+6. **Variadic call arg static checking** — `*args`/`**kwargs` expansion
+   is runtime-only; positional args before variadic are checked.
