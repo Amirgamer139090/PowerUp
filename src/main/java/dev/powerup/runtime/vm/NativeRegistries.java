@@ -16,12 +16,16 @@ public final class NativeRegistries {
     }
 
     /**
-     * Production default registry. Contains no test-only modules.
-     * Production standard-library modules will be registered here in
-     * future missions.
+     * Production default registry. Contains the standard library modules.
      */
     public static NativeModuleRegistry createDefault() {
-        return NativeModuleRegistry.empty();
+        Map<String, NativeModuleProvider> providers = new HashMap<>();
+        providers.put("math", new MathModuleProvider());
+        providers.put("string", new StringModuleProvider());
+        providers.put("json", new JsonModuleProvider());
+        providers.put("random", new RandomModuleProvider());
+        providers.put("statistics", new StatisticsModuleProvider());
+        return NativeModuleRegistry.of(providers);
     }
 
     /**

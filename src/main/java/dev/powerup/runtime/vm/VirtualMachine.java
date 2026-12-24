@@ -118,7 +118,7 @@ public final class VirtualMachine {
                                                         VmDeviceBridge deviceBridge, VmOutput output,
                                                         VmModuleLoader moduleLoader) {
         return createSession(module, profile, functionName, arguments, deviceBridge, output, moduleLoader,
-                NativeModuleRegistry.empty());
+                NativeRegistries.createDefault());
     }
 
     public static VmSessionCreationResult restoreSession(PbcModule module, VmExecutionProfile profile,

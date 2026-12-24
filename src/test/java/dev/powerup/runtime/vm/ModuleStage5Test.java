@@ -25,10 +25,10 @@ class ModuleStage5Test {
         PbcModule mathModule = compile("def add(a, b):\n"
                 + "    return a + b\n"
                 + "export add\n");
-        PbcModule mainModule = compile("import math\n"
-                + "result = math.add(3, 4)\n");
+        PbcModule mainModule = compile("import testmath\n"
+                + "result = testmath.add(3, 4)\n");
 
-        MapModuleLoader loader = new MapModuleLoader().register("math", mathModule);
+        MapModuleLoader loader = new MapModuleLoader().register("testmath", mathModule);
         VmSessionCreationResult sessionResult = VirtualMachine.createSession(mainModule,
                 VmExecutionProfile.defaults(), null, null, null, null, loader);
         assertTrue(sessionResult.isSuccess(), sessionResult.diagnostics().toString());
@@ -49,10 +49,10 @@ class ModuleStage5Test {
                 + "    return a * b\n"
                 + "export add\n"
                 + "export multiply\n");
-        PbcModule mainModule = compile("from math import add\n"
+        PbcModule mainModule = compile("from testmath import add\n"
                 + "result = add(5, 6)\n");
 
-        MapModuleLoader loader = new MapModuleLoader().register("math", mathModule);
+        MapModuleLoader loader = new MapModuleLoader().register("testmath", mathModule);
         VmSessionCreationResult sessionResult = VirtualMachine.createSession(mainModule,
                 VmExecutionProfile.defaults(), null, null, null, null, loader);
         assertTrue(sessionResult.isSuccess(), sessionResult.diagnostics().toString());
@@ -70,10 +70,10 @@ class ModuleStage5Test {
         PbcModule mathModule = compile("def add(a, b):\n"
                 + "    return a + b\n"
                 + "export add\n");
-        PbcModule mainModule = compile("import math as m\n"
+        PbcModule mainModule = compile("import testmath as m\n"
                 + "result = m.add(2, 3)\n");
 
-        MapModuleLoader loader = new MapModuleLoader().register("math", mathModule);
+        MapModuleLoader loader = new MapModuleLoader().register("testmath", mathModule);
         VmSessionCreationResult sessionResult = VirtualMachine.createSession(mainModule,
                 VmExecutionProfile.defaults(), null, null, null, null, loader);
         assertTrue(sessionResult.isSuccess(), sessionResult.diagnostics().toString());
@@ -91,10 +91,10 @@ class ModuleStage5Test {
         PbcModule mathModule = compile("def add(a, b):\n"
                 + "    return a + b\n"
                 + "export add\n");
-        PbcModule mainModule = compile("from math import add as plus\n"
+        PbcModule mainModule = compile("from testmath import add as plus\n"
                 + "result = plus(10, 20)\n");
 
-        MapModuleLoader loader = new MapModuleLoader().register("math", mathModule);
+        MapModuleLoader loader = new MapModuleLoader().register("testmath", mathModule);
         VmSessionCreationResult sessionResult = VirtualMachine.createSession(mainModule,
                 VmExecutionProfile.defaults(), null, null, null, null, loader);
         assertTrue(sessionResult.isSuccess(), sessionResult.diagnostics().toString());
@@ -111,10 +111,10 @@ class ModuleStage5Test {
     void privateSymbolNotAccessible() {
         PbcModule mathModule = compile("def hidden():\n"
                 + "    return 42\n");
-        PbcModule mainModule = compile("from math import hidden\n"
+        PbcModule mainModule = compile("from testmath import hidden\n"
                 + "result = hidden()\n");
 
-        MapModuleLoader loader = new MapModuleLoader().register("math", mathModule);
+        MapModuleLoader loader = new MapModuleLoader().register("testmath", mathModule);
         VmSessionCreationResult sessionResult = VirtualMachine.createSession(mainModule,
                 VmExecutionProfile.defaults(), null, null, null, null, loader);
         assertTrue(sessionResult.isSuccess(), sessionResult.diagnostics().toString());
@@ -203,11 +203,11 @@ class ModuleStage5Test {
         PbcModule mathModule = compile("def add(a, b):\n"
                 + "    return a + b\n"
                 + "export add\n");
-        PbcModule mainModule = compile("import math\n"
-                + "import math\n"
-                + "result = math.add(1, 2)\n");
+        PbcModule mainModule = compile("import testmath\n"
+                + "import testmath\n"
+                + "result = testmath.add(1, 2)\n");
 
-        MapModuleLoader loader = new MapModuleLoader().register("math", mathModule);
+        MapModuleLoader loader = new MapModuleLoader().register("testmath", mathModule);
         VmSessionCreationResult sessionResult = VirtualMachine.createSession(mainModule,
                 VmExecutionProfile.defaults(), null, null, null, null, loader);
         assertTrue(sessionResult.isSuccess(), sessionResult.diagnostics().toString());
@@ -254,10 +254,10 @@ class ModuleStage5Test {
         PbcModule mathModule = compile("def add(a, b):\n"
                 + "    return a + b\n"
                 + "export add\n");
-        PbcModule mainModule = compile("from math import nonexistent\n"
+        PbcModule mainModule = compile("from testmath import nonexistent\n"
                 + "result = 1\n");
 
-        MapModuleLoader loader = new MapModuleLoader().register("math", mathModule);
+        MapModuleLoader loader = new MapModuleLoader().register("testmath", mathModule);
         VmSessionCreationResult sessionResult = VirtualMachine.createSession(mainModule,
                 VmExecutionProfile.defaults(), null, null, null, null, loader);
         assertTrue(sessionResult.isSuccess(), sessionResult.diagnostics().toString());
@@ -276,11 +276,11 @@ class ModuleStage5Test {
         PbcModule mathModule = compile("def add(a, b):\n"
                 + "    return a + b\n"
                 + "export add\n");
-        PbcModule mainModule = compile("from math import add as x\n"
-                + "from math import add as x\n"
+        PbcModule mainModule = compile("from testmath import add as x\n"
+                + "from testmath import add as x\n"
                 + "result = x(1, 2)\n");
 
-        MapModuleLoader loader = new MapModuleLoader().register("math", mathModule);
+        MapModuleLoader loader = new MapModuleLoader().register("testmath", mathModule);
         VmSessionCreationResult sessionResult = VirtualMachine.createSession(mainModule,
                 VmExecutionProfile.defaults(), null, null, null, null, loader);
         if (sessionResult.isSuccess()) {

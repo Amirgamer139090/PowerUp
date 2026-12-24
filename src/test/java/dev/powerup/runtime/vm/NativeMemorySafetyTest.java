@@ -186,8 +186,12 @@ class NativeMemorySafetyTest {
         NativeModuleRegistry production = NativeRegistries.createDefault();
         assertFalse(production.contains("native_test"),
                 "Production default registry must not contain native_test");
-        assertTrue(production.moduleNames().isEmpty(),
-                "Production default registry should be empty");
+        // Production registry should contain stdlib modules
+        assertTrue(production.contains("math"), "Production registry should contain math");
+        assertTrue(production.contains("string"), "Production registry should contain string");
+        assertTrue(production.contains("json"), "Production registry should contain json");
+        assertTrue(production.contains("random"), "Production registry should contain random");
+        assertTrue(production.contains("statistics"), "Production registry should contain statistics");
     }
 
     // === 12. Test registry contains native_test ===
