@@ -4,6 +4,12 @@ All notable changes to Power Up! are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows semantic versioning ideas where practical.
 
+## [Unreleased]
+
+### Added
+
+- **Stage 12: Debugging & Source Maps** — immutable source spans with explicit UTF-16 offset and code-point column conventions; deterministic, strictly validated source-map codec with bounded size and entry limits; optional PBC source-map section (`0x0108`) preserving PBC V1/V2 decoding and execution without metadata; opt-in compiler emission with release stripping; guest exception tracebacks with source locations, call sites, context chaining, cancellation visibility, and safe offset-only fallback; host-authorized debugger sessions with continue/pause/resume, step into/over/out, line-resolved breakpoints, read-only bounded call-stack/local/global/operand-stack/task inspection, and async scheduler-aware debugging with explicit limitations. See `docs/runtime/source-maps.md` and `docs/runtime/debugging.md`.
+
 ## [0.1.0-alpha.1] - First public alpha
 
 First public alpha release of Power Up! for Minecraft 1.21.11 with NeoForge 21.11.48 on Java 21.

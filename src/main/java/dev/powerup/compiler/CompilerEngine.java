@@ -1808,12 +1808,28 @@ final class CompilerEngine {
         }
         List<PbcModule.Function> functions = new ArrayList<>();
         List<PbcModule.ExceptionRecord> exceptionRecords = new ArrayList<>();
+        List<dev.powerup.runtime.pbc.SourceMapEntry> sourceMapEntries = new ArrayList<>();
         long codeOffset = 0;
         long featureFlags = 0;
         for (int index = 0; index < allPlans.size(); index++) {
             FunctionPlan plan = allPlans.get(index);
             EncodedFunction function = encoded.get(index);
             functions.add(functionRecord(plan, function, codeOffset));
+            if (options.sourceMaps()) {
+                int sourceRelativeOffset = 0;
+                for (InstructionEmitter.Instruction instr : plan.relocated.instructions()) {
+                    int instructionLength = 1 + instr.opcode().operandBytes();
+                    long start = codeOffset + sourceRelativeOffset;
+                    dev.powerup.language.SourceSpan span = instr.synthetic()
+                            ? dev.powerup.language.SourceSpan.synthetic(options.sourceId(),
+                                    plan.functionId, instr.location())
+                            : dev.powerup.language.SourceSpan.fromLocation(options.sourceId(),
+                                    plan.functionId, instr.location());
+                    sourceMapEntries.add(new dev.powerup.runtime.pbc.SourceMapEntry(plan.functionId,
+                            start, start + instructionLength, span));
+                    sourceRelativeOffset += instructionLength;
+                }
+            }
             if (!localStoreTypes.isEmpty()) {
                 List<InstructionEmitter.Instruction> instrs = plan.relocated.instructions();
                 int relativeOffset = 0;
@@ -1837,6 +1853,17 @@ final class CompilerEngine {
             }
             featureFlags |= function.resourceFlags();
             codeOffset += function.code().length;
+        }
+
+        byte[] sourceMapBytes = null;
+        if (options.sourceMaps()) {
+            try {
+                sourceMapBytes = dev.powerup.runtime.pbc.SourceMapCodec.encode(
+                        new dev.powerup.runtime.pbc.SourceMap(options.sourceId(), sourceMapEntries));
+            } catch (RuntimeException exception) {
+                throw error(CompilationDiagnosticCodes.COMPILATION_LIMIT, program.location(),
+                        "Source-map encoding failed: " + exception.getMessage());
+            }
         }
 
         boolean extended = hasExtendedFunctions();
@@ -1960,19 +1987,23 @@ final class CompilerEngine {
         long fieldTypeMetadataSize = fieldTypeMetadataBytes == null ? 0 : fieldTypeMetadataBytes.length;
         long localTypeMetadataSize = localTypeMetadataBytes == null ? 0 : localTypeMetadataBytes.length;
         long unpackPatternSize = unpackPatternBytes == null ? 0 : unpackPatternBytes.length;
+        long sourceMapSize = sourceMapBytes == null ? 0 : sourceMapBytes.length;
         long oopSize = oop ? 12L + 32L * classes.size() + 24L * members.size() : 0;
         int sectionCount = 6 + (v2 ? 2 : 0) + (oop ? 1 : 0) + (typeMetadataBytes != null ? 1 : 0)
                 + (globalTypeMetadataBytes != null ? 1 : 0) + (fieldTypeMetadataBytes != null ? 1 : 0)
-                + (localTypeMetadataBytes != null ? 1 : 0) + (unpackPatternBytes != null ? 1 : 0);
+                + (localTypeMetadataBytes != null ? 1 : 0) + (unpackPatternBytes != null ? 1 : 0)
+                + (sourceMapBytes != null ? 1 : 0);
         long headerSize = 32L + 20L * sectionCount;
         long fileSize = headerSize + constantSize + nameSize + functionSize + requirementsSize + exceptionSize
                 + totalCodeSize + signatureSize + callDescriptorSize + oopSize + typeMetadataSize
-                + globalTypeMetadataSize + fieldTypeMetadataSize + localTypeMetadataSize + unpackPatternSize + 8;
+                + globalTypeMetadataSize + fieldTypeMetadataSize + localTypeMetadataSize + unpackPatternSize
+                + sourceMapSize + 8;
         if (constantSize > limits.maxSectionSize() || nameSize > limits.maxSectionSize()
                 || functionSize > limits.maxSectionSize() || requirementsSize > limits.maxSectionSize()
                 || exceptionSize > limits.maxSectionSize()
                 || signatureSize > limits.maxSectionSize() || callDescriptorSize > limits.maxSectionSize()
                 || oopSize > limits.maxSectionSize() || unpackPatternSize > limits.maxSectionSize()
+                || sourceMapSize > limits.maxSectionSize()
                 || fileSize > limits.maxFileSize() || classes.size() > limits.maxFunctions()
                 || members.size() > limits.maxInstructions()) {
             throw error(CompilationDiagnosticCodes.COMPILATION_LIMIT, program.location(),
@@ -2009,6 +2040,9 @@ final class CompilerEngine {
         if (unpackPatternBytes != null) {
             lengths.add(unpackPatternSize); counts.add(0L); ids.add(PbcModule.SECTION_UNPACK_PATTERNS);
         }
+        if (sourceMapBytes != null) {
+            lengths.add(sourceMapSize); counts.add(0L); ids.add(PbcModule.SECTION_SOURCE_MAP);
+        }
         List<PbcModule.Section> sections = new ArrayList<>();
         long offset = headerSize;
         for (int index = 0; index < sectionCount; index++) {
@@ -2016,7 +2050,8 @@ final class CompilerEngine {
                     || (globalTypeMetadataBytes != null && ids.get(index) == PbcModule.SECTION_GLOBAL_TYPES)
                     || (fieldTypeMetadataBytes != null && ids.get(index) == PbcModule.SECTION_FIELD_TYPES)
                     || (localTypeMetadataBytes != null && ids.get(index) == PbcModule.SECTION_LOCAL_TYPES)
-                    || (unpackPatternBytes != null && ids.get(index) == PbcModule.SECTION_UNPACK_PATTERNS);
+                    || (unpackPatternBytes != null && ids.get(index) == PbcModule.SECTION_UNPACK_PATTERNS)
+                    || (sourceMapBytes != null && ids.get(index) == PbcModule.SECTION_SOURCE_MAP);
             int flags = isOptionalSection ? 2 : 1;
             long elementCount = isOptionalSection ? 0 : counts.get(index);
             sections.add(new PbcModule.Section(ids.get(index), flags, offset, lengths.get(index), elementCount, 0));
@@ -2047,6 +2082,9 @@ final class CompilerEngine {
         }
         if (unpackPatternBytes != null) {
             optionalPayloads.put(PbcModule.SECTION_UNPACK_PATTERNS, unpackPatternBytes);
+        }
+        if (sourceMapBytes != null) {
+            optionalPayloads.put(PbcModule.SECTION_SOURCE_MAP, sourceMapBytes);
         }
         if (v2) {
             return new PbcModule(header, fileSize, sections, tables.constants(), tables.names(), functions,

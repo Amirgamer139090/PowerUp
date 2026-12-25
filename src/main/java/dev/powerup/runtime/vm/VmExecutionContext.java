@@ -63,6 +63,10 @@ final class VmExecutionContext {
     private Map<dev.powerup.runtime.pbc.LocalTypeMetadata.Key, dev.powerup.language.types.TypeDescriptor> localTypeMetadata = Map.of();
     private final Set<VmObjectValue> pendingObjects = Collections.newSetFromMap(new IdentityHashMap<>());
     private final ArrayDeque<VmFrame> callStack = new ArrayDeque<>();
+    private final Map<VmModuleView, Optional<dev.powerup.runtime.pbc.SourceMap>> sourceMaps =
+            new IdentityHashMap<>();
+    private List<VmTraceFrame> dispatchFrames = List.of();
+    private GuestExceptionValue dispatchTracked;
     private final Map<Integer, Integer> activeCalls = new HashMap<>();
     private final Map<String, VmBuiltin> builtinCache = new LinkedHashMap<>();
     private VmCaptureEnvironment moduleEnvironment;
@@ -481,7 +485,8 @@ final class VmExecutionContext {
                 : new VmDiagnostic("CANCELLED_ERROR", message, origin.functionId(), origin.offset());
         return VmExecutionSlice.of(VmSliceStatus.CANCELLED,
                 Math.toIntExact(executedInstructions - startingInstructions),
-                Optional.of(VmExecutionResult.failure(VmExecutionStatus.CANCELLED, diagnostic, snapshotGlobals())));
+                Optional.of(VmExecutionResult.failure(VmExecutionStatus.CANCELLED, diagnostic,
+                        snapshotGlobals(), buildTraceback(exception, signal.frames(), 0))));
     }
 
     void requestCancellation() {
@@ -1076,6 +1081,12 @@ final class VmExecutionContext {
 
     void dispatchException(GuestExceptionValue exception, VmExceptionOrigin origin) {
         exceptionTransition = true;
+        if (exception != dispatchTracked) {
+            // Capture only the first dispatch of an exception so finally re-dispatch keeps the
+            // original raise-site frames instead of overwriting them with cleanup locations.
+            dispatchFrames = captureTraceFrames();
+            dispatchTracked = exception;
+        }
         VmFrame frame = callStack.peek();
         while (frame != null) {
             ArrayList<VmExceptionRegion> regions = new ArrayList<>(frame.exceptionRegions());
@@ -1122,7 +1133,7 @@ final class VmExecutionContext {
             }
             if (frame == requestedFrame && moduleHalted) {
                 unwindFrame(frame);
-                throw new UnhandledGuestException(exception, origin);
+                throw new UnhandledGuestException(exception, origin, dispatchFrames);
             }
             unwindFrame(frame);
             VmGeneratorRuntime.GeneratorUnwind generatorUnwind = generators.unwindFrame(frame, exception, origin);
@@ -1139,7 +1150,7 @@ final class VmExecutionContext {
             asyncRuntime.failCurrentTask(exception, origin);
             return;
         }
-        throw new UnhandledGuestException(exception, origin);
+        throw new UnhandledGuestException(exception, origin, dispatchFrames);
     }
 
     private GuestExceptionType exceptionType(VmModuleView view, PbcModule.ExceptionRecord record) {
@@ -1159,6 +1170,7 @@ final class VmExecutionContext {
         frame.stack().push(exception);
         frame.ip(frame.function().indexAtOffset(region.record().handlerOffset()));
         exceptionTransition = true;
+        dispatchTracked = null;
     }
 
     private void enterFinally(VmFrame frame, VmExceptionRegion region, VmExceptionRegion.Pending pending,
@@ -1191,6 +1203,73 @@ final class VmExecutionContext {
             return frame.function().metadata().codeOffset();
         }
         return frame.function().instruction(index).offset();
+    }
+
+    private static Optional<dev.powerup.runtime.pbc.SourceMap> loadSourceMap(PbcModule module) {
+        try {
+            return dev.powerup.runtime.pbc.PbcSourceMaps.extract(module);
+        } catch (RuntimeException exception) {
+            // Debug metadata must never break execution; fall back to offset-only locations.
+            return Optional.empty();
+        }
+    }
+
+    Optional<dev.powerup.runtime.pbc.SourceMap> sourceMapFor(VmModuleView view) {
+        return sourceMaps.computeIfAbsent(view, key -> loadSourceMap(key.module()));
+    }
+
+    Optional<dev.powerup.runtime.pbc.SourceMap> sourceMap() {
+        return sourceMapFor(moduleView);
+    }
+
+    VmFrame debugNextFrame() {
+        return callStack.peek();
+    }
+
+    List<VmTask> debugTasks() {
+        return asyncRuntime.tasks();
+    }
+
+    List<VmFrame> debugCallStack() {
+        return List.copyOf(callStack);
+    }
+
+    private List<VmTraceFrame> captureTraceFrames() {
+        if (callStack.isEmpty()) {
+            return List.of();
+        }
+        List<VmFrame> frames = new ArrayList<>(callStack);
+        int count = Math.min(frames.size(), VmTraceback.MAX_FRAMES);
+        long[] offsets = new long[count];
+        int[] lines = new int[count];
+        int[] columns = new int[count];
+        boolean[] synthetics = new boolean[count];
+        for (int index = 0; index < count; index++) {
+            VmFrame frame = frames.get(index);
+            long offset = sourceOffset(frame);
+            offsets[index] = offset;
+            Optional<dev.powerup.runtime.pbc.SourceMapEntry> entry =
+                    sourceMapFor(frame.moduleView()).flatMap(map -> map.lookup(frame.function().id(), offset));
+            lines[index] = entry.map(value -> value.span().startLine()).orElse(-1);
+            columns[index] = entry.map(value -> value.span().startColumn()).orElse(-1);
+            synthetics[index] = entry.map(value -> value.span().synthetic()).orElse(false);
+        }
+        List<VmTraceFrame> result = new ArrayList<>(count);
+        for (int index = 0; index < count; index++) {
+            VmFrame frame = frames.get(index);
+            long callSiteOffset = -1;
+            int callSiteLine = -1;
+            int callSiteColumn = -1;
+            if (index + 1 < count) {
+                callSiteOffset = offsets[index + 1];
+                callSiteLine = lines[index + 1];
+                callSiteColumn = columns[index + 1];
+            }
+            result.add(new VmTraceFrame(frame.moduleView().moduleName(), frame.function().name(),
+                    frame.function().id(), offsets[index], lines[index], columns[index],
+                    callSiteOffset, callSiteLine, callSiteColumn, synthetics[index]));
+        }
+        return List.copyOf(result);
     }
 
     private long boundary(VmFrame frame) {
@@ -1371,7 +1450,21 @@ final class VmExecutionContext {
         VmDiagnostic diagnostic = origin == null
                 ? diagnostic(VmExecutionStatus.FAILED, exception.type().diagnosticCode(), message)
                 : new VmDiagnostic(exception.type().diagnosticCode(), message, origin.functionId(), origin.offset());
-        return VmExecutionResult.failure(VmExecutionStatus.FAILED, diagnostic, snapshotGlobals());
+        return VmExecutionResult.failure(VmExecutionStatus.FAILED, diagnostic, snapshotGlobals(),
+                buildTraceback(exception, signal.frames(), 0));
+    }
+
+    private VmTraceback buildTraceback(GuestExceptionValue exception, List<VmTraceFrame> frames,
+                                       int depth) {
+        String message = exception.message().isBlank() ? exception.type().languageName()
+                : exception.message();
+        VmTraceback context = null;
+        if (depth < 8 && exception.context().isPresent()) {
+            // Context frames are only retained for the most recently dispatched exception; nested
+            // context tracebacks otherwise carry type and message without fabricated locations.
+            context = buildTraceback(exception.context().orElseThrow(), List.of(), depth + 1);
+        }
+        return new VmTraceback(exception.type().languageName(), message, frames, context);
     }
 
     private Value constant(VmFrame frame, int index) {
@@ -3709,10 +3802,17 @@ final class VmExecutionContext {
     private static final class UnhandledGuestException extends RuntimeException {
         private final GuestExceptionValue exception;
         private final VmExceptionOrigin origin;
+        private final List<VmTraceFrame> frames;
 
         private UnhandledGuestException(GuestExceptionValue exception, VmExceptionOrigin origin) {
+            this(exception, origin, List.of());
+        }
+
+        private UnhandledGuestException(GuestExceptionValue exception, VmExceptionOrigin origin,
+                                        List<VmTraceFrame> frames) {
             this.exception = exception;
             this.origin = origin;
+            this.frames = List.copyOf(frames);
         }
 
         private GuestExceptionValue exception() {
@@ -3721,6 +3821,10 @@ final class VmExecutionContext {
 
         private VmExceptionOrigin origin() {
             return origin;
+        }
+
+        private List<VmTraceFrame> frames() {
+            return frames;
         }
     }
 

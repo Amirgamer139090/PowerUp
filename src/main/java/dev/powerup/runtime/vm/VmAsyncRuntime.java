@@ -50,6 +50,10 @@ final class VmAsyncRuntime {
         return current;
     }
 
+    List<VmTask> tasks() {
+        return List.copyOf(tasks);
+    }
+
     VmTask create(VmClosure closure, List<Value> boundArguments) {
         if (tasks.size() >= context.profile().maxTasks()) {
             throw taskLimit("Active task limit is exhausted");

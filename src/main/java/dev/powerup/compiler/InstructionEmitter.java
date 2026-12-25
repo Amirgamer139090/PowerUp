@@ -127,10 +127,10 @@ final class InstructionEmitter {
     void prependGeneratorAnchor(SourceLocation location) {
         Objects.requireNonNull(location, "location");
         Label originalStart = new Label(nextLabel++);
-        instructions.add(0, new Instruction(PbcOpcode.LOAD_NONE, 0, null, location, -1));
-        instructions.add(1, new Instruction(PbcOpcode.JUMP_IF_FALSE, 0, originalStart, location, -1));
-        instructions.add(2, new Instruction(PbcOpcode.LOAD_NONE, 0, null, location, -1));
-        instructions.add(3, new Instruction(PbcOpcode.YIELD_VALUE, 0, null, location, -1));
+        instructions.add(0, new Instruction(PbcOpcode.LOAD_NONE, 0, null, location, -1, true));
+        instructions.add(1, new Instruction(PbcOpcode.JUMP_IF_FALSE, 0, originalStart, location, -1, true));
+        instructions.add(2, new Instruction(PbcOpcode.LOAD_NONE, 0, null, location, -1, true));
+        instructions.add(3, new Instruction(PbcOpcode.YIELD_VALUE, 0, null, location, -1, true));
         for (Map.Entry<Label, Integer> entry : labels.entrySet()) {
             entry.setValue(entry.getValue() + 4);
         }
@@ -726,13 +726,24 @@ final class InstructionEmitter {
         private final SourceLocation location;
         private int targetIndex;
         private ExceptionRegion exceptionRegion;
+        private final boolean synthetic;
 
         private Instruction(PbcOpcode opcode, long operand, Label target, SourceLocation location, int targetIndex) {
+            this(opcode, operand, target, location, targetIndex, false);
+        }
+
+        private Instruction(PbcOpcode opcode, long operand, Label target, SourceLocation location,
+                            int targetIndex, boolean synthetic) {
             this.opcode = opcode;
             this.operand = operand;
             this.target = target;
             this.location = location;
             this.targetIndex = targetIndex;
+            this.synthetic = synthetic;
+        }
+
+        boolean synthetic() {
+            return synthetic;
         }
 
         PbcOpcode opcode() {
