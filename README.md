@@ -33,6 +33,7 @@ Verify the download with its SHA-256 checksum if you want to be sure the file is
 - **Wired and wireless networking** — one messaging system with cable networks (`wired:` addresses) and wireless modules or built-in computer transceivers (`wireless:` addresses).
 - **Blueprint visual programming** — design programs visually in an in-game Blueprint editor; they compile to the same verified bytecode as text programs.
 - **Offline package management** — deterministic package archives, semantic-version dependency resolution, transactional VFS installation, lockfiles, installed-module imports, and a read-only `powerup.package` guest API. Remote registries and network downloads are not included.
+- **Developer tooling** — a JDK-only LSP server with diagnostics and resolver-backed language services, a debugger adapter for the existing VM, and static developer CLI commands. See [the tooling guide](docs/tooling/README.md).
 
 ## First-time survival progression
 
@@ -78,9 +79,11 @@ The in-game Blueprint editor provides visual node-based programming with validat
 
 ```bash
 ./gradlew build
+./gradlew languageServer   # optional stdio LSP server
+./gradlew powerupTools -PtoolArgs="version"
 ```
 
-Requires Java 21 and produces `build/libs/powerup-0.1.0-alpha.1.jar`.
+Requires Java 21 and produces `build/libs/powerup-0.1.0-alpha.1.jar`. The language server and developer CLI do not require Minecraft to be running; see [the tooling guide](docs/tooling/README.md) for capabilities and limits.
 
 ## Documentation
 
@@ -89,6 +92,7 @@ Requires Java 21 and produces `build/libs/powerup-0.1.0-alpha.1.jar`.
 - [Balancing reference](docs/balancing-reference.md) — hardware tiers, machine throughput, energy economy
 - [Runtime documentation](docs/runtime/README.md) — language, VM, scheduler, package management, storage, and device API contracts
 - [Package management guide](docs/runtime/packages.md) — package format, resolver, lockfiles, security, and limits
+- [Developer tools](docs/tooling/README.md) — LSP, DAP, CLI, resource limits, and editor integration
 - [Changelog](CHANGELOG.md) — alpha release notes
 
 ## Known limitations

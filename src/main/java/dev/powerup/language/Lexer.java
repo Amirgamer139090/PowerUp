@@ -6,6 +6,7 @@ import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 public final class Lexer {
     private static final Map<String, TokenType> KEYWORDS = Map.ofEntries(
@@ -102,6 +103,10 @@ public final class Lexer {
     public static LexerResult lex(String source) {
         Objects.requireNonNull(source, "source");
         return new Scan(source).run();
+    }
+
+    public static Set<String> keywords() {
+        return Set.copyOf(KEYWORDS.keySet());
     }
 
     private record Line(int number, int startOffset, String text, String terminator) {

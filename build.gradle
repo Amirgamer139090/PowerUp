@@ -201,6 +201,23 @@ tasks.named('test', Test) {
     useJUnitPlatform()
 }
 
+tasks.register('languageServer', JavaExec) {
+    group = 'development'
+    description = 'Runs the JDK-only Power Up! language server on standard input/output.'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'dev.powerup.tooling.lsp.LspServer'
+}
+
+tasks.register('powerupTools', JavaExec) {
+    group = 'development'
+    description = 'Runs the Power Up! developer CLI. Use -PtoolArgs="check file.pu" for arguments.'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'dev.powerup.tooling.cli.PowerUpTools'
+    if (project.hasProperty('toolArgs')) {
+        args = project.property('toolArgs').toString().split(' ')
+    }
+}
+
 // IDEA no longer automatically downloads sources/javadoc jars for dependencies, so we need to explicitly enable the behavior.
 idea {
     module {
