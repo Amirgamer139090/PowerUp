@@ -7,6 +7,7 @@ import dev.powerup.runtime.ListValue;
 import dev.powerup.runtime.StringValue;
 import dev.powerup.runtime.Value;
 import dev.powerup.runtime.vm.VmBreakpoint;
+import dev.powerup.runtime.vm.VmDebugSnapshotValue;
 import dev.powerup.runtime.vm.VmDebugStop;
 import dev.powerup.runtime.vm.VmDebugger;
 import dev.powerup.runtime.vm.VmExecutionSession;
@@ -444,6 +445,9 @@ public final class DapAdapter {
         }
         if (value instanceof DictValue dict) {
             return "dict[" + dict.size() + "]";
+        }
+        if (value instanceof VmDebugSnapshotValue snapshot) {
+            return snapshot.summary();
         }
         return value.kind().name();
     }

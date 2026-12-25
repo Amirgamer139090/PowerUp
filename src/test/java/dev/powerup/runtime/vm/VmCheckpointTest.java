@@ -3,6 +3,7 @@ package dev.powerup.runtime.vm;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.powerup.compiler.Compiler;
@@ -150,6 +151,15 @@ class VmCheckpointTest {
         assertFalse(session.checkpoint(tinyWork).isSuccess());
         byte[] checkpoint = session.checkpoint(VmCheckpointProfile.defaults()).bytesOrThrow();
         assertFalse(VirtualMachine.restoreSession(module, VmExecutionProfile.defaults(), checkpoint, tinyWork).isSuccess());
+    }
+
+    @Test
+    void maliciousNodeCountIsRejectedBeforeAllocation() {
+        byte[] malformed = new byte[8];
+        java.nio.ByteBuffer.wrap(malformed).putInt(0, Integer.MAX_VALUE).putInt(4, 1);
+        VmCheckpointBinary.CheckpointException error = assertThrows(VmCheckpointBinary.CheckpointException.class,
+                () -> VmCheckpointBinary.decode(malformed, 8, Integer.MAX_VALUE));
+        assertEquals("CHECKPOINT_INVALID", error.code());
     }
 
     private static VmExecutionResult finish(VmExecutionSession session) {

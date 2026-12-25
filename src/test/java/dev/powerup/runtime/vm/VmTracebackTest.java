@@ -2,6 +2,7 @@ package dev.powerup.runtime.vm;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.powerup.compiler.CompilationResult;
@@ -131,5 +132,16 @@ class VmTracebackTest {
         VmExecutionResult result = executeFunction("def t():\n    return 42\n", true, "t");
         assertTrue(result.isSuccess());
         assertTrue(result.traceback().isEmpty());
+    }
+
+    @Test
+    void tracebackModelRejectsUnboundedContextChains() {
+        VmTraceback current = VmTraceback.of("ValueError", "leaf", List.of());
+        for (int index = 0; index < VmTraceback.MAX_CONTEXT_DEPTH; index++) {
+            current = new VmTraceback("RuntimeError", "nested", List.of(), current);
+        }
+        VmTraceback excessive = current;
+        assertThrows(IllegalArgumentException.class,
+                () -> new VmTraceback("RuntimeError", "overflow", List.of(), excessive));
     }
 }

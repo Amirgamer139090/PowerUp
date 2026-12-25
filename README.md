@@ -34,6 +34,7 @@ Verify the download with its SHA-256 checksum if you want to be sure the file is
 - **Blueprint visual programming** — design programs visually in an in-game Blueprint editor; they compile to the same verified bytecode as text programs.
 - **Offline package management** — deterministic package archives, semantic-version dependency resolution, transactional VFS installation, lockfiles, installed-module imports, and a read-only `powerup.package` guest API. Remote registries and network downloads are not included.
 - **Developer tooling** — a JDK-only LSP server with diagnostics and resolver-backed language services, a debugger adapter for the existing VM, and static developer CLI commands. See [the tooling guide](docs/tooling/README.md).
+- **Standalone and validation tooling** — a JDK-only standalone runtime with bounded capabilities and resource limits, plus Stage 15 correctness, security, stress, cross-host, and benchmark evidence. See [the standalone guide](docs/standalone/README.md) and [the final validation report](docs/stage15-final-validation.md).
 
 ## First-time survival progression
 
@@ -96,6 +97,7 @@ Requires Java 21 and produces `build/libs/powerup-0.1.0-alpha.1.jar`. The langua
 - [Package management guide](docs/runtime/packages.md) — package format, resolver, lockfiles, security, and limits
 - [Developer tools](docs/tooling/README.md) — LSP, DAP, CLI, resource limits, and editor integration
 - [Standalone runtime](docs/standalone/README.md) — JDK-only execution, host API, capabilities, CLI, and security
+- [Stage 15 final validation](docs/stage15-final-validation.md) — subsystem audit, security review, stress results, benchmarks, and verification boundaries
 - [Changelog](CHANGELOG.md) — alpha release notes
 
 ## Known limitations

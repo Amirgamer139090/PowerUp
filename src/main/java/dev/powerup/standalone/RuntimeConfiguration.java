@@ -64,6 +64,9 @@ public final class RuntimeConfiguration {
     }
 
     private void validate() {
+        if (!limits.equals(hostServices.limits())) {
+            throw new IllegalArgumentException("Host services limits must match runtime limits");
+        }
         if (capabilities.allows(CapabilityPolicy.Capability.NETWORK)
                 || capabilities.allows(CapabilityPolicy.Capability.PROCESS)) {
             throw new IllegalArgumentException("Network and process capabilities are not available in Stage 14");

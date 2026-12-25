@@ -206,7 +206,7 @@ public final class VmDebugger {
                     : "slot" + slot;
             result.put(name, frame.local(slot));
         }
-        return Collections.unmodifiableMap(result);
+        return VmDebugSnapshot.snapshotMap(result, limits.maxInspectedVariables());
     }
 
     /** Read-only global snapshot, bounded by the variable limit. */
@@ -220,7 +220,7 @@ public final class VmDebugger {
             }
             result.put(entry.getKey(), entry.getValue());
         }
-        return Collections.unmodifiableMap(result);
+        return VmDebugSnapshot.snapshotMap(result, limits.maxInspectedVariables());
     }
 
     /** Bounded read-only operand-stack snapshot (bottom to top) for a frame depth. */
@@ -235,7 +235,7 @@ public final class VmDebugger {
         }
         List<Value> values = frames.get(frameDepth).stack().values();
         int count = Math.min(Math.min(maxSlots, values.size()), limits.maxOperandStackSlots());
-        return List.copyOf(values.subList(values.size() - count, values.size()));
+        return VmDebugSnapshot.snapshotList(values.subList(values.size() - count, values.size()));
     }
 
     /**

@@ -60,3 +60,18 @@ All configurations stay far below the 50 ms tick budget; tick cost scales gently
 - The stress harness force-loads its area chunks (no players online would otherwise unload them); this is a harness measure, not mod behavior.
 - Wired energy networks and wired network scopes are bounded at 64 nodes per scope by design; devices beyond a bound degrade gracefully (networking unavailable) rather than breaking.
 - Wireless registries are bounded at 256 registered devices globally; overflow degrades wireless links only.
+
+## 7. Stage 15 validation campaign
+
+Stage 15 adds a reproducible JDK-only benchmark and stress campaign for the canonical VM and
+standalone host. `Stage15BenchmarkTest` uses two warmups and seven measured iterations, reports
+median and p95, and retains every raw sample in
+`build/reports/powerup-benchmarks/stage15-benchmarks.csv`. `Stage15StressTest` and the standalone,
+package, LSP, and DAP stress suites write their bounded workload results under the same report
+directory. These are sandbox measurements, not player-hardware guarantees or comparisons with
+ComputerCraft/OpenComputers.
+
+The latest measured environment and summary are recorded in
+[the Stage 15 final validation report](stage15-final-validation.md). No Stage 15 performance
+optimization was retained: the campaign did not establish a measurement-justified change that
+outweighed the required correctness, accounting, and security invariants.

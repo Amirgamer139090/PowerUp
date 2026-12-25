@@ -32,10 +32,10 @@ final class VmCheckpointBinary {
         Reader input = new Reader(bytes, maximumBytes, maximumObjects);
         long count = input.u32();
         long rootId = input.u32();
-        if (count <= 0 || count > maximumObjects) {
+        if (count <= 0 || count > maximumObjects || count > Integer.MAX_VALUE || count > input.remaining()) {
             throw new CheckpointException("CHECKPOINT_INVALID", "Invalid checkpoint node count", 0);
         }
-        List<VmCheckpointGraph.Node> nodes = new ArrayList<>((int) count);
+        List<VmCheckpointGraph.Node> nodes = new ArrayList<>();
         for (int index = 0; index < count; index++) {
             int type = input.u8();
             nodes.add(new VmCheckpointGraph.Node(type, readNode(input, type)));

@@ -115,7 +115,11 @@ public final class SourceMapCodec {
                     + "configured limit", 8);
         }
         String sourceId = readString(input, bytes.length, "module");
-        List<SourceMapEntry> entries = new ArrayList<>((int) entryCount);
+        if (entryCount > input.remaining() / ENTRY_FIXED_SIZE) {
+            throw new SourceMapException("SOURCE_MAP_TRUNCATED", "Source-map entries exceed the remaining payload",
+                    input.position());
+        }
+        List<SourceMapEntry> entries = new ArrayList<>();
         for (long index = 0; index < entryCount; index++) {
             int entryOffset = input.position();
             if (bytes.length - input.position() < ENTRY_FIXED_SIZE) {

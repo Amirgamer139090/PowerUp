@@ -1,9 +1,12 @@
 package dev.powerup.runtime.vm;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Guest-language exception traceback.
@@ -47,6 +50,26 @@ public final class VmTraceback {
         }
         this.frames = List.copyOf(frames);
         this.context = context;
+        validateContextBounds();
+    }
+
+    private void validateContextBounds() {
+        Set<VmTraceback> visiting = Collections.newSetFromMap(new IdentityHashMap<>());
+        visiting.add(this);
+        VmTraceback current = context;
+        int depth = 0;
+        long totalFrames = frames.size();
+        while (current != null) {
+            if (!visiting.add(current) || depth >= MAX_CONTEXT_DEPTH) {
+                throw new IllegalArgumentException("traceback context chain is cyclic or too deep");
+            }
+            totalFrames += current.frames.size();
+            if (totalFrames > MAX_TOTAL_FRAMES) {
+                throw new IllegalArgumentException("traceback exceeds the total frame limit");
+            }
+            depth++;
+            current = current.context;
+        }
     }
 
     public static VmTraceback of(String exceptionType, String message, List<VmTraceFrame> frames) {

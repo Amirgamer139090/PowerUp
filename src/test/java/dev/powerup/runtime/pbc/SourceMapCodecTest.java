@@ -96,4 +96,18 @@ class SourceMapCodecTest {
         assertThrows(SourceMapException.class,
                 () -> SourceMapCodec.decode(SourceMapCodec.encode(sampleMap()), tinyEntries));
     }
+
+    @Test
+    void maliciousEntryCountIsRejectedBeforeAllocation() {
+        byte[] malformed = new byte[14];
+        malformed[0] = 'P';
+        malformed[1] = 'S';
+        malformed[2] = 'M';
+        malformed[3] = '1';
+        java.nio.ByteBuffer.wrap(malformed).putShort(4, (short) 1).putInt(8, Integer.MAX_VALUE);
+        SourceMapLimits limits = new SourceMapLimits(Integer.MAX_VALUE, Integer.MAX_VALUE);
+        SourceMapException error = assertThrows(SourceMapException.class,
+                () -> SourceMapCodec.decode(malformed, limits));
+        assertEquals("SOURCE_MAP_TRUNCATED", error.code());
+    }
 }

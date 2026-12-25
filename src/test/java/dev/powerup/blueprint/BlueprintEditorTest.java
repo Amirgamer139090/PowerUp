@@ -11,6 +11,7 @@ import dev.powerup.blueprint.editor.BlueprintEditorOperationResult;
 import dev.powerup.blueprint.editor.BlueprintEditorState;
 import dev.powerup.blueprint.editor.BlueprintGraphCodec;
 import dev.powerup.blueprint.editor.BlueprintGraphCodecException;
+import dev.powerup.blueprint.editor.BlueprintGraphCodecLimits;
 import dev.powerup.blueprint.editor.BlueprintGraphDecodeResult;
 import dev.powerup.blueprint.editor.BlueprintPinRef;
 import dev.powerup.blueprint.editor.BlueprintViewport;
@@ -112,6 +113,37 @@ class BlueprintEditorTest {
         assertFalse(BlueprintGraphCodec.tryDecode(unknownEncoded, BlueprintNodeRegistry.withBuiltins()).isSuccess());
         assertTrue(BlueprintGraphCodec.tryDecode(unknownEncoded).isSuccess());
         assertTrue(BlueprintGraphCodec.tryDecode(encoded, BlueprintNodeRegistry.withBuiltins()).isSuccess());
+    }
+
+    @Test
+    void maliciousNodeCountIsRejectedBeforeAllocation() {
+        BlueprintGraph graph = BlueprintEditor.empty("graph-codec-count", BlueprintNodeRegistry.withBuiltins()).graph();
+        byte[] malformed = BlueprintGraphCodec.encode(graph);
+        int idLength = (malformed[24] & 0xFF) << 8 | malformed[25] & 0xFF;
+        int nodeCountOffset = 24 + 2 + idLength + 4 + 2;
+        putInt(malformed, nodeCountOffset, Integer.MAX_VALUE);
+        repairGraphCrcs(malformed);
+        BlueprintGraphCodecLimits limits = new BlueprintGraphCodecLimits(malformed.length, Integer.MAX_VALUE,
+                512, 2_048, 64, 4_096, 1_000_000);
+        BlueprintGraphDecodeResult result = BlueprintGraphCodec.tryDecode(malformed, limits, null);
+        assertFalse(result.isSuccess());
+        assertTrue(result.diagnostics().stream().anyMatch(diagnostic -> diagnostic.code().equals("GRAPH_CODEC_LIMIT")));
+    }
+
+    private static void repairGraphCrcs(byte[] record) {
+        java.util.zip.CRC32 payload = new java.util.zip.CRC32();
+        payload.update(record, 24, record.length - 28);
+        putInt(record, 16, (int) payload.getValue());
+        java.util.zip.CRC32 footer = new java.util.zip.CRC32();
+        footer.update(record, 0, record.length - 4);
+        putInt(record, record.length - 4, (int) footer.getValue());
+    }
+
+    private static void putInt(byte[] target, int offset, int value) {
+        target[offset] = (byte) (value >>> 24);
+        target[offset + 1] = (byte) (value >>> 16);
+        target[offset + 2] = (byte) (value >>> 8);
+        target[offset + 3] = (byte) value;
     }
 
     private static BlueprintNode node(String id, BlueprintNodeTypeDefinition definition, String value) {

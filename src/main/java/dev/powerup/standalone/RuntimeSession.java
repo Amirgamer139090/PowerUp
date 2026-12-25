@@ -240,7 +240,7 @@ public final class RuntimeSession implements AutoCloseable {
         if (vmSession == null) {
             throw new IllegalStateException("Session has no VM execution session");
         }
-        if (debugger == null) {
+        if (debugger == null || !debugger.isAttached()) {
             debugger = VmDebugger.attach(vmSession);
         }
         return debugger;

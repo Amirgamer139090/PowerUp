@@ -83,6 +83,7 @@ final class VmAsyncRuntime {
             if (task.cancellationRequested()) {
                 cancelCreated(task);
             } else {
+                ensureRunnableCapacity();
                 task.state(VmTask.State.RUNNABLE);
                 enqueue(task);
             }
@@ -146,10 +147,6 @@ final class VmAsyncRuntime {
                     context.runtime().guestException(GuestExceptionType.RUNTIME_ERROR,
                             "Task dependency cycle detected"), context.origin(frame));
         }
-        if (task.state() == VmTask.State.CREATED) {
-            task.state(VmTask.State.RUNNABLE);
-            enqueue(task);
-        }
         if (task.waiters().size() >= context.profile().maxTaskWaiters()) {
             throw new VmExecutionContext.AwaitFailure(
                     context.runtime().guestException(GuestExceptionType.RUNTIME_ERROR,
@@ -159,6 +156,11 @@ final class VmAsyncRuntime {
             throw new VmExecutionContext.AwaitFailure(
                     context.runtime().guestException(GuestExceptionType.RUNTIME_ERROR,
                             "Suspended task limit is exhausted"), context.origin(frame));
+        }
+        if (task.state() == VmTask.State.CREATED) {
+            ensureRunnableCapacity();
+            task.state(VmTask.State.RUNNABLE);
+            enqueue(task);
         }
         waiter.awaitOrigin(context.origin(frame));
         waiter.awaitInstructionIndex(Math.max(0, context.currentNextIndex() - 1));
@@ -185,14 +187,15 @@ final class VmAsyncRuntime {
             context.failRequestedAsync(task.failure(), null);
             return;
         }
-        if (task.state() == VmTask.State.CREATED) {
-            task.state(VmTask.State.RUNNABLE);
-            enqueue(task);
-        }
         if (task.waiters().size() >= context.profile().maxTaskWaiters()) {
             context.failRequestedAsync(context.runtime().guestException(GuestExceptionType.RUNTIME_ERROR,
                     "Task waiter limit is exhausted"), null);
             return;
+        }
+        if (task.state() == VmTask.State.CREATED) {
+            ensureRunnableCapacity();
+            task.state(VmTask.State.RUNNABLE);
+            enqueue(task);
         }
         waiter.awaitOrigin(null);
         waiter.awaitInstructionIndex(-1);
@@ -557,10 +560,14 @@ final class VmAsyncRuntime {
         current = null;
     }
 
-    private void enqueue(VmTask task) {
+    private void ensureRunnableCapacity() {
         if (runnable.size() >= context.profile().maxRunnableTasks()) {
             throw taskLimit("Runnable task queue limit is exhausted");
         }
+    }
+
+    private void enqueue(VmTask task) {
+        ensureRunnableCapacity();
         runnable.addLast(task);
     }
 

@@ -200,18 +200,18 @@ public final class BlueprintGraphCodec {
             BlueprintVersion graphVersion = readVersion(inputPayload);
             BlueprintMetadata metadata = readMetadata(inputPayload, limits);
             long nodeCount = Integer.toUnsignedLong(inputPayload.readInt());
-            if (nodeCount > limits.maxNodes()) {
-                return failure("GRAPH_CODEC_LIMIT", "Blueprint graph node count exceeds its limit");
+            if (nodeCount > limits.maxNodes() || nodeCount > inputPayload.available()) {
+                return failure("GRAPH_CODEC_LIMIT", "Blueprint graph node count exceeds its limit or payload");
             }
-            List<BlueprintNode> nodes = new ArrayList<>((int) nodeCount);
+            List<BlueprintNode> nodes = new ArrayList<>();
             for (long index = 0; index < nodeCount; index++) {
                 nodes.add(readNode(inputPayload, limits));
             }
             long connectionCount = Integer.toUnsignedLong(inputPayload.readInt());
-            if (connectionCount > limits.maxConnections()) {
-                return failure("GRAPH_CODEC_LIMIT", "Blueprint graph connection count exceeds its limit");
+            if (connectionCount > limits.maxConnections() || connectionCount > inputPayload.available()) {
+                return failure("GRAPH_CODEC_LIMIT", "Blueprint graph connection count exceeds its limit or payload");
             }
-            List<BlueprintConnection> connections = new ArrayList<>((int) connectionCount);
+            List<BlueprintConnection> connections = new ArrayList<>();
             for (long index = 0; index < connectionCount; index++) {
                 BlueprintIdentifier connectionId = identifier(readString(inputPayload, limits.maxStringBytes()));
                 BlueprintIdentifier sourceNode = identifier(readString(inputPayload, limits.maxStringBytes()));

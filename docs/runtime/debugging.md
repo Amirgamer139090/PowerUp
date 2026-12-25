@@ -47,9 +47,13 @@ Capabilities:
   `operandStack(frameDepth, maxSlots)`, and `tasks()` for scheduler-aware inspection.
 
 All inspection is read-only and returns snapshots bounded by `VmDebugLimits` (frames, variables,
-operand slots, breakpoints, sessions, tasks). Guest values are shared read-only by convention,
-exactly like the existing `globalsSnapshot()` API; no mutable VM internals or host object
-references are exposed. Debugging does not bypass storage, package, or execution capabilities.
+operand slots, breakpoints, sessions, tasks). Scalar and immutable range values are safe to share;
+lists and dictionaries are copied into an independent bounded snapshot runtime, including nested
+collections and cycles. Objects, closures, iterators, native functions, tasks, and exceptions are
+returned as opaque snapshot values rather than live VM or host references. Mutating a returned
+collection therefore changes only the detached snapshot, not the guest VM. Snapshot copying is
+bounded to 1,024 nodes, depth 32, and 1 MiB of independent snapshot accounting. Debugging does not
+bypass storage, package, or execution capabilities.
 
 ## Breakpoint resolution policy
 
@@ -96,7 +100,10 @@ inspection, which this API deliberately never performs.
 64 operand-stack slots, 64 breakpoints, 4 debugger sessions, 64 inspected tasks. Traceback
 context chains are bounded to 8 entries, 64 tracked exception snapshots, and 4,096 total
 snapshot frames. Source-map metadata has its own `SourceMapLimits` (100,000 entries /
-1,000,000 bytes). All limits are enforced in the corresponding models, codec, and debugger.
+1,000,000 bytes). Debugger value snapshots additionally have a 1,024-node, depth-32, 1 MiB
+bound. `VmDebugLimits.maxTracebackDepth` is retained for API compatibility but is not currently
+consumed by a debugger traceback API; actual traceback retention is enforced by `VmTraceback`'s
+fixed limits. The corresponding model, codec, snapshot, and debugger bounds are enforced.
 
 ## Known limitations and deferred features
 
