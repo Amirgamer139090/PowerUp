@@ -15,6 +15,8 @@ import dev.powerup.runtime.device.DeviceOperationResult;
 import dev.powerup.runtime.device.DeviceState;
 import dev.powerup.runtime.device.EnergyDeviceAdapter;
 import dev.powerup.runtime.device.MachineDeviceAdapter;
+import dev.powerup.runtime.device.PackageDeviceAdapter;
+import dev.powerup.runtime.device.PackageDeviceSupport;
 import dev.powerup.runtime.device.WirelessNetworkDeviceSupport;
 import dev.powerup.runtime.device.NetworkDeviceAdapter;
 import dev.powerup.runtime.device.SensorDeviceAdapter;
@@ -43,7 +45,7 @@ import java.util.Objects;
 import java.util.Optional;
 
 public final class ComputerDeviceAdapter implements SystemDeviceAdapter, TimeDeviceAdapter, EnergyDeviceAdapter,
-        StorageDeviceAdapter, NetworkDeviceAdapter, MachineDeviceAdapter, SensorDeviceAdapter {
+        StorageDeviceAdapter, NetworkDeviceAdapter, MachineDeviceAdapter, SensorDeviceAdapter, PackageDeviceAdapter {
     private static final int SENSOR_TIER = 2;
     private final ComputerBlockEntity computer;
     private final DeviceMetadata metadata;
@@ -297,6 +299,21 @@ public final class ComputerDeviceAdapter implements SystemDeviceAdapter, TimeDev
     @Override
     public DeviceOperationResult fileStat(DeviceCall call) {
         return StorageDeviceSupport.stat(computer.fileSystem(), call);
+    }
+
+    @Override
+    public DeviceOperationResult packageList(DeviceCall call) {
+        return PackageDeviceSupport.list(computer.packages(), call);
+    }
+
+    @Override
+    public DeviceOperationResult packageInspect(DeviceCall call) {
+        return PackageDeviceSupport.inspect(computer.packages(), call);
+    }
+
+    @Override
+    public DeviceOperationResult packageVerify(DeviceCall call) {
+        return PackageDeviceSupport.verify(computer.packages(), call);
     }
 
     @Override

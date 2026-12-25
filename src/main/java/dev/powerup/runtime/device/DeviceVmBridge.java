@@ -10,7 +10,7 @@ import java.util.Set;
 public final class DeviceVmBridge implements VmDeviceBridge {
     private static final Set<String> ROOT_MODULES = Set.of(
             "powerup.system", "powerup.time", "powerup.energy", "powerup.machine",
-            "powerup.sensor", "powerup.robot", "powerup.network", "powerup.storage", "powerup.file");
+            "powerup.sensor", "powerup.robot", "powerup.network", "powerup.storage", "powerup.file", "powerup.package");
 
     private final DeviceExecutionContext context;
 

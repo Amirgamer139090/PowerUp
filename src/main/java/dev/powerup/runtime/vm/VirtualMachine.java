@@ -138,6 +138,14 @@ public final class VirtualMachine {
         return VmCheckpointCodec.decode(checkpoint, module, profile, checkpointProfile, deviceBridge, output);
     }
 
+    public static VmSessionCreationResult restoreSession(PbcModule module, VmExecutionProfile profile,
+                                                         byte[] checkpoint, VmCheckpointProfile checkpointProfile,
+                                                         VmDeviceBridge deviceBridge, VmOutput output,
+                                                         VmModuleLoader moduleLoader, NativeModuleRegistry nativeRegistry) {
+        return VmCheckpointCodec.decode(checkpoint, module, profile, checkpointProfile, deviceBridge, output,
+                moduleLoader, nativeRegistry);
+    }
+
     private static VmExecutionResult executeRequest(PbcModule module, VmExecutionProfile profile,
                                                      String functionName, List<Value> arguments, VmOutput output) {
         Objects.requireNonNull(module, "module");

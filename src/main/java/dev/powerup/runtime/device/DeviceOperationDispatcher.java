@@ -28,6 +28,7 @@ final class DeviceOperationDispatcher {
                 case "powerup.network" -> dispatchNetwork(call, adapter);
                 case "powerup.storage" -> dispatchStorage(call, adapter);
                 case "powerup.file" -> dispatchFile(call, adapter, files);
+                case "powerup.package" -> dispatchPackage(call, adapter);
                 default -> DeviceOperationResult.unsupported();
             };
         } catch (MemoryError error) {
@@ -214,6 +215,18 @@ final class DeviceOperationDispatcher {
             case "removeDirectory" -> storage.fileRemoveDirectory(call);
             case "rename" -> storage.fileRename(call);
             case "stat" -> storage.fileStat(call);
+            default -> DeviceOperationResult.unsupported();
+        };
+    }
+
+    private static DeviceOperationResult dispatchPackage(DeviceCall call, DeviceAdapter adapter) {
+        if (!(adapter instanceof PackageDeviceAdapter packages)) {
+            return DeviceOperationResult.unsupported();
+        }
+        return switch (call.function()) {
+            case "list" -> packages.packageList(call);
+            case "inspect" -> packages.packageInspect(call);
+            case "verify" -> packages.packageVerify(call);
             default -> DeviceOperationResult.unsupported();
         };
     }

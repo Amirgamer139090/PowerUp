@@ -32,6 +32,7 @@ Verify the download with its SHA-256 checksum if you want to be sure the file is
 - **Sensors and automation** — sensor modules let computers and robots observe blocks, entities, energy, the environment, and robot state, and react to them in programs.
 - **Wired and wireless networking** — one messaging system with cable networks (`wired:` addresses) and wireless modules or built-in computer transceivers (`wireless:` addresses).
 - **Blueprint visual programming** — design programs visually in an in-game Blueprint editor; they compile to the same verified bytecode as text programs.
+- **Offline package management** — deterministic package archives, semantic-version dependency resolution, transactional VFS installation, lockfiles, installed-module imports, and a read-only `powerup.package` guest API. Remote registries and network downloads are not included.
 
 ## First-time survival progression
 
@@ -86,7 +87,8 @@ Requires Java 21 and produces `build/libs/powerup-0.1.0-alpha.1.jar`.
 - [Gameplay guide](docs/gameplay-guide.md) — progression, device interaction, automation examples, known limitations
 - [Performance benchmarks](docs/performance-benchmarks.md) — benchmark methodology and measurements
 - [Balancing reference](docs/balancing-reference.md) — hardware tiers, machine throughput, energy economy
-- [Runtime documentation](docs/runtime/README.md) — language, VM, scheduler, and device API contracts
+- [Runtime documentation](docs/runtime/README.md) — language, VM, scheduler, package management, storage, and device API contracts
+- [Package management guide](docs/runtime/packages.md) — package format, resolver, lockfiles, security, and limits
 - [Changelog](CHANGELOG.md) — alpha release notes
 
 ## Known limitations

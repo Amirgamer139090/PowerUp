@@ -12,6 +12,7 @@ import dev.powerup.runtime.storage.PersistentDataCodec;
 import dev.powerup.runtime.storage.ProgramRepository;
 import dev.powerup.runtime.storage.StorageProfile;
 import dev.powerup.runtime.pbc.PbcVerificationProfile;
+import dev.powerup.runtime.pkg.PackageManager;
 import dev.powerup.runtime.storage.PersistentDataProfile;
 import dev.powerup.runtime.storage.StorageBackend;
 import dev.powerup.runtime.storage.StorageException;
@@ -29,7 +30,8 @@ import java.util.Set;
 import java.util.TreeMap;
 
 public final class TestDeviceAdapter implements SystemDeviceAdapter, TimeDeviceAdapter, EnergyDeviceAdapter,
-        MachineDeviceAdapter, SensorDeviceAdapter, RobotDeviceAdapter, NetworkDeviceAdapter, StorageDeviceAdapter {
+        MachineDeviceAdapter, SensorDeviceAdapter, RobotDeviceAdapter, NetworkDeviceAdapter, StorageDeviceAdapter,
+        PackageDeviceAdapter {
     private static final Set<String> ORIENTATIONS = Set.of("NORTH", "SOUTH", "EAST", "WEST", "UP", "DOWN");
     private static final Set<String> MODES = Set.of("eco", "fast", "safe");
 
@@ -40,6 +42,7 @@ public final class TestDeviceAdapter implements SystemDeviceAdapter, TimeDeviceA
     private NetworkScope wiredScope;
     private final StorageBackend storage;
     private final ComputerFileSystem fileSystem;
+    private final PackageManager packages;
     private final PersistentDataProfile dataProfile;
     private long energyStored = 500;
     private long energyCapacity = 1_000;
@@ -87,6 +90,7 @@ public final class TestDeviceAdapter implements SystemDeviceAdapter, TimeDeviceA
         this.storage = storage;
         this.fileSystem = storage == null ? null : new ComputerFileSystem(storage, StorageProfile.defaults(),
                 new ProgramRepository(storage, PbcVerificationProfile.defaults()));
+        this.packages = fileSystem == null ? null : new PackageManager(fileSystem);
         this.dataProfile = Objects.requireNonNull(dataProfile, "dataProfile");
     }
 
@@ -677,6 +681,25 @@ public final class TestDeviceAdapter implements SystemDeviceAdapter, TimeDeviceA
     @Override
     public DeviceOperationResult fileStat(DeviceCall call) {
         return fileSystem == null ? DeviceOperationResult.unsupported() : StorageDeviceSupport.stat(fileSystem, call);
+    }
+
+    @Override
+    public DeviceOperationResult packageList(DeviceCall call) {
+        return packages == null ? DeviceOperationResult.unsupported() : PackageDeviceSupport.list(packages, call);
+    }
+
+    @Override
+    public DeviceOperationResult packageInspect(DeviceCall call) {
+        return packages == null ? DeviceOperationResult.unsupported() : PackageDeviceSupport.inspect(packages, call);
+    }
+
+    @Override
+    public DeviceOperationResult packageVerify(DeviceCall call) {
+        return packages == null ? DeviceOperationResult.unsupported() : PackageDeviceSupport.verify(packages, call);
+    }
+
+    public PackageManager packages() {
+        return packages;
     }
 
     private StorageIdentifier storageId(DeviceCall call, String key) {

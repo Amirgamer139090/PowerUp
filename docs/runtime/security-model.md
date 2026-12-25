@@ -1,6 +1,6 @@
 # Power Up! security model
 
-> **Status:** the language front end, runtime value foundation, PBC codec/verifier, bounded VM, incremental sessions, cooperative scheduler, bounded managed heap, persistent storage, checkpoint/restore, host-side device capability layer, guest-language device access, and the Stage 10 synchronous confined `powerup.file` API are implemented and JDK-only. NeoForge device adapters beyond the computer block entity remain deferred.
+> **Status:** the language front end, runtime value foundation, PBC codec/verifier, bounded VM, incremental sessions, cooperative scheduler, bounded managed heap, persistent storage, checkpoint/restore, host-side device capability layer, guest-language device access, the Stage 10 synchronous confined `powerup.file` API, and the Stage 11 package manager/read-only `powerup.package` API are implemented and JDK-only. NeoForge device adapters beyond the computer block entity remain deferred.
 
 ## 1. Trust boundaries
 
@@ -25,6 +25,7 @@ The runtime must enforce these invariants:
 - Programs have no arbitrary Java access, reflection-based execution, host process execution, or unrestricted host filesystem/network access.
 - The VM never directly invokes Minecraft internals. All platform access goes through explicit, capability-checked adapters.
 - Imports use only the allow-list registry and device profile. Importing a module does not grant unauthorized capabilities.
+- Package archives are untrusted input. Archive paths, manifests, hashes, dependency graphs, export collisions, and resource limits are validated before a committed database is published; installation never executes package code.
 - Device APIs are accessed only through the contract in the [device API contract](device-api-contract.md).
 - Instruction, memory, storage, and device resource limits apply independently to programs and devices.
 - Hard instruction, memory, and security enforcement failures cannot be bypassed by catching exceptions.
@@ -43,7 +44,7 @@ Invalid source or bytecode produces controlled diagnostics and is not executed. 
 
 Capabilities are default-deny and tied to a device profile. The implemented host-side `DeviceExecutionContext` validates program grants, per-device restrictions, device exposure, API versions, arguments, results, quotas, and operation costs at every call. Adapters are explicit host interfaces; no guest import or retained handle can bypass revocation. Guest values are deeply filtered so host references cannot cross the binding boundary.
 
-A future program-visible blocking operation must be mediated asynchronously and enter the scheduler's waiting state without blocking the Minecraft tick-critical thread or providing an unrestricted host I/O channel. The current scheduler supports host-supplied logical deadlines and synchronous, bounded device operations. `powerup.file` is confined to each program's virtual `/data` subtree, requires `Capability.STORAGE`, uses opaque task-local handles, and never exposes host paths or Java file objects. Open handles block checkpoints and are closed on termination, release, revocation, and host shutdown.
+A future program-visible blocking operation must be mediated asynchronously and enter the scheduler's waiting state without blocking the Minecraft tick-critical thread or providing an unrestricted host I/O channel. The current scheduler supports host-supplied logical deadlines and synchronous, bounded device operations. `powerup.file` is confined to each program's virtual `/data` subtree, requires `Capability.STORAGE`, uses opaque task-local handles, and never exposes host paths or Java file objects. Open handles block checkpoints and are closed on termination, release, revocation, and host shutdown. `powerup.package` is read-only, requires the same storage capability, exposes only bounded metadata/verification results, and has no guest mutation operations; installation and source configuration remain host-authorized.
 
 ## 5. Resource and failure safety
 

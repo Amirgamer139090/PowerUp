@@ -60,6 +60,7 @@ First public alpha release of Power Up! for Minecraft 1.21.11 with NeoForge 21.1
 
 ## [Unreleased]
 
+- Added Stage 11 offline package management with deterministic `PUPK` archives and strict manifests, semantic-version constraints and bounded dependency resolution, local/VFS sources, checksummed transactional VFS installation and recovery, deterministic lockfiles and exact reinstall, installed-package module imports, and the capability-gated read-only `powerup.package` API. Remote registries, network downloads, side-by-side package versions, and guest package mutations remain outside Stage 11.
 - Added Stage 10 synchronous `powerup.file` UTF-8 text I/O with task-owned opaque handles, confined per-program virtual storage, read/write/append modes, seeking, directory/metadata operations, generation-checked atomic writes, capability/quota enforcement, lifecycle cleanup, and comprehensive security and end-to-end tests. No PBC changes; asynchronous and binary file I/O remain deferred.
 - Added cooperative guest async runtime with `async def`, `await`, `spawn`, and `cancel`, bounded task scheduling, suspension/resumption, failure propagation, cancellation, GC integration, host slicing, and V2 `AWAIT` bytecode support.
 - Added list and dictionary comprehensions with multiple clauses and filters, isolated scope, recursive targets, and existing bytecode/resource/GC integration.

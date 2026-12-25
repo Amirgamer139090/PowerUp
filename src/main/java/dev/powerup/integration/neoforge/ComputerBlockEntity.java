@@ -31,12 +31,15 @@ import dev.powerup.runtime.machine.ProgrammableMachineDeviceAdapter;
 import dev.powerup.runtime.robot.RobotComputerService;
 import dev.powerup.runtime.pbc.PbcModule;
 import dev.powerup.runtime.pbc.PbcVerificationProfile;
+import dev.powerup.runtime.pkg.PackageManager;
 import dev.powerup.runtime.storage.CheckpointStore;
 import dev.powerup.runtime.storage.ComputerFileSystem;
 import dev.powerup.runtime.storage.LoadedProgram;
 import dev.powerup.runtime.storage.ProgramRepository;
 import dev.powerup.runtime.storage.StorageException;
 import dev.powerup.runtime.storage.StorageIdentifier;
+import dev.powerup.runtime.vm.PackageModuleLoader;
+import dev.powerup.runtime.vm.StorageModuleLoader;
 import dev.powerup.runtime.vm.VmCheckpointProfile;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -80,6 +83,8 @@ public final class ComputerBlockEntity extends BlockEntity {
     private ComputerStorageBackend storage;
     private ProgramRepository programs;
     private ComputerFileSystem fileSystem;
+    private PackageManager packages;
+    private PackageModuleLoader packageModuleLoader;
     private ComputerShell shell;
     private SourceProgramManager sourcePrograms;
     private CheckpointStore checkpoints;
@@ -521,6 +526,14 @@ public final class ComputerBlockEntity extends BlockEntity {
         return fileSystem;
     }
 
+    public PackageManager packages() {
+        return packages;
+    }
+
+    public PackageModuleLoader packageModuleLoader() {
+        return packageModuleLoader;
+    }
+
     public List<String> programIds() {
         return programs.list("", null, 32).stream().map(metadata -> metadata.id().path()).toList();
     }
@@ -745,12 +758,14 @@ public final class ComputerBlockEntity extends BlockEntity {
         this.blueprintEditor = null;
         this.programs = new ProgramRepository(storage, PbcVerificationProfile.defaults());
         this.fileSystem = new ComputerFileSystem(storage, profile.toStorageProfile(), this.programs);
+        this.packages = new PackageManager(this.fileSystem);
+        this.packageModuleLoader = new PackageModuleLoader(new StorageModuleLoader(storage), this.packages);
         this.sourcePrograms = new SourceProgramManager(this.fileSystem, profile);
         this.checkpoints = new CheckpointStore(storage, profile.toStorageProfile());
         this.energy = existingEnergy == null ? newEnergyHandler(profile, 0) : existingEnergy;
         this.adapter = new ComputerDeviceAdapter(this);
         this.attachedMachines.clear();
-        this.runtime = new ComputerRuntime(deviceId, profile, adapter);
+        this.runtime = new ComputerRuntime(deviceId, profile, adapter, null, this.packageModuleLoader);
         this.lifecycle = new ComputerLifecycle(runtime);
         this.operatingSystem = new ComputerOperatingSystem(this.fileSystem, profile, this.runtime, this.lifecycle,
                 value -> this.osApplication = value);

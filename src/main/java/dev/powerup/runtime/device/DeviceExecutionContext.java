@@ -416,7 +416,8 @@ public final class DeviceExecutionContext {
 
     private static boolean isStorageTransfer(DeviceOperationDefinition operation) {
         return (operation.module().equals("powerup.storage") || operation.module().equals("powerup.file"))
-                && (operation.function().equals("read") || operation.function().equals("write"));
+                && (operation.function().equals("read") || operation.function().equals("write"))
+                || operation.module().equals("powerup.package");
     }
 
     private static DeviceOperationResult normalizeSecurityResult(DeviceOperationResult result) {

@@ -136,7 +136,10 @@ public final class DeviceApis {
                 op("powerup.file", "remove", Capability.STORAGE, List.of(DeviceValueType.STRING), DeviceValueType.NONE, 2, false, false),
                 op("powerup.file", "removeDirectory", Capability.STORAGE, List.of(DeviceValueType.STRING), DeviceValueType.NONE, 2, false, false),
                 op("powerup.file", "rename", Capability.STORAGE, List.of(DeviceValueType.STRING, DeviceValueType.STRING), DeviceValueType.NONE, 3, false, false),
-                op("powerup.file", "stat", Capability.STORAGE, List.of(DeviceValueType.STRING), DeviceValueType.DICT, 1, false, true));
+                op("powerup.file", "stat", Capability.STORAGE, List.of(DeviceValueType.STRING), DeviceValueType.DICT, 1, false, true),
+                op("powerup.package", "list", Capability.STORAGE, List.of(), DeviceValueType.LIST, 1, false, true),
+                op("powerup.package", "inspect", Capability.STORAGE, List.of(DeviceValueType.STRING), DeviceValueType.DICT, 1, false, true),
+                op("powerup.package", "verify", Capability.STORAGE, List.of(DeviceValueType.STRING), DeviceValueType.DICT, 1, false, true));
     }
 
     private static DeviceOperationDefinition op(String module, String function, Capability capability,

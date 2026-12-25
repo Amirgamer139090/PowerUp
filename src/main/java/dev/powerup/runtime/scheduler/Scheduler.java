@@ -2,6 +2,7 @@ package dev.powerup.runtime.scheduler;
 
 import dev.powerup.runtime.Value;
 import dev.powerup.runtime.pbc.PbcModule;
+import dev.powerup.runtime.vm.NativeRegistries;
 import dev.powerup.runtime.vm.VmCheckpointProfile;
 import dev.powerup.runtime.vm.VmCheckpointResult;
 import dev.powerup.runtime.vm.VmDiagnostic;
@@ -11,6 +12,7 @@ import dev.powerup.runtime.vm.VmExecutionSession;
 import dev.powerup.runtime.vm.VmExecutionSlice;
 import dev.powerup.runtime.vm.VmExecutionStatus;
 import dev.powerup.runtime.vm.VmOutput;
+import dev.powerup.runtime.vm.VmModuleLoader;
 import dev.powerup.runtime.vm.VmSessionCreationResult;
 import dev.powerup.runtime.vm.VirtualMachine;
 import java.util.ArrayList;
@@ -28,6 +30,7 @@ public final class Scheduler {
 
     private final SchedulerProfile profile;
     private final VmOutput output;
+    private final VmModuleLoader moduleLoader;
     private final LinkedHashMap<Long, Task> tasks = new LinkedHashMap<>();
     private final ArrayDeque<Long> readyQueue = new ArrayDeque<>();
     private long nextTaskId = 1;
@@ -49,8 +52,13 @@ public final class Scheduler {
     }
 
     public Scheduler(SchedulerProfile profile, VmOutput output) {
+        this(profile, output, null);
+    }
+
+    public Scheduler(SchedulerProfile profile, VmOutput output, VmModuleLoader moduleLoader) {
         this.profile = Objects.requireNonNull(profile, "profile");
         this.output = output;
+        this.moduleLoader = moduleLoader;
     }
 
     public TaskSnapshot register(PbcModule module, VmExecutionProfile vmProfile) {
@@ -83,7 +91,7 @@ public final class Scheduler {
         tasks.put(id, task);
         dev.powerup.runtime.vm.VmDeviceBridge bridge = bridgeFactory != null ? bridgeFactory.apply(id) : null;
         VmSessionCreationResult created = VirtualMachine.createSession(module, vmProfile, functionName, arguments,
-                bridge, output);
+                bridge, output, moduleLoader, NativeRegistries.createDefault());
         if (!created.isSuccess()) {
             task.status = TaskStatus.FAILED;
             task.diagnostics = created.diagnostics();
@@ -180,8 +188,10 @@ public final class Scheduler {
         }
         dev.powerup.runtime.vm.VmDeviceBridge bridge = bridgeFactory != null
                 ? bridgeFactory.apply(checkpoint.taskId()) : null;
-        VmSessionCreationResult restored = VirtualMachine.restoreSession(module, vmProfile,
-                checkpoint.vmCheckpoint(), checkpointProfile, bridge, output);
+        VmSessionCreationResult restored = moduleLoader == null
+                ? VirtualMachine.restoreSession(module, vmProfile, checkpoint.vmCheckpoint(), checkpointProfile, bridge, output)
+                : VirtualMachine.restoreSession(module, vmProfile, checkpoint.vmCheckpoint(), checkpointProfile, bridge, output,
+                        moduleLoader, NativeRegistries.createDefault());
         if (!restored.isSuccess()) {
             return SchedulerRestoreResult.failure(restored.diagnostics());
         }

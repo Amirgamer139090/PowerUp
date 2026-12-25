@@ -20,6 +20,7 @@ import dev.powerup.runtime.scheduler.TaskStatus;
 import dev.powerup.runtime.vm.VmCheckpointProfile;
 import dev.powerup.runtime.vm.VmExecutionProfile;
 import dev.powerup.runtime.vm.VmOutput;
+import dev.powerup.runtime.vm.VmModuleLoader;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -34,6 +35,7 @@ public final class ComputerRuntime {
     private final DeviceRegistry devices;
     private final DeviceBindingRegistry bindings;
     private final DeviceCheckpointManager checkpointManager;
+    private final VmModuleLoader moduleLoader;
     private final Map<Long, DeviceExecutionContext> contexts = new LinkedHashMap<>();
     private Scheduler scheduler;
     private ComputerProgramReference programReference;
@@ -52,20 +54,31 @@ public final class ComputerRuntime {
 
     public ComputerRuntime(DeviceId deviceId, ComputerHardwareProfile hardware, DeviceAdapter adapter,
                            VmOutput output) {
-        this(deviceId, (RuntimeHardwareProfile) hardware, adapter, output, hardware);
+        this(deviceId, (RuntimeHardwareProfile) hardware, adapter, output, hardware, null);
+    }
+
+    public ComputerRuntime(DeviceId deviceId, ComputerHardwareProfile hardware, DeviceAdapter adapter,
+                           VmOutput output, VmModuleLoader moduleLoader) {
+        this(deviceId, (RuntimeHardwareProfile) hardware, adapter, output, hardware, moduleLoader);
     }
 
     public ComputerRuntime(DeviceId deviceId, RuntimeHardwareProfile profile, DeviceAdapter adapter,
                            VmOutput output) {
-        this(deviceId, profile, adapter, output, null);
+        this(deviceId, profile, adapter, output, null, null);
+    }
+
+    public ComputerRuntime(DeviceId deviceId, RuntimeHardwareProfile profile, DeviceAdapter adapter,
+                           VmOutput output, VmModuleLoader moduleLoader) {
+        this(deviceId, profile, adapter, output, null, moduleLoader);
     }
 
     private ComputerRuntime(DeviceId deviceId, RuntimeHardwareProfile profile, DeviceAdapter adapter,
-                            VmOutput output, ComputerHardwareProfile hardware) {
+                            VmOutput output, ComputerHardwareProfile hardware, VmModuleLoader moduleLoader) {
         this.deviceId = Objects.requireNonNull(deviceId, "deviceId");
         this.profile = Objects.requireNonNull(profile, "profile");
         this.hardware = hardware;
         this.output = output;
+        this.moduleLoader = moduleLoader;
         Objects.requireNonNull(adapter, "adapter");
         if (!adapter.metadata().id().equals(deviceId)) {
             throw new IllegalArgumentException("Computer adapter identity does not match");
@@ -159,7 +172,7 @@ public final class ComputerRuntime {
             state = ComputerRuntimeState.STOPPED;
         }
         try {
-            Scheduler created = new Scheduler(profile.toSchedulerProfile(), this::writeOutput);
+            Scheduler created = new Scheduler(profile.toSchedulerProfile(), this::writeOutput, moduleLoader);
             String entrypoint = ComputerProgramReference.MODULE_ENTRYPOINT.equals(programReference.entrypoint())
                     ? null : programReference.entrypoint();
             java.util.List<dev.powerup.runtime.Value> arguments = entrypoint == null ? null : List.of();
@@ -318,7 +331,7 @@ public final class ComputerRuntime {
                     "Computer cannot restore a task in its current state", false)));
         }
         try {
-            Scheduler candidate = new Scheduler(profile.toSchedulerProfile(), this::writeOutput);
+            Scheduler candidate = new Scheduler(profile.toSchedulerProfile(), this::writeOutput, moduleLoader);
             DeviceRestoreResult restored = checkpointManager.restore(record, candidate, module, vmProfile,
                     checkpointProfile, programReference.programId(),
                     CapabilityProfile.of(profile.supportedCapabilities().toArray(Capability[]::new)), profile.toDeviceQuota());
