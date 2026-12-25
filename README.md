@@ -81,9 +81,11 @@ The in-game Blueprint editor provides visual node-based programming with validat
 ./gradlew build
 ./gradlew languageServer   # optional stdio LSP server
 ./gradlew powerupTools -PtoolArgs="version"
+./gradlew standaloneJar   # JDK-only standalone runtime and tools
+java -jar build/libs/powerup-0.1.0-alpha.1-standalone.jar run examples/standalone/hello.pu
 ```
 
-Requires Java 21 and produces `build/libs/powerup-0.1.0-alpha.1.jar`. The language server and developer CLI do not require Minecraft to be running; see [the tooling guide](docs/tooling/README.md) for capabilities and limits.
+Requires Java 21 and produces `build/libs/powerup-0.1.0-alpha.1.jar`. The language server, developer CLI, and standalone runtime do not require Minecraft to be running; see [the tooling guide](docs/tooling/README.md) and [the standalone guide](docs/standalone/README.md) for capabilities, security, and limits.
 
 ## Documentation
 
@@ -93,6 +95,7 @@ Requires Java 21 and produces `build/libs/powerup-0.1.0-alpha.1.jar`. The langua
 - [Runtime documentation](docs/runtime/README.md) — language, VM, scheduler, package management, storage, and device API contracts
 - [Package management guide](docs/runtime/packages.md) — package format, resolver, lockfiles, security, and limits
 - [Developer tools](docs/tooling/README.md) — LSP, DAP, CLI, resource limits, and editor integration
+- [Standalone runtime](docs/standalone/README.md) — JDK-only execution, host API, capabilities, CLI, and security
 - [Changelog](CHANGELOG.md) — alpha release notes
 
 ## Known limitations

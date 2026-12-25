@@ -23,7 +23,8 @@ public final class PbcVerifier {
     private static final long UINT32_MAX = 0xFFFFFFFFL;
     private static final int NO_FUNCTION = -1;
     private static final int MAX_VERIFICATION_CACHE_ENTRIES = 64;
-    private static final Map<VerificationCacheKey, PbcVerificationResult> VERIFICATION_CACHE = new HashMap<>();
+    private static final Map<VerificationCacheKey, PbcVerificationResult> VERIFICATION_CACHE =
+            new java.util.LinkedHashMap<>(16, 0.75f, true);
 
     private PbcVerifier() {
     }
@@ -66,7 +67,8 @@ public final class PbcVerifier {
         PbcVerificationResult result = new Verifier(module, profile).run();
         synchronized (VERIFICATION_CACHE) {
             if (VERIFICATION_CACHE.size() >= MAX_VERIFICATION_CACHE_ENTRIES) {
-                VERIFICATION_CACHE.clear();
+                VerificationCacheKey eldest = VERIFICATION_CACHE.keySet().iterator().next();
+                VERIFICATION_CACHE.remove(eldest);
             }
             VERIFICATION_CACHE.put(key, result);
         }

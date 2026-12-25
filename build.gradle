@@ -42,6 +42,17 @@ sourceSets.test {
     runtimeClasspath += sourceSets.main.output + configurations.runtimeClasspath
 }
 
+sourceSets {
+    standalone {
+        java {
+            srcDir 'src/main/java'
+            exclude 'dev/powerup/integration/**'
+            exclude 'dev/powerup/PowerUpMod.java'
+        }
+        resources.srcDir 'src/main/resources'
+    }
+}
+
 neoForge {
     // Specify the version of NeoForge to use.
     version = project.neo_version
@@ -214,8 +225,32 @@ tasks.register('powerupTools', JavaExec) {
     classpath = sourceSets.main.runtimeClasspath
     mainClass = 'dev.powerup.tooling.cli.PowerUpTools'
     if (project.hasProperty('toolArgs')) {
-        args = project.property('toolArgs').toString().split(' ')
+        args project.property('toolArgs').toString().split(' ')
     }
+}
+
+tasks.register('standaloneTools', JavaExec) {
+    group = 'development'
+    description = 'Runs the JDK-only standalone developer CLI without Minecraft or NeoForge.'
+    classpath = sourceSets.standalone.runtimeClasspath
+    mainClass = 'dev.powerup.tooling.cli.PowerUpTools'
+    if (project.hasProperty('toolArgs')) {
+        args project.property('toolArgs').toString().split(' ')
+    }
+}
+
+tasks.register('standaloneJar', Jar) {
+    group = 'build'
+    description = 'Builds the standalone runtime and developer-tools JAR without Minecraft integration.'
+    archiveClassifier = 'standalone'
+    from sourceSets.standalone.output
+    manifest {
+        attributes 'Main-Class': 'dev.powerup.tooling.cli.PowerUpTools'
+    }
+}
+
+tasks.named('assemble') {
+    dependsOn tasks.named('standaloneJar')
 }
 
 // IDEA no longer automatically downloads sources/javadoc jars for dependencies, so we need to explicitly enable the behavior.
