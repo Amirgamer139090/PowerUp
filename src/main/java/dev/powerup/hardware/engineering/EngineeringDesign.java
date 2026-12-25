@@ -80,7 +80,9 @@ public final class EngineeringDesign {
             throw new IllegalArgumentException("Invalid engineering interfaces");
         }
         this.performance = Objects.requireNonNull(builder.performance, "performance");
-        if (performance.kind() != EngineeringSupport.expectedPerformance(category)) {
+        if (performance.kind() != EngineeringSupport.expectedPerformance(category)
+                && !(category == HardwareCategory.PERIPHERAL
+                && performance.kind() == dev.powerup.hardware.HardwarePerformanceKind.PERIPHERAL_TYPED)) {
             throw new IllegalArgumentException("Engineering performance does not match its category");
         }
         this.compatibilityRequirements = EngineeringSupport.orderedSet(builder.compatibilityRequirements,

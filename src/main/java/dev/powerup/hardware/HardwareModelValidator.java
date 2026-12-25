@@ -26,9 +26,20 @@ public final class HardwareModelValidator {
             case PLATFORM -> HardwarePerformanceKind.PLATFORM;
             case PERIPHERAL -> HardwarePerformanceKind.PERIPHERAL;
         };
-        if (model.performance().kind() != expected) {
+        if (model.performance().kind() != expected && !(model.category() == HardwareCategory.PERIPHERAL
+                && model.performance().kind() == HardwarePerformanceKind.PERIPHERAL_TYPED)) {
             diagnostics.add(new HardwareDiagnostic("PERFORMANCE_TYPE_MISMATCH",
                     "Performance specification does not match the hardware category"));
+        }
+        if (model.performance().kind() == HardwarePerformanceKind.PERIPHERAL_TYPED
+                && !(model.performance() instanceof dev.powerup.hardware.peripheral.PeripheralPerformance)) {
+            diagnostics.add(new HardwareDiagnostic("PERIPHERAL_PERFORMANCE_TYPE_MISMATCH",
+                    "Typed peripheral performance must use the peripheral implementation"));
+        }
+        if (model.performance() instanceof dev.powerup.hardware.peripheral.PeripheralPerformance peripheral
+                && peripheral.category().subtype() != model.subtype()) {
+            diagnostics.add(new HardwareDiagnostic("PERIPHERAL_CATEGORY_MISMATCH",
+                    "Peripheral specification does not match the hardware subtype"));
         }
         if (model.interfaces().size() > 64) {
             diagnostics.add(new HardwareDiagnostic("TOO_MANY_INTERFACES", "A model may declare at most 64 interfaces"));

@@ -40,6 +40,7 @@ public record HardwareInterfaceSpec(Type type, ConnectorType connectorType, Prot
         M_2_CONNECTOR,
         SATA_CONNECTOR,
         DIMM_CONNECTOR,
+        USB_A,
         USB_C,
         RJ45,
         HDMI,

@@ -8,5 +8,6 @@ public enum HardwarePerformanceKind {
     COOLING,
     CONNECTIVITY,
     PERIPHERAL,
+    PERIPHERAL_TYPED,
     PLATFORM
 }

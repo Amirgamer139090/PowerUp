@@ -18,6 +18,7 @@ import dev.powerup.hardware.desktop.DesktopPostResult;
 import dev.powerup.hardware.desktop.DesktopSlotDefinition;
 import dev.powerup.hardware.desktop.DesktopSlotKey;
 import dev.powerup.hardware.desktop.DesktopValidationResult;
+import dev.powerup.hardware.peripheral.PeripheralFixtureModels;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -282,7 +283,9 @@ public final class DesktopServerRuntime {
     private static ServerDesktop create(MinecraftServer server) {
         HardwareModelRegistry models = ManufacturingServerRuntime.modelRegistry(server);
         DesktopFixtureModels.registerBuiltins(models);
+        PeripheralFixtureModels.registerBuiltins(models);
         DesktopPlatformCatalog platforms = DesktopPlatformCatalog.withBuiltins();
+        platforms.registerBuiltIn(PeripheralFixtureModels.platform());
         DesktopAssemblyValidator validator = new DesktopAssemblyValidator(models, platforms);
         DesktopAssemblyService service = new DesktopAssemblyService(validator);
         DesktopComputerStore store = new DesktopComputerStore();

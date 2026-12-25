@@ -291,6 +291,8 @@ public final class HardwareModelCodec {
                 HardwareCodecIO.writeOptionalDouble(output, value.pagesPerMinute());
                 output.writeInt(value.channels());
             }
+            case PERIPHERAL_TYPED -> PeripheralPerformanceCodec.write(output,
+                    (dev.powerup.hardware.peripheral.PeripheralPerformance) performance);
             case PLATFORM -> {
                 HardwarePlatformPerformance value = (HardwarePlatformPerformance) performance;
                 output.writeInt(value.expansionSlots());
@@ -323,6 +325,7 @@ public final class HardwareModelCodec {
             case PERIPHERAL -> new HardwarePeripheralPerformance(input.readInt(), input.readInt(),
                     HardwareCodecIO.readOptionalDouble(input), HardwareCodecIO.readOptionalDouble(input),
                     HardwareCodecIO.readOptionalDouble(input), HardwareCodecIO.readOptionalDouble(input), input.readInt());
+            case PERIPHERAL_TYPED -> PeripheralPerformanceCodec.read(input);
             case PLATFORM -> new HardwarePlatformPerformance(input.readInt(), input.readInt(), input.readInt(),
                     input.readLong(), input.readDouble());
         };

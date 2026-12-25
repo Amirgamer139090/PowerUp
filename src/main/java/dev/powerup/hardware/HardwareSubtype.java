@@ -34,7 +34,13 @@ public enum HardwareSubtype {
     MICROPHONE(HardwareCategory.PERIPHERAL),
     CAMERA(HardwareCategory.PERIPHERAL),
     SPEAKERS(HardwareCategory.PERIPHERAL),
-    PRINTER(HardwareCategory.PERIPHERAL);
+    PRINTER(HardwareCategory.PERIPHERAL),
+    HEADPHONES(HardwareCategory.PERIPHERAL),
+    EXTERNAL_STORAGE(HardwareCategory.PERIPHERAL),
+    GAME_CONTROLLER(HardwareCategory.PERIPHERAL),
+    USB_HUB(HardwareCategory.PERIPHERAL),
+    NETWORK_ADAPTER(HardwareCategory.PERIPHERAL),
+    OTHER_PERIPHERAL(HardwareCategory.PERIPHERAL);
 
     private final HardwareCategory category;
 
