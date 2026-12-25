@@ -37,6 +37,15 @@ public record HardwarePhysicalSpec(FormFactor formFactor, double widthMillimeter
         CASE_CHASSIS,
         LAPTOP_CHASSIS,
         SERVER_CHASSIS,
+        ATX,
+        MICRO_ATX,
+        MINI_ITX,
+        E_ATX,
+        RACK_MOUNT,
+        TOWER,
+        VESA,
+        LAPTOP_INTEGRATED,
+        SERVER_BACKPLANE,
         PERIPHERAL
     }
 
@@ -53,6 +62,12 @@ public record HardwarePhysicalSpec(FormFactor formFactor, double widthMillimeter
         BACKPLANE,
         USB,
         WIRELESS,
+        PCIE_X1,
+        PCIE_X4,
+        PCIE_X16,
+        RADIATOR_MOUNT,
+        FAN_MOUNT,
+        VESA_MOUNT,
         NONE
     }
 

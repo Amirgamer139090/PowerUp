@@ -48,6 +48,9 @@ public record HardwareInterfaceSpec(Type type, ConnectorType connectorType, Prot
         CPU_SOCKET,
         INTERNAL_BUS,
         BARREL,
+        WIRELESS,
+        GPIO_HEADER,
+        SERIAL_HEADER,
         NONE
     }
 
@@ -70,6 +73,12 @@ public record HardwareInterfaceSpec(Type type, ConnectorType connectorType, Prot
         I2C,
         SPI,
         UART,
+        WIFI,
+        BLUETOOTH,
+        GPIO,
+        SERIAL,
+        ANALOG_AUDIO,
+        DIGITAL_AUDIO,
         NONE
     }
 
