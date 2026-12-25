@@ -41,5 +41,6 @@
   "item.powerup.basic_sensor_module": "Basic Sensor Module",
   "item.powerup.advanced_sensor_module": "Advanced Sensor Module",
   "item.powerup.basic_wireless_module": "Basic Wireless Module",
-  "item.powerup.advanced_wireless_module": "Advanced Wireless Module"
+  "item.powerup.advanced_wireless_module": "Advanced Wireless Module",
+  "item.powerup.hardware_component": "Hardware Component (Example)"
 }
