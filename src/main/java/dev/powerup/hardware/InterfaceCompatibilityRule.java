@@ -139,8 +139,8 @@ public final class InterfaceCompatibilityRule implements HardwareCompatibilityRu
             required.addAll(second.requiredCapabilities());
             Candidate candidate = candidate(connection.id(), first.specification(), second.specification(), required,
                     first.lanes(), second.lanes(), first.requiredLanes(), second.requiredLanes(), instances, false);
-            applyBest(fromComponent.orElseThrow().instance(), toComponent.orElseThrow().instance(), List.of(candidate),
-                    assessment);
+            applyBest(fromComponent.orElseThrow().instance(), toComponent.orElseThrow().instance(),
+                    new ArrayList<>(List.of(candidate)), assessment);
         }
     }
 
