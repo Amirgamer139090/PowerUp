@@ -9,7 +9,10 @@ public enum DesktopValidationDimension {
     FIRMWARE_PLATFORM,
     CONFIGURATION,
     STRUCTURE,
-    POST;
+    POST,
+    THERMAL,
+    BATTERY,
+    GPIO;
 
     public static DesktopValidationDimension from(HardwareCompatibilityDimension dimension) {
         return switch (dimension) {

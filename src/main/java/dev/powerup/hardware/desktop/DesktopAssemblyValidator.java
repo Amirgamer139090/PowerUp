@@ -55,6 +55,41 @@ public final class DesktopAssemblyValidator {
     }
 
     public DesktopValidationResult validate(DesktopComputer computer) {
+        DesktopValidationResult result = validateDesktop(computer);
+        if (computer.platform().isEmpty()) {
+            return result;
+        }
+        dev.powerup.hardware.platform.PlatformFamily family = computer.platform().orElseThrow().family();
+        if (family != dev.powerup.hardware.platform.PlatformFamily.MICROCONTROLLER
+                && family != dev.powerup.hardware.platform.PlatformFamily.EMBEDDED) {
+            return result;
+        }
+        List<DesktopDiagnostic> diagnostics = result.diagnostics().stream()
+                .filter(diagnostic -> diagnostic.dimension() != DesktopValidationDimension.ELECTRICAL
+                        && !isNonSocketedIntegratedSocketDiagnostic(computer, diagnostic)).toList();
+        java.util.EnumMap<DesktopValidationDimension, DesktopValidationStatus> dimensions =
+                new java.util.EnumMap<>(result.dimensions());
+        dimensions.remove(DesktopValidationDimension.ELECTRICAL);
+        if (diagnostics.stream().noneMatch(diagnostic -> diagnostic.dimension() == DesktopValidationDimension.PHYSICAL)) {
+            dimensions.put(DesktopValidationDimension.PHYSICAL, DesktopValidationStatus.COMPATIBLE);
+        }
+        return DesktopValidationResult.of(diagnostics, result.negotiations(), dimensions);
+    }
+
+    private static boolean isNonSocketedIntegratedSocketDiagnostic(DesktopComputer computer, DesktopDiagnostic diagnostic) {
+        if (!diagnostic.code().equals("SOCKET_METADATA_MISSING")) {
+            return false;
+        }
+        if (diagnostic.componentId().isPresent()) {
+            return computer.findComponent(diagnostic.componentId().orElseThrow()).map(assignment ->
+                    assignment.component().role() == HardwareComponentRole.CONTROLLER
+                            || assignment.component().role() == HardwareComponentRole.MOTHERBOARD).orElse(false);
+        }
+        return diagnostic.slot().map(slot -> slot.type() == DesktopSlotType.INTEGRATED
+                || slot.type() == DesktopSlotType.MOTHERBOARD).orElse(false);
+    }
+
+    private DesktopValidationResult validateDesktop(DesktopComputer computer) {
         Objects.requireNonNull(computer, "computer");
         List<DesktopDiagnostic> diagnostics = new ArrayList<>();
         EnumMap<DesktopValidationDimension, DesktopValidationStatus> base = new EnumMap<>(DesktopValidationDimension.class);

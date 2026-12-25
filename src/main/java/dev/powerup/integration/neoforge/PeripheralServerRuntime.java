@@ -4,6 +4,12 @@ import dev.powerup.PowerUpMod;
 import dev.powerup.hardware.HardwareComponentInstance;
 import dev.powerup.hardware.HardwareModelRegistry;
 import dev.powerup.hardware.desktop.DesktopComputer;
+import dev.powerup.hardware.desktop.DesktopPlatformCatalog;
+import dev.powerup.hardware.platform.DevicePinKey;
+import dev.powerup.hardware.platform.DevicePlatformConnectionService;
+import dev.powerup.hardware.platform.DevicePlatformFixtureModels;
+import dev.powerup.hardware.platform.DevicePlatformService;
+import dev.powerup.hardware.platform.DevicePlatforms;
 import dev.powerup.hardware.peripheral.HostEndpoint;
 import dev.powerup.hardware.peripheral.HostPort;
 import dev.powerup.hardware.peripheral.PeripheralConnectionKind;
@@ -125,6 +131,38 @@ public final class PeripheralServerRuntime {
         }
     }
 
+    public static PeripheralConnectionState connectPin(MinecraftServer server, UUID computerId, String connectionId,
+                                                        DevicePinKey pin, HardwareComponentInstance device, String devicePortId,
+                                                        UUID requesterId) {
+        ServerPeripherals runtime = runtime(server);
+        synchronized (runtime) {
+            requireValid(runtime);
+            DesktopComputer desktop = desktop(server, computerId, requesterId);
+            HardwareComponentInstance owned = requireDeviceOwner(device, requesterId);
+            PeripheralConnectionState updated = runtime.deviceConnections.connectPin(runtime.store.state(), desktop, connectionId,
+                    pin, owned, devicePortId);
+            runtime.store.save(updated);
+            changed(runtime);
+            return updated;
+        }
+    }
+
+    public static PeripheralConnectionState replacePin(MinecraftServer server, UUID computerId, String connectionId,
+                                                        DevicePinKey pin, HardwareComponentInstance device, String devicePortId,
+                                                        UUID requesterId) {
+        ServerPeripherals runtime = runtime(server);
+        synchronized (runtime) {
+            requireValid(runtime);
+            DesktopComputer desktop = desktop(server, computerId, requesterId);
+            HardwareComponentInstance owned = requireDeviceOwner(device, requesterId);
+            PeripheralConnectionState updated = runtime.deviceConnections.replacePin(runtime.store.state(), desktop, connectionId,
+                    pin, owned, devicePortId);
+            runtime.store.save(updated);
+            changed(runtime);
+            return updated;
+        }
+    }
+
     public static PeripheralConnectionState disconnect(MinecraftServer server, UUID computerId, String connectionId,
                                                         UUID requesterId) {
         ServerPeripherals runtime = runtime(server);
@@ -177,6 +215,15 @@ public final class PeripheralServerRuntime {
                 .orElseThrow(() -> new PeripheralException("COMPUTER_NOT_FOUND", "The desktop computer does not exist"));
     }
 
+    private static HardwareComponentInstance requireDeviceOwner(HardwareComponentInstance device, UUID requesterId) {
+        Objects.requireNonNull(device, "device");
+        Objects.requireNonNull(requesterId, "requesterId");
+        if (device.owner().isPresent() && !device.owner().orElseThrow().equals(requesterId)) {
+            throw new PeripheralException("PERIPHERAL_OWNERSHIP_MISMATCH", "The peripheral belongs to a different player");
+        }
+        return device.owner().isEmpty() ? device.withOwner(requesterId) : device;
+    }
+
     private static void requirePeripheralOwner(PeripheralConnectionState state, UUID peripheralId, UUID requesterId) {
         HardwareComponentInstance instance = state.peripheral(peripheralId)
                 .orElseThrow(() -> new PeripheralException("PERIPHERAL_NOT_REGISTERED", "The peripheral is not registered"));
@@ -195,13 +242,19 @@ public final class PeripheralServerRuntime {
     private static ServerPeripherals create(MinecraftServer server) {
         HardwareModelRegistry models = ManufacturingServerRuntime.modelRegistry(server);
         PeripheralFixtureModels.registerBuiltins(models);
+        DevicePlatformFixtureModels.registerBuiltins(models);
         PeripheralConnectionService service = new PeripheralConnectionService(models);
+        DesktopPlatformCatalog platforms = DesktopPlatformCatalog.withBuiltins();
+        platforms.registerBuiltIn(PeripheralFixtureModels.platform());
+        DevicePlatforms.registerBuiltins(platforms);
+        DevicePlatformConnectionService deviceConnections = new DevicePlatformConnectionService(
+                new DevicePlatformService(models, platforms), service);
         PeripheralConnectionStore store = new PeripheralConnectionStore();
         PeripheralSavedData savedData = server.overworld().getDataStorage().computeIfAbsent(PeripheralSavedData.type());
         if (savedData == null) {
             savedData = PeripheralSavedData.invalid();
         }
-        ServerPeripherals runtime = new ServerPeripherals(service, store, savedData);
+        ServerPeripherals runtime = new ServerPeripherals(service, deviceConnections, store, savedData);
         runtime.valid = savedData.applyTo(store, models);
         if (runtime.valid) {
             changed(runtime);
@@ -237,13 +290,15 @@ public final class PeripheralServerRuntime {
 
     private static final class ServerPeripherals {
         private final PeripheralConnectionService service;
+        private final DevicePlatformConnectionService deviceConnections;
         private final PeripheralConnectionStore store;
         private final PeripheralSavedData savedData;
         private boolean valid = true;
 
-        private ServerPeripherals(PeripheralConnectionService service, PeripheralConnectionStore store,
-                                  PeripheralSavedData savedData) {
+        private ServerPeripherals(PeripheralConnectionService service, DevicePlatformConnectionService deviceConnections,
+                                  PeripheralConnectionStore store, PeripheralSavedData savedData) {
             this.service = service;
+            this.deviceConnections = deviceConnections;
             this.store = store;
             this.savedData = savedData;
         }

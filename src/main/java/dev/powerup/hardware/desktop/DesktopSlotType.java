@@ -8,5 +8,17 @@ public enum DesktopSlotType {
     STORAGE,
     EXPANSION,
     PSU,
-    COOLING
+    COOLING,
+    INTEGRATED,
+    BATTERY,
+    DISPLAY,
+    INPUT,
+    GPU,
+    GPIO,
+    SERIAL,
+    NETWORK,
+    FAN,
+    RACK,
+    BACKPLANE,
+    CHARGER
 }

@@ -4,8 +4,6 @@ import dev.powerup.PowerUpMod;
 import dev.powerup.hardware.HardwareComponentInstance;
 import dev.powerup.hardware.HardwareComponentPortRef;
 import dev.powerup.hardware.HardwareModelRegistry;
-import dev.powerup.hardware.desktop.DesktopAssemblyService;
-import dev.powerup.hardware.desktop.DesktopAssemblyValidator;
 import dev.powerup.hardware.desktop.DesktopComponentAssignment;
 import dev.powerup.hardware.desktop.DesktopComputer;
 import dev.powerup.hardware.desktop.DesktopComputerStore;
@@ -19,6 +17,9 @@ import dev.powerup.hardware.desktop.DesktopSlotDefinition;
 import dev.powerup.hardware.desktop.DesktopSlotKey;
 import dev.powerup.hardware.desktop.DesktopValidationResult;
 import dev.powerup.hardware.peripheral.PeripheralFixtureModels;
+import dev.powerup.hardware.platform.DevicePlatformFixtureModels;
+import dev.powerup.hardware.platform.DevicePlatformService;
+import dev.powerup.hardware.platform.DevicePlatforms;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -284,10 +285,11 @@ public final class DesktopServerRuntime {
         HardwareModelRegistry models = ManufacturingServerRuntime.modelRegistry(server);
         DesktopFixtureModels.registerBuiltins(models);
         PeripheralFixtureModels.registerBuiltins(models);
+        DevicePlatformFixtureModels.registerBuiltins(models);
         DesktopPlatformCatalog platforms = DesktopPlatformCatalog.withBuiltins();
         platforms.registerBuiltIn(PeripheralFixtureModels.platform());
-        DesktopAssemblyValidator validator = new DesktopAssemblyValidator(models, platforms);
-        DesktopAssemblyService service = new DesktopAssemblyService(validator);
+        DevicePlatforms.registerBuiltins(platforms);
+        DevicePlatformService service = new DevicePlatformService(models, platforms);
         DesktopComputerStore store = new DesktopComputerStore();
         DesktopSavedData savedData = server.overworld().getDataStorage().computeIfAbsent(DesktopSavedData.type());
         if (savedData == null) {
@@ -311,7 +313,7 @@ public final class DesktopServerRuntime {
         if (!runtime.valid) {
             return;
         }
-        runtime.savedData.updateFrom(runtime.store);
+        runtime.savedData.updateFrom(runtime.store, runtime.platforms);
         runtime.valid = runtime.savedData.isValid();
     }
 
@@ -328,7 +330,7 @@ public final class DesktopServerRuntime {
     }
 
     private static final class ServerDesktop {
-        private final DesktopAssemblyService service;
+        private final DevicePlatformService service;
         private final DesktopComputerStore store;
         @SuppressWarnings("unused")
         private final HardwareModelRegistry models;
@@ -337,7 +339,7 @@ public final class DesktopServerRuntime {
         private final DesktopSavedData savedData;
         private boolean valid = true;
 
-        private ServerDesktop(DesktopAssemblyService service, DesktopComputerStore store, HardwareModelRegistry models,
+        private ServerDesktop(DevicePlatformService service, DesktopComputerStore store, HardwareModelRegistry models,
                               DesktopPlatformCatalog platforms, DesktopSavedData savedData) {
             this.service = service;
             this.store = store;

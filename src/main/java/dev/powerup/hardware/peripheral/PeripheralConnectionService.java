@@ -13,6 +13,8 @@ import dev.powerup.hardware.HardwarePortProfile;
 import dev.powerup.hardware.HardwareProtocolCompatibility;
 import dev.powerup.hardware.desktop.DesktopComponentAssignment;
 import dev.powerup.hardware.desktop.DesktopComputer;
+import dev.powerup.hardware.platform.DevicePlatformHostPorts;
+import dev.powerup.hardware.platform.PlatformFamily;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.EnumSet;
@@ -67,11 +69,11 @@ public final class PeripheralConnectionService {
     }
 
     public List<HostPort> hostPorts(DesktopComputer desktop) {
-        return DesktopHostPorts.fromDesktop(desktop);
+        return DevicePlatformHostPorts.fromPlatform(desktop);
     }
 
     public List<HostPort> hostPorts(DesktopComputer desktop, Map<UUID, HostCapabilities> capabilities) {
-        return DesktopHostPorts.fromDesktop(desktop, capabilities);
+        return DevicePlatformHostPorts.fromPlatform(desktop, capabilities);
     }
 
     public List<PeripheralEndpoint> endpoints(PeripheralConnectionState state, UUID peripheralInstanceId) {
@@ -301,7 +303,7 @@ public final class PeripheralConnectionService {
                     "The host endpoint belongs to a different desktop", peripheral, host, List.of());
             return evaluation.result();
         }
-        HostPort hostPort = DesktopHostPorts.fromDesktop(desktop, explicitCapabilities).stream()
+        HostPort hostPort = DevicePlatformHostPorts.fromPlatform(desktop, explicitCapabilities).stream()
                 .filter(port -> port.endpoint().equals(hostEndpoint)).findFirst().orElse(null);
         if (hostPort == null) {
             evaluation.hostUnavailable(HardwareCompatibilityDimension.CONFIGURATION, "HOST_CAPABILITY_UNAVAILABLE",
@@ -332,7 +334,7 @@ public final class PeripheralConnectionService {
         evaluateAudio(evaluation, peripheralModel, hostInterface, hostPort.capabilities(), peripheral, host);
         evaluateWebcam(evaluation, peripheralModel, hostInterface, hostPort.capabilities(), peripheral, host);
         evaluatePower(evaluation, peripheralModel, peripheralInterface, hostInterface, peripheral, host,
-                availablePowerOverride.isPresent() ? availablePowerOverride : DesktopHostPorts.availablePowerWatts(desktop));
+                availablePowerOverride.isPresent() ? availablePowerOverride : availablePowerWatts(desktop));
         return evaluation.result();
     }
 
@@ -422,8 +424,10 @@ public final class PeripheralConnectionService {
         boolean compatible;
         if (first == HardwareInterfaceSpec.Direction.BIDIRECTIONAL || second == HardwareInterfaceSpec.Direction.BIDIRECTIONAL) {
             compatible = true;
-        } else if (peripheral.type() == HardwareInterfaceSpec.Type.DISPLAY
-                || peripheral.type() == HardwareInterfaceSpec.Type.AUDIO) {
+        } else if (switch (peripheral.type()) {
+            case DISPLAY, AUDIO, GPIO, UART, I2C, SPI, CAN, ADC, PWM -> true;
+            default -> false;
+        }) {
             compatible = first != second;
         } else {
             compatible = first == second;
@@ -672,7 +676,9 @@ public final class PeripheralConnectionService {
             case DISPLAY -> HardwareInterfaceSpec.Capability.VIDEO;
             case AUDIO -> HardwareInterfaceSpec.Capability.AUDIO;
             case ETHERNET, WIRELESS -> HardwareInterfaceSpec.Capability.NETWORK;
-            case USB -> HardwareInterfaceSpec.Capability.DATA;
+            case USB, UART, I2C, SPI, CAN -> HardwareInterfaceSpec.Capability.DATA;
+            case GPIO, ADC -> HardwareInterfaceSpec.Capability.DATA;
+            case PWM -> HardwareInterfaceSpec.Capability.CONTROL;
             default -> null;
         };
     }
@@ -699,10 +705,21 @@ public final class PeripheralConnectionService {
         }
     }
 
+    private static OptionalDouble availablePowerWatts(DesktopComputer desktop) {
+        if (desktop.platform().isPresent()) {
+            var platform = desktop.platform().orElseThrow();
+            if ((platform.family() == PlatformFamily.MICROCONTROLLER || platform.family() == PlatformFamily.EMBEDDED)
+                    && platform.power().maximumInputWatts().isPresent()) {
+                return platform.power().maximumInputWatts();
+            }
+        }
+        return DesktopHostPorts.availablePowerWatts(desktop);
+    }
+
     private void validateTopology(PeripheralConnectionState state, DesktopComputer desktop,
                                   Map<UUID, HostCapabilities> capabilities) {
         Map<HostEndpoint, Integer> hostUse = new HashMap<>();
-        List<HostPort> hostPorts = DesktopHostPorts.fromDesktop(desktop, capabilities);
+        List<HostPort> hostPorts = DevicePlatformHostPorts.fromPlatform(desktop, capabilities);
         BigDecimal totalDemand = BigDecimal.ZERO;
         boolean hasKnownDemand = false;
         for (DesktopComponentAssignment assignment : desktop.components()) {
@@ -745,7 +762,7 @@ public final class PeripheralConnectionService {
                 }
             }
         }
-        OptionalDouble available = DesktopHostPorts.availablePowerWatts(desktop);
+        OptionalDouble available = availablePowerWatts(desktop);
         if (available.isPresent() && hasKnownDemand
                 && totalDemand.compareTo(BigDecimal.valueOf(available.getAsDouble())) > 0) {
             throw new PeripheralException("INSUFFICIENT_TOTAL_POWER",

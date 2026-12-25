@@ -31,6 +31,13 @@ public record HardwareInterfaceSpec(Type type, ConnectorType connectorType, Prot
         DISPLAY,
         INTERNAL_CONTROLLER,
         WIRELESS,
+        GPIO,
+        UART,
+        I2C,
+        SPI,
+        CAN,
+        ADC,
+        PWM,
         POWER,
         NONE
     }
@@ -52,6 +59,12 @@ public record HardwareInterfaceSpec(Type type, ConnectorType connectorType, Prot
         WIRELESS,
         GPIO_HEADER,
         SERIAL_HEADER,
+        UART_HEADER,
+        I2C_HEADER,
+        SPI_HEADER,
+        CAN_HEADER,
+        ADC_PIN,
+        PWM_PIN,
         NONE
     }
 
@@ -78,6 +91,9 @@ public record HardwareInterfaceSpec(Type type, ConnectorType connectorType, Prot
         BLUETOOTH,
         GPIO,
         SERIAL,
+        CAN,
+        ADC,
+        PWM,
         ANALOG_AUDIO,
         DIGITAL_AUDIO,
         NONE

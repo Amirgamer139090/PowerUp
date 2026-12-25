@@ -2,21 +2,26 @@ package dev.powerup.hardware.desktop;
 
 import dev.powerup.hardware.HardwareComponentPortRef;
 import java.util.ArrayList;
+import java.util.function.Function;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
 public final class DesktopPostService {
-    private final DesktopAssemblyValidator validator;
+    private final Function<DesktopComputer, DesktopValidationResult> validator;
 
     public DesktopPostService(DesktopAssemblyValidator validator) {
+        this(Objects.requireNonNull(validator, "validator")::validate);
+    }
+
+    public DesktopPostService(Function<DesktopComputer, DesktopValidationResult> validator) {
         this.validator = Objects.requireNonNull(validator, "validator");
     }
 
     public DesktopPostResult assess(DesktopComputer computer) {
         Objects.requireNonNull(computer, "computer");
-        DesktopValidationResult validation = validator.validate(computer);
+        DesktopValidationResult validation = validator.apply(computer);
         List<DesktopDiagnostic> diagnostics = new ArrayList<>(validation.diagnostics());
         DesktopReadinessState state = state(validation);
         if (computer.platform().isPresent()) {
@@ -82,6 +87,11 @@ public final class DesktopPostService {
     }
 
     private void assessPower(DesktopComputer computer, List<DesktopDiagnostic> diagnostics) {
+        if (computer.platform().isPresent() && (computer.platform().orElseThrow().family()
+                == dev.powerup.hardware.platform.PlatformFamily.MICROCONTROLLER
+                || computer.platform().orElseThrow().family() == dev.powerup.hardware.platform.PlatformFamily.EMBEDDED)) {
+            return;
+        }
         boolean powered = computer.powerConnections().stream().anyMatch(connection -> {
             Optional<DesktopComponentAssignment> source = computer.findComponent(connection.from().componentId());
             return source.isPresent() && (source.orElseThrow().component().role() == dev.powerup.hardware.HardwareComponentRole.PSU

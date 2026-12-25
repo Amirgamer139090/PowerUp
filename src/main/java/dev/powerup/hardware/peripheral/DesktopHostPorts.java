@@ -27,7 +27,14 @@ public final class DesktopHostPorts {
             dev.powerup.hardware.HardwareInterfaceSpec.Type.DISPLAY,
             dev.powerup.hardware.HardwareInterfaceSpec.Type.AUDIO,
             dev.powerup.hardware.HardwareInterfaceSpec.Type.ETHERNET,
-            dev.powerup.hardware.HardwareInterfaceSpec.Type.WIRELESS);
+            dev.powerup.hardware.HardwareInterfaceSpec.Type.WIRELESS,
+            dev.powerup.hardware.HardwareInterfaceSpec.Type.GPIO,
+            dev.powerup.hardware.HardwareInterfaceSpec.Type.UART,
+            dev.powerup.hardware.HardwareInterfaceSpec.Type.I2C,
+            dev.powerup.hardware.HardwareInterfaceSpec.Type.SPI,
+            dev.powerup.hardware.HardwareInterfaceSpec.Type.CAN,
+            dev.powerup.hardware.HardwareInterfaceSpec.Type.ADC,
+            dev.powerup.hardware.HardwareInterfaceSpec.Type.PWM);
 
     private DesktopHostPorts() {
     }
