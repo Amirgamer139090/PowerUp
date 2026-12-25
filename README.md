@@ -36,6 +36,7 @@ Verify the download with its SHA-256 checksum if you want to be sure the file is
 - **Developer tooling** — a JDK-only LSP server with diagnostics and resolver-backed language services, a debugger adapter for the existing VM, and static developer CLI commands. See [the tooling guide](docs/tooling/README.md).
 - **Standalone and validation tooling** — a JDK-only standalone runtime with bounded capabilities and resource limits, plus Stage 15 correctness, security, stress, cross-host, and benchmark evidence. See [the standalone guide](docs/standalone/README.md) and [the final validation report](docs/stage15-final-validation.md).
 - **Ultimate Computer System hardware foundation and compatibility** — immutable data-driven hardware models, typed component specifications, UUID component instances with independent custom names, versioned persistence, and deterministic physical/electrical/interface/firmware configuration validation. See [the hardware foundation guide](docs/hardware-foundation.md) and [the compatibility guide](docs/hardware-compatibility.md).
+- **Ultimate Computer System manufacturing and custom engineering** — validated manufacturing definitions, resource-aware jobs, constrained player designs, technology profiles, deterministic feasibility diagnostics, cost estimates, custom model registration, and persistent Stage 3 integration. See [the manufacturing guide](docs/hardware-manufacturing.md) and [the custom engineering guide](docs/custom-engineering.md).
 
 ## First-time survival progression
 
@@ -102,6 +103,7 @@ Requires Java 21 and produces `build/libs/powerup-0.1.0-alpha.1.jar`. The langua
 - [Ultimate Computer System hardware foundation](docs/hardware-foundation.md) — model/instance architecture, typed specifications, registry, persistence, and Stage 1 limits
 - [Hardware compatibility engine](docs/hardware-compatibility.md) — pairwise and whole-configuration physical, electrical, interface, firmware, and structural validation
 - [Standard manufacturing system](docs/hardware-manufacturing.md) — validated manufacturing catalog, resource-aware jobs, unique named component instances, NeoForge server integration, and recovery guarantees
+- [Custom engineering system](docs/custom-engineering.md) — constrained designs, technology profiles, validation diagnostics, cost estimates, registration, persistence, and recovery
 - [Changelog](CHANGELOG.md) — alpha release notes
 
 ## Known limitations

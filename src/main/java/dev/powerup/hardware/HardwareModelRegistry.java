@@ -8,8 +8,8 @@ import java.util.TreeMap;
 import java.util.stream.Collectors;
 
 public final class HardwareModelRegistry {
-    private static final int MAX_MODELS = 256;
-    private static final int MAX_REVISIONS_PER_MODEL = 32;
+    public static final int MAX_MODELS = 256;
+    public static final int MAX_REVISIONS_PER_MODEL = 32;
     private static final Comparator<HardwareModelKey> KEY_ORDER = Comparator
             .comparing(HardwareModelKey::modelId).thenComparingInt(HardwareModelKey::revision);
 

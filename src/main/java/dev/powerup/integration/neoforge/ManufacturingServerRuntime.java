@@ -2,6 +2,7 @@ package dev.powerup.integration.neoforge;
 
 import dev.powerup.PowerUpMod;
 import dev.powerup.hardware.HardwareComponentInstance;
+import dev.powerup.hardware.HardwareModelRegistry;
 import dev.powerup.hardware.manufacturing.ManufacturingCatalog;
 import dev.powerup.hardware.manufacturing.ManufacturingDefinition;
 import dev.powerup.hardware.manufacturing.ManufacturingJob;
@@ -221,6 +222,14 @@ public final class ManufacturingServerRuntime {
     public static ItemStack manufactureNow(ServerPlayer player, UUID jobId, String definitionId, int revision,
                                             String requestedName) {
         return manufactureNow(player.level().getServer(), jobId, definitionId, revision, player.getUUID(), requestedName);
+    }
+
+    public static HardwareModelRegistry modelRegistry(MinecraftServer server) {
+        return runtime(server).service.catalog().modelRegistry();
+    }
+
+    public static ManufacturingCatalog manufacturingCatalog(MinecraftServer server) {
+        return runtime(server).service.catalog();
     }
 
     public static boolean isPersistenceValid(MinecraftServer server) {
