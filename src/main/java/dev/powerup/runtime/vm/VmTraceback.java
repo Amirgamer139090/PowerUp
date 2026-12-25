@@ -17,13 +17,20 @@ import java.util.Optional;
  * and host objects are never included.</p>
  *
  * <p>An exception context (for example from {@code raise ... from ...} style chaining) is retained
- * as a nested traceback. Context trace frames are only available when the context exception was
- * the most recently dispatched exception; otherwise the nested traceback carries type and message
- * without frames, which is an explicit limitation rather than fabricated locations.</p>
+ * as a nested traceback. Each dispatched exception has an independent bounded frame snapshot, so
+ * finally re-dispatch does not overwrite earlier raise locations. Depth, snapshot count, total
+ * frames, and identity cycles are bounded; entries beyond those limits use safe type/message or
+ * offset-only fallback information rather than fabricated locations.</p>
  */
 public final class VmTraceback {
     /** Maximum number of frames retained in one traceback. */
     public static final int MAX_FRAMES = 64;
+    /** Maximum number of nested context/cause tracebacks. */
+    public static final int MAX_CONTEXT_DEPTH = 8;
+    /** Maximum number of per-exception frame snapshots retained by one execution context. */
+    public static final int MAX_TRACKED_EXCEPTIONS = 64;
+    /** Maximum total frames retained across all per-exception snapshots. */
+    public static final int MAX_TOTAL_FRAMES = 4096;
 
     private final String exceptionType;
     private final String message;

@@ -66,7 +66,7 @@ final class VmExecutionContext {
     private final Map<VmModuleView, Optional<dev.powerup.runtime.pbc.SourceMap>> sourceMaps =
             new IdentityHashMap<>();
     private List<VmTraceFrame> dispatchFrames = List.of();
-    private GuestExceptionValue dispatchTracked;
+    private final Map<GuestExceptionValue, List<VmTraceFrame>> exceptionFrames = new LinkedHashMap<>();
     private final Map<Integer, Integer> activeCalls = new HashMap<>();
     private final Map<String, VmBuiltin> builtinCache = new LinkedHashMap<>();
     private VmCaptureEnvironment moduleEnvironment;
@@ -1081,11 +1081,13 @@ final class VmExecutionContext {
 
     void dispatchException(GuestExceptionValue exception, VmExceptionOrigin origin) {
         exceptionTransition = true;
-        if (exception != dispatchTracked) {
-            // Capture only the first dispatch of an exception so finally re-dispatch keeps the
-            // original raise-site frames instead of overwriting them with cleanup locations.
+        if (!exceptionFrames.containsKey(exception)) {
+            // Capture only the first dispatch of each exception object. Finally re-dispatch and
+            // context chaining therefore retain independent original raise-site snapshots.
             dispatchFrames = captureTraceFrames();
-            dispatchTracked = exception;
+            trackExceptionFrames(exception, dispatchFrames);
+        } else {
+            dispatchFrames = exceptionFrames.get(exception);
         }
         VmFrame frame = callStack.peek();
         while (frame != null) {
@@ -1170,7 +1172,6 @@ final class VmExecutionContext {
         frame.stack().push(exception);
         frame.ip(frame.function().indexAtOffset(region.record().handlerOffset()));
         exceptionTransition = true;
-        dispatchTracked = null;
     }
 
     private void enterFinally(VmFrame frame, VmExceptionRegion region, VmExceptionRegion.Pending pending,
@@ -1228,6 +1229,31 @@ final class VmExecutionContext {
 
     List<VmTask> debugTasks() {
         return asyncRuntime.tasks();
+    }
+
+    List<VmModuleView> debugModules() {
+        List<VmModuleView> result = new ArrayList<>();
+        result.add(moduleView);
+        moduleStates.values().stream()
+                .map(VmModuleState::view)
+                .filter(view -> view != moduleView)
+                .sorted((left, right) -> {
+                    int byName = left.moduleName().compareTo(right.moduleName());
+                    if (byName != 0) {
+                        return byName;
+                    }
+                    int bySize = Long.compare(left.module().fileSize(), right.module().fileSize());
+                    if (bySize != 0) {
+                        return bySize;
+                    }
+                    return Long.compare(left.module().instructionCount(), right.module().instructionCount());
+                })
+                .forEach(result::add);
+        return List.copyOf(result);
+    }
+
+    boolean debugHasModuleLoader() {
+        return moduleLoader != null;
     }
 
     List<VmFrame> debugCallStack() {
@@ -1454,17 +1480,42 @@ final class VmExecutionContext {
                 buildTraceback(exception, signal.frames(), 0));
     }
 
+    private void trackExceptionFrames(GuestExceptionValue exception, List<VmTraceFrame> frames) {
+        if (exceptionFrames.size() >= VmTraceback.MAX_TRACKED_EXCEPTIONS) {
+            return;
+        }
+        int totalFrames = 0;
+        for (List<VmTraceFrame> tracked : exceptionFrames.values()) {
+            totalFrames += tracked.size();
+        }
+        if (totalFrames + frames.size() > VmTraceback.MAX_TOTAL_FRAMES) {
+            return;
+        }
+        exceptionFrames.put(exception, List.copyOf(frames));
+    }
+
+    VmTraceback buildTraceback(GuestExceptionValue exception, List<VmTraceFrame> frames,
+                               int depth) {
+        return buildTraceback(exception, frames, depth,
+                java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>()));
+    }
+
     private VmTraceback buildTraceback(GuestExceptionValue exception, List<VmTraceFrame> frames,
-                                       int depth) {
+                                       int depth, Set<GuestExceptionValue> visiting) {
         String message = exception.message().isBlank() ? exception.type().languageName()
                 : exception.message();
-        VmTraceback context = null;
-        if (depth < 8 && exception.context().isPresent()) {
-            // Context frames are only retained for the most recently dispatched exception; nested
-            // context tracebacks otherwise carry type and message without fabricated locations.
-            context = buildTraceback(exception.context().orElseThrow(), List.of(), depth + 1);
+        if (depth >= VmTraceback.MAX_CONTEXT_DEPTH || !visiting.add(exception)) {
+            // Depth and identity-cycle guards keep malformed or cyclic context chains bounded.
+            return new VmTraceback(exception.type().languageName(), message, List.of(), null);
         }
-        return new VmTraceback(exception.type().languageName(), message, frames, context);
+        List<VmTraceFrame> actualFrames = exceptionFrames.getOrDefault(exception, frames);
+        VmTraceback context = null;
+        if (exception.context().isPresent()) {
+            context = buildTraceback(exception.context().orElseThrow(), List.of(), depth + 1,
+                    visiting);
+        }
+        visiting.remove(exception);
+        return new VmTraceback(exception.type().languageName(), message, actualFrames, context);
     }
 
     private Value constant(VmFrame frame, int index) {
@@ -3724,6 +3775,10 @@ final class VmExecutionContext {
         java.util.Arrays.fill(constants, null);
         java.util.Arrays.fill(constantLoaded, false);
         builtinCache.clear();
+        exceptionFrames.clear();
+        dispatchFrames = List.of();
+        moduleStates.clear();
+        sourceMaps.clear();
     }
 
     private void collectRoots(ManagedHeap.ReferenceSink sink) {

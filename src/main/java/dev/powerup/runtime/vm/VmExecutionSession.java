@@ -10,6 +10,7 @@ import java.util.Optional;
 public final class VmExecutionSession {
     private final VmExecutionContext context;
     private VmExecutionResult terminalResult;
+    private VmDebugger debugger;
 
     VmExecutionSession(VmExecutionContext context) {
         this.context = Objects.requireNonNull(context, "context");
@@ -17,6 +18,10 @@ public final class VmExecutionSession {
 
     VmExecutionContext context() {
         return context;
+    }
+
+    void debugger(VmDebugger debugger) {
+        this.debugger = debugger;
     }
 
     public VmExecutionSlice runSlice(int maxInstructions) {
@@ -69,5 +74,10 @@ public final class VmExecutionSession {
 
     public void release() {
         context.release();
+        VmDebugger attached = debugger;
+        if (attached != null) {
+            attached.detach();
+            debugger = null;
+        }
     }
 }

@@ -1,39 +1,37 @@
 package dev.powerup.runtime.vm;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
 
 /**
- * A host-authorized breakpoint resolved by source/module and line.
+ * A host-authorized breakpoint resolved by module and line.
  *
- * <p>Resolution policy: the breakpoint is resolved against the session root module source map.
- * Every function entry whose source span covers the requested line contributes its instruction
- * offsets, so multiple executable instructions on one line all stop, and lines with no executable
- * instructions resolve to an empty set. When the module has no source map, or the requested module
- * is not the session root module (imported modules are not supported for breakpoints yet), the
- * breakpoint is reported as unresolved instead of being silently ignored.</p>
+ * <p>Resolution is module-view aware: function ids and bytecode offsets are only meaningful within
+ * one module, so matching never collapses identical function ids or offsets from different modules.
+ * The debugger refreshes this object as imported modules are loaded. The legacy
+ * {@link #resolvedOffsets()} view exposes the primary module's offsets for compatibility, while
+ * {@link #resolvedInstructionCount()} counts all resolved module targets.</p>
  */
 public final class VmBreakpoint {
     private final long id;
     private final String moduleName;
     private final int line;
-    private final boolean resolutionSupported;
-    private final Map<Integer, List<Long>> resolvedOffsets;
+    private boolean resolutionSupported;
+    private Map<VmModuleView, Map<Integer, List<Long>>> resolvedByModule = Map.of();
+    private Map<Integer, List<Long>> resolvedOffsets = Map.of();
 
-    VmBreakpoint(long id, String moduleName, int line, boolean resolutionSupported,
-                 Map<Integer, List<Long>> resolvedOffsets) {
+    VmBreakpoint(long id, String moduleName, int line) {
         this.id = id;
         this.moduleName = Objects.requireNonNull(moduleName, "moduleName");
         if (line < 1) {
             throw new IllegalArgumentException("line must be positive");
         }
         this.line = line;
-        this.resolutionSupported = resolutionSupported;
-        TreeMap<Integer, List<Long>> copy = new TreeMap<>();
-        resolvedOffsets.forEach((functionId, offsets) -> copy.put(functionId, List.copyOf(offsets)));
-        this.resolvedOffsets = Map.copyOf(copy);
     }
 
     public long id() {
@@ -53,21 +51,54 @@ public final class VmBreakpoint {
         return resolutionSupported;
     }
 
-    /** Function id to resolved bytecode offsets, in ascending order. */
+    /** Primary module function id to resolved bytecode offsets, in ascending order. */
     public Map<Integer, List<Long>> resolvedOffsets() {
         return resolvedOffsets;
     }
 
+    /** Module names with at least one resolved instruction, in deterministic order. */
+    public List<String> resolvedModuleNames() {
+        List<String> result = new ArrayList<>();
+        for (Map.Entry<VmModuleView, Map<Integer, List<Long>>> entry : resolvedByModule.entrySet()) {
+            if (!entry.getValue().isEmpty()) {
+                result.add(entry.getKey().moduleName());
+            }
+        }
+        return List.copyOf(result);
+    }
+
     public int resolvedInstructionCount() {
         int count = 0;
-        for (List<Long> offsets : resolvedOffsets.values()) {
-            count += offsets.size();
+        for (Map<Integer, List<Long>> offsets : resolvedByModule.values()) {
+            for (List<Long> functionOffsets : offsets.values()) {
+                count += functionOffsets.size();
+            }
         }
         return count;
     }
 
-    boolean matches(int functionId, long offset) {
-        List<Long> offsets = resolvedOffsets.get(functionId);
+    void resolve(boolean supported, Map<VmModuleView, Map<Integer, List<Long>>> byModule,
+                 Map<Integer, List<Long>> primaryOffsets) {
+        resolutionSupported = supported;
+        LinkedHashMap<VmModuleView, Map<Integer, List<Long>>> copy = new LinkedHashMap<>();
+        byModule.forEach((view, offsets) -> {
+            TreeMap<Integer, List<Long>> functions = new TreeMap<>();
+            offsets.forEach((functionId, functionOffsets) -> functions.put(functionId,
+                    List.copyOf(functionOffsets)));
+            copy.put(view, Collections.unmodifiableMap(functions));
+        });
+        resolvedByModule = Collections.unmodifiableMap(copy);
+        TreeMap<Integer, List<Long>> primary = new TreeMap<>();
+        primaryOffsets.forEach((functionId, offsets) -> primary.put(functionId, List.copyOf(offsets)));
+        resolvedOffsets = Collections.unmodifiableMap(primary);
+    }
+
+    boolean matches(VmModuleView view, int functionId, long offset) {
+        Map<Integer, List<Long>> functions = resolvedByModule.get(view);
+        if (functions == null) {
+            return false;
+        }
+        List<Long> offsets = functions.get(functionId);
         return offsets != null && offsets.contains(offset);
     }
 }

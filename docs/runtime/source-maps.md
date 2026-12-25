@@ -61,9 +61,12 @@ output, fingerprints, and release artifacts are byte-for-byte unchanged. Debug a
 builds opt in with `CompilerOptions.defaultsWithSourceMaps(sourceId)`; the emitted section is
 deterministic and can be stripped for release with `PbcSourceMaps.strip`.
 
-Compiler-emitted spans reference the source construct that produced each instruction. Synthetic
-provenance is currently emitted for generator-anchor instructions; other compiler glue inherits
-the enclosing construct location. Tool-generated maps may set `synthetic` explicitly.
+Compiler-emitted spans reference the source construct that produced each instruction. Parser-lowered
+comprehension and lambda nodes, compiler-generated control flow and function/class plumbing,
+exception setup/cleanup, omitted slice bounds, and generator anchors are marked `synthetic` while
+retaining their original source locations. User-authored expressions remain non-synthetic, including
+when they occur inside generated constructs. Other AST producers can explicitly provide generated-node
+metadata; tool-generated maps may also set `synthetic` directly.
 
 Malformed stored metadata never breaks execution: the VM falls back to offset-only locations when
 a module's source map cannot be decoded, while the codec and `PbcSourceMaps` APIs themselves remain

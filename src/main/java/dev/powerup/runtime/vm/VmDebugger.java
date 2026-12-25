@@ -24,11 +24,14 @@ import java.util.Set;
  *
  * <p>Security model: this is a host-only API. Guest programs cannot obtain a debugger, alter
  * breakpoints, inspect other sessions, or reach host objects; all inspection returns read-only
- * snapshots bounded by {@link VmDebugLimits}. Breakpoints resolve only against the session root
- * module source map; imported-module breakpoints are reported as unsupported rather than silently
- * ignored. Stepping and breakpoint control apply to the session's currently running task only;
- * suspended tasks support read-only frame inspection, and any operation that cannot be served
- * safely is reported as an explicit limitation.</p>
+ * snapshots bounded by {@link VmDebugLimits}. Breakpoints resolve against the requested root or
+ * imported module source map and are reported as unsupported rather than silently ignored when
+ * the requested module is ambiguous or has no usable source map. Imported modules are resolved
+ * lazily as they are loaded, with module-view identity preventing collisions between identical
+ * function ids, offsets, source ids, or line numbers. Stepping and breakpoint
+ * control apply to the session's currently running task only; suspended tasks support read-only
+ * frame inspection, and any operation that cannot be served safely is reported as an explicit
+ * limitation.</p>
  */
 public final class VmDebugger {
     private enum StepMode {
@@ -47,8 +50,11 @@ public final class VmDebugger {
     private StepMode stepMode = StepMode.NONE;
     private int stepDepth;
     private long nextBreakpointId = 1;
-    private long ignoredStopKey = -1;
+    private StopKey ignoredStopKey;
     private VmDebugLocation lastLocation;
+
+    private record StopKey(VmModuleView module, int functionId, long offset) {
+    }
 
     private VmDebugger(VmExecutionSession session, VmDebugLimits limits) {
         this.session = Objects.requireNonNull(session, "session");
@@ -69,7 +75,9 @@ public final class VmDebugger {
         if (!ATTACHED.add(session)) {
             throw new IllegalStateException("Session already has an attached debugger");
         }
-        return new VmDebugger(session, limits);
+        VmDebugger debugger = new VmDebugger(session, limits);
+        session.debugger(debugger);
+        return debugger;
     }
 
     /** Detaches this debugger. The session itself is unaffected and keeps running. */
@@ -79,6 +87,7 @@ public final class VmDebugger {
         }
         attached = false;
         breakpoints.clear();
+        ignoredStopKey = null;
         synchronized (VmDebugger.class) {
             ATTACHED.remove(session);
         }
@@ -133,21 +142,9 @@ public final class VmDebugger {
         if (breakpoints.size() >= limits.maxBreakpoints()) {
             throw new IllegalStateException("Breakpoint limit reached");
         }
-        Optional<SourceMap> map = context.sourceMap();
-        boolean supported = map.isPresent() && map.get().sourceId().equals(moduleName);
-        Map<Integer, List<Long>> resolved = new LinkedHashMap<>();
-        if (supported) {
-            SourceMap sourceMap = map.get();
-            for (int functionId : sourceMap.functionIds()) {
-                List<Long> offsets = sourceMap.offsetsForLine(functionId, line);
-                if (!offsets.isEmpty()) {
-                    resolved.put(functionId, offsets);
-                }
-            }
-        }
-        VmBreakpoint breakpoint = new VmBreakpoint(nextBreakpointId++, moduleName, line, supported,
-                resolved);
+        VmBreakpoint breakpoint = new VmBreakpoint(nextBreakpointId++, moduleName, line);
         breakpoints.put(breakpoint.id(), breakpoint);
+        refreshBreakpoints();
         return breakpoint;
     }
 
@@ -158,6 +155,7 @@ public final class VmDebugger {
 
     public List<VmBreakpoint> breakpoints() {
         ensureAttached();
+        refreshBreakpoints();
         return List.copyOf(breakpoints.values());
     }
 
@@ -273,6 +271,7 @@ public final class VmDebugger {
             stepMode = StepMode.NONE;
         }
         while (true) {
+            refreshBreakpoints();
             if (session.isTerminated()) {
                 return terminalStop(null);
             }
@@ -288,10 +287,10 @@ public final class VmDebugger {
                     }
                     int functionId = nextFrame.function().id();
                     long offset = nextInstruction.offset();
-                    if (isBreakpoint(functionId, offset)) {
-                        long key = stopKey(functionId, offset);
-                        if (key == ignoredStopKey) {
-                            ignoredStopKey = -1;
+                    if (isBreakpoint(nextFrame.moduleView(), functionId, offset)) {
+                        StopKey key = new StopKey(nextFrame.moduleView(), functionId, offset);
+                        if (key.equals(ignoredStopKey)) {
+                            ignoredStopKey = null;
                         } else {
                             ignoredStopKey = key;
                             VmDebugLocation location = location(nextFrame, offset);
@@ -349,17 +348,78 @@ public final class VmDebugger {
         return new VmDebugStop(reason, lastLocation, result);
     }
 
-    private boolean isBreakpoint(int functionId, long offset) {
+    private boolean isBreakpoint(VmModuleView view, int functionId, long offset) {
         for (VmBreakpoint breakpoint : breakpoints.values()) {
-            if (breakpoint.matches(functionId, offset)) {
+            if (breakpoint.matches(view, functionId, offset)) {
                 return true;
             }
         }
         return false;
     }
 
-    private static long stopKey(int functionId, long offset) {
-        return ((long) functionId << 32) | (offset & 0xFFFFFFFFL);
+    private void refreshBreakpoints() {
+        if (breakpoints.isEmpty()) {
+            return;
+        }
+        List<VmModuleView> modules = context.debugModules();
+        for (VmBreakpoint breakpoint : breakpoints.values()) {
+            resolveBreakpoint(breakpoint, modules);
+        }
+    }
+
+    private void resolveBreakpoint(VmBreakpoint breakpoint, List<VmModuleView> modules) {
+        String requested = breakpoint.moduleName();
+        VmModuleView root = modules.get(0);
+        String rootSourceId = context.sourceMap().map(SourceMap::sourceId).orElse(null);
+        boolean rootMatch = requested.equals(root.moduleName())
+                || rootSourceId != null && requested.equals(rootSourceId);
+        List<VmModuleView> importedMatches = new ArrayList<>();
+        for (int index = 1; index < modules.size(); index++) {
+            VmModuleView view = modules.get(index);
+            if (matchesImportedModule(view, requested)) {
+                importedMatches.add(view);
+            }
+        }
+        if ((rootMatch && !importedMatches.isEmpty()) || importedMatches.size() > 1) {
+            breakpoint.resolve(false, Map.of(), Map.of());
+            return;
+        }
+        if (!importedMatches.isEmpty()) {
+            resolveBreakpointModule(breakpoint, importedMatches.get(0));
+            return;
+        }
+        if (rootMatch) {
+            resolveBreakpointModule(breakpoint, root);
+            return;
+        }
+        // A configured loader may provide the requested module during a later import. Keep the
+        // breakpoint pending instead of rejecting it or guessing from a source id.
+        breakpoint.resolve(context.debugHasModuleLoader(), Map.of(), Map.of());
+    }
+
+    private boolean matchesImportedModule(VmModuleView view, String requested) {
+        if (requested.equals(view.moduleName())) {
+            return true;
+        }
+        return context.sourceMapFor(view).map(SourceMap::sourceId)
+                .filter(requested::equals).isPresent();
+    }
+
+    private void resolveBreakpointModule(VmBreakpoint breakpoint, VmModuleView view) {
+        Optional<SourceMap> map = context.sourceMapFor(view);
+        if (map.isEmpty()) {
+            breakpoint.resolve(false, Map.of(), Map.of());
+            return;
+        }
+        SourceMap sourceMap = map.get();
+        Map<Integer, List<Long>> resolved = new LinkedHashMap<>();
+        for (int functionId : sourceMap.functionIds()) {
+            List<Long> offsets = sourceMap.offsetsForLine(functionId, breakpoint.line());
+            if (!offsets.isEmpty()) {
+                resolved.put(functionId, offsets);
+            }
+        }
+        breakpoint.resolve(true, Map.of(view, resolved), resolved);
     }
 
     private static VmInstruction nextInstruction(VmFrame frame) {

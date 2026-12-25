@@ -12,8 +12,10 @@ cancellation. It contains:
 - nested context tracebacks when the guest exception carries a context;
 - async task failure and cancellation visibility through the same result channel.
 
-Frames are captured at the first dispatch of an exception, so `finally` re-dispatch keeps the
-original raise-site frames. Traceback depth is bounded (`VmTraceback.MAX_FRAMES = 64`).
+Frames are captured at the first dispatch of each exception, so `finally` re-dispatch keeps the
+original raise-site frames and nested context/cause entries retain independent snapshots. Traceback
+depth is bounded (`VmTraceback.MAX_FRAMES = 64`), with bounded context depth, snapshot count, and
+total retained frames.
 
 **Fallback:** when debug metadata is missing or malformed, frames fall back to function names and
 bytecode offsets instead of failing execution.
@@ -22,8 +24,10 @@ bytecode offsets instead of failing execution.
 filesystem paths, secrets, and host objects are never included. Host/internal failures remain
 separate from guest exceptions and do not gain guest tracebacks.
 
-**Known limitation:** nested context tracebacks retain frames only for the most recently
-dispatched exception; other context entries carry type and message without fabricated locations.
+**Bounded retention:** context chains are cut off at `VmTraceback.MAX_CONTEXT_DEPTH`, identity
+cycles are stopped, and snapshot storage is bounded by `MAX_TRACKED_EXCEPTIONS` and
+`MAX_TOTAL_FRAMES`. Entries beyond those limits use safe type/message or offset-only fallback
+information rather than unbounded history.
 
 ## Host debugger API
 
@@ -49,16 +53,17 @@ references are exposed. Debugging does not bypass storage, package, or execution
 
 ## Breakpoint resolution policy
 
-Breakpoints resolve against the **session root module source map**:
+Breakpoints resolve against the requested module's source map, including imported modules:
 
 - every function entry whose source span covers the requested line contributes its instruction
   offsets, so multiple executable instructions on one line all stop;
 - lines with no executable instructions resolve to an empty set;
 - continuing after a breakpoint does not immediately stop at the same instruction again; later
   instructions on the same line may stop, which is the documented policy;
-- when the module has no source map, or the requested module is not the session root module
-  (imported modules), the breakpoint is reported as **unsupported/unresolved** instead of being
-  silently ignored.
+- module-view identity keeps identical source ids, function ids, offsets, and line numbers in
+  different modules separate; imported modules resolve lazily as they are loaded;
+- ambiguous module matches, missing source maps, or unknown modules without a configured loader
+  are reported as **unsupported/unresolved** instead of being silently guessed.
 
 Conditional breakpoints are omitted: they would require guest expression evaluation during
 inspection, which this API deliberately never performs.
@@ -88,15 +93,16 @@ inspection, which this API deliberately never performs.
 ## Resource limits
 
 `VmDebugLimits` defaults: 64 traceback frames, 64 inspected frames, 256 inspected variables,
-64 operand-stack slots, 64 breakpoints, 4 debugger sessions, 64 inspected tasks. Source-map
-metadata has its own `SourceMapLimits` (100,000 entries / 1,000,000 bytes). All limits are
-enforced in the corresponding models, codec, and debugger.
+64 operand-stack slots, 64 breakpoints, 4 debugger sessions, 64 inspected tasks. Traceback
+context chains are bounded to 8 entries, 64 tracked exception snapshots, and 4,096 total
+snapshot frames. Source-map metadata has its own `SourceMapLimits` (100,000 entries /
+1,000,000 bytes). All limits are enforced in the corresponding models, codec, and debugger.
 
 ## Known limitations and deferred features
 
-- Breakpoints resolve only in the session root module; imported-module breakpoints are reported
-  as unsupported.
 - No conditional breakpoints (unsafe expression evaluation is deliberately omitted).
-- Context-traceback frames are retained only for the most recently dispatched exception.
-- Compiler synthetic provenance currently covers generator-anchor instructions.
+- Ambiguous module identities or modules without usable source maps remain unsupported rather
+  than being resolved by guessing.
+- Traceback snapshot retention is bounded; entries beyond the configured limits use safe fallback
+  information.
 - IDE integration is Stage 13 scope and is not part of this API.

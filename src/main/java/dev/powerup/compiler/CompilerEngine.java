@@ -993,15 +993,15 @@ final class CompilerEngine {
             ArrayDeque<LoopContext> loops = new ArrayDeque<>();
             if (plan.functionId == 0) {
                 emitStatements(program.statements(), plan, loops);
-                plan.emitter.emit(PbcOpcode.HALT, program.location());
+                plan.emitter.emitSynthetic(PbcOpcode.HALT, program.location());
             } else {
                 ClassPlan classPlan = classPlan(plan);
                 if (classPlan != null) {
                     emitClassBody(classPlan, plan);
                 } else {
                     emitStatements(plan.definition.body(), plan, loops);
-                    plan.emitter.emit(PbcOpcode.LOAD_NONE, plan.definition.location());
-                    plan.emitter.emit(PbcOpcode.RETURN, plan.definition.location());
+                    plan.emitter.emitSynthetic(PbcOpcode.LOAD_NONE, plan.definition.location());
+                    plan.emitter.emitSynthetic(PbcOpcode.RETURN, plan.definition.location());
                 }
             }
             plan.relocated = plan.emitter.relocate();
@@ -1059,19 +1059,19 @@ final class CompilerEngine {
 
     private void emitClassBody(ClassPlan classPlan, FunctionPlan plan) throws CompilationException {
         plan.emitter.entryStackHeight(1);
-        plan.emitter.emit(PbcOpcode.BUILD_CLASS, classPlan.classId, classPlan.definition.location());
+        plan.emitter.emitSynthetic(PbcOpcode.BUILD_CLASS, classPlan.classId, classPlan.definition.location());
         for (ClassItem item : classPlan.definition.items()) {
             switch (item) {
                 case ClassAttribute attribute -> {
                     emitExpression(attribute.value(), plan);
-                    plan.emitter.emit(PbcOpcode.STORE_CLASS_MEMBER, attributeMemberIds.get(attribute),
+                    plan.emitter.emitSynthetic(PbcOpcode.STORE_CLASS_MEMBER, attributeMemberIds.get(attribute),
                             attribute.location());
                 }
                 case MethodDefinition method -> {
                     emitDefaults(method.function(), plan);
                     plan.emitter.emitMakeMethod(methodMemberIds.get(method), defaultCount(method.function()),
                             method.location());
-                    plan.emitter.emit(PbcOpcode.STORE_CLASS_MEMBER, methodMemberIds.get(method), method.location());
+                    plan.emitter.emitSynthetic(PbcOpcode.STORE_CLASS_MEMBER, methodMemberIds.get(method), method.location());
                 }
                 case FieldDeclaration field -> {
                 }
@@ -1079,8 +1079,8 @@ final class CompilerEngine {
                 }
             }
         }
-        plan.emitter.emit(PbcOpcode.LOAD_CLASS, classPlan.definition.location());
-        plan.emitter.emit(PbcOpcode.RETURN, classPlan.definition.location());
+        plan.emitter.emitSynthetic(PbcOpcode.LOAD_CLASS, classPlan.definition.location());
+        plan.emitter.emitSynthetic(PbcOpcode.RETURN, classPlan.definition.location());
     }
 
     private boolean containsGeneratorYield(FunctionPlan plan) {
@@ -1110,6 +1110,18 @@ final class CompilerEngine {
     }
 
     private void emitStatement(Statement statement, FunctionPlan plan,
+            ArrayDeque<LoopContext> loops) throws CompilationException {
+        InstructionEmitter emitter = plan.emitter;
+        boolean previous = emitter.synthetic();
+        emitter.synthetic(program.isSynthetic(statement));
+        try {
+            emitStatementInternal(statement, plan, loops);
+        } finally {
+            emitter.synthetic(previous);
+        }
+    }
+
+    private void emitStatementInternal(Statement statement, FunctionPlan plan,
             ArrayDeque<LoopContext> loops) throws CompilationException {
         InstructionEmitter emitter = plan.emitter;
         switch (statement) {
@@ -1193,13 +1205,14 @@ final class CompilerEngine {
                     throw error(CompilationDiagnosticCodes.INVALID_BINDING, classDefinition.location(),
                             "Class has no synthetic class-body function.");
                 }
-                emitter.emit(PbcOpcode.MAKE_FUNCTION, classFunction.functionId, classDefinition.location());
+                emitter.emitSynthetic(PbcOpcode.MAKE_FUNCTION, classFunction.functionId,
+                        classDefinition.location());
                 if (classDefinition.base().isPresent()) {
                     emitExpression(classDefinition.base().orElseThrow(), plan);
                 } else {
-                    emitter.emit(PbcOpcode.LOAD_NONE, classDefinition.location());
+                    emitter.emitSynthetic(PbcOpcode.LOAD_NONE, classDefinition.location());
                 }
-                emitter.emit(PbcOpcode.CALL, 1, classDefinition.location());
+                emitter.emitSynthetic(PbcOpcode.CALL, 1, classDefinition.location());
                 emitStore(classDefinition.name(), plan);
             }
             case AttributeAssignment assignment -> {
@@ -1368,16 +1381,16 @@ final class CompilerEngine {
         Label end = emitter.label();
         Label next = emitter.label();
         emitExpression(statement.condition(), plan);
-        emitter.jump(PbcOpcode.JUMP_IF_FALSE, next, statement.location());
+        emitter.jumpSynthetic(PbcOpcode.JUMP_IF_FALSE, next, statement.location());
         emitStatements(statement.thenBody(), plan, loops);
-        emitter.jump(PbcOpcode.JUMP, end, statement.location());
+        emitter.jumpSynthetic(PbcOpcode.JUMP, end, statement.location());
         emitter.mark(next);
         for (ElifBranch branch : statement.elifBranches()) {
             Label following = emitter.label();
             emitExpression(branch.condition(), plan);
-            emitter.jump(PbcOpcode.JUMP_IF_FALSE, following, branch.location());
+            emitter.jumpSynthetic(PbcOpcode.JUMP_IF_FALSE, following, branch.location());
             emitStatements(branch.body(), plan, loops);
-            emitter.jump(PbcOpcode.JUMP, end, branch.location());
+            emitter.jumpSynthetic(PbcOpcode.JUMP, end, branch.location());
             emitter.mark(following);
         }
         emitStatements(statement.elseBody(), plan, loops);
@@ -1391,11 +1404,11 @@ final class CompilerEngine {
         Label exit = emitter.label();
         emitter.mark(condition);
         emitExpression(statement.condition(), plan);
-        emitter.jump(PbcOpcode.JUMP_IF_FALSE, exit, statement.location());
+        emitter.jumpSynthetic(PbcOpcode.JUMP_IF_FALSE, exit, statement.location());
         loops.push(new LoopContext(exit, condition, false));
         emitStatements(statement.body(), plan, loops);
         loops.pop();
-        emitter.jump(PbcOpcode.JUMP, condition, statement.location());
+        emitter.jumpSynthetic(PbcOpcode.JUMP, condition, statement.location());
         emitter.mark(exit);
     }
 
@@ -1405,14 +1418,14 @@ final class CompilerEngine {
         Label iterator = emitter.label();
         Label exit = emitter.label();
         emitExpression(statement.iterable(), plan);
-        emitter.emit(PbcOpcode.GET_ITER, statement.iterable().location());
+        emitter.emitSynthetic(PbcOpcode.GET_ITER, statement.iterable().location());
         emitter.mark(iterator);
-        emitter.jump(PbcOpcode.FOR_ITER, exit, statement.location());
+        emitter.jumpSynthetic(PbcOpcode.FOR_ITER, exit, statement.location());
         loops.push(new LoopContext(exit, iterator, true));
         emitStore(statement.target(), plan);
         emitStatements(statement.body(), plan, loops);
         loops.pop();
-        emitter.jump(PbcOpcode.JUMP, iterator, statement.location());
+        emitter.jumpSynthetic(PbcOpcode.JUMP, iterator, statement.location());
         emitter.mark(exit);
     }
 
@@ -1433,7 +1446,7 @@ final class CompilerEngine {
             InstructionEmitter.ExceptionRegion outer = emitter.exceptionRegion(PbcOpcode.SETUP_FINALLY,
                     outerStart, finallyHandler, finallyHandler, finallyCleanup, null, statement.location());
             emitter.mark(outerStart);
-            emitter.emitSetup(outer);
+            emitter.emitSetup(outer, true);
         }
 
         int handlerCount = statement.handlers().size();
@@ -1454,17 +1467,17 @@ final class CompilerEngine {
         }
         for (int index = handlerCount - 1; index >= 0; index--) {
             emitter.mark(setupLabels.get(index));
-            emitter.emitSetup(regions.get(index));
+            emitter.emitSetup(regions.get(index), true);
         }
 
         emitAnchoredSuite(statement.body(), plan, loops, statement.location());
         for (int index = 0; index < handlerCount; index++) {
             emitter.mark(endLabels.get(index));
-            emitter.emit(PbcOpcode.LOAD_NONE, statement.location());
-            emitter.emit(PbcOpcode.POP, statement.location());
+            emitter.emitSynthetic(PbcOpcode.LOAD_NONE, statement.location());
+            emitter.emitSynthetic(PbcOpcode.POP, statement.location());
         }
         Label normalTarget = elseLabel != null ? elseLabel : hasFinally ? finallyHandler : continuation;
-        emitter.jump(PbcOpcode.JUMP, normalTarget, statement.location());
+        emitter.jumpSynthetic(PbcOpcode.JUMP, normalTarget, statement.location());
 
         for (int index = 0; index < handlerCount; index++) {
             ExceptClause handler = statement.handlers().get(index);
@@ -1472,23 +1485,23 @@ final class CompilerEngine {
             if (handler.binding().isPresent()) {
                 emitStore(handler.binding().orElseThrow(), plan);
             } else {
-                emitter.emit(PbcOpcode.POP, handler.location());
+                emitter.emitSynthetic(PbcOpcode.POP, handler.location());
             }
             emitAnchoredSuite(handler.body(), plan, loops, handler.location());
-            emitter.jump(PbcOpcode.JUMP, hasFinally ? finallyHandler : continuation, handler.location());
+            emitter.jumpSynthetic(PbcOpcode.JUMP, hasFinally ? finallyHandler : continuation, handler.location());
         }
 
         if (elseLabel != null) {
             emitter.mark(elseLabel);
             emitAnchoredSuite(statement.elseBody(), plan, loops, statement.location());
             if (hasFinally) {
-                emitter.jump(PbcOpcode.JUMP, finallyHandler, statement.location());
+                emitter.jumpSynthetic(PbcOpcode.JUMP, finallyHandler, statement.location());
             }
         }
         if (hasFinally) {
             emitter.mark(finallyHandler);
             emitAnchoredSuite(statement.finallyBody(), plan, loops, statement.location());
-            emitter.emit(PbcOpcode.END_FINALLY, statement.location());
+            emitter.emitSynthetic(PbcOpcode.END_FINALLY, statement.location());
             emitter.mark(finallyCleanup);
         }
         emitter.mark(continuation);
@@ -1498,14 +1511,26 @@ final class CompilerEngine {
             SourceLocation location) throws CompilationException {
         InstructionEmitter emitter = plan.emitter;
         Label anchor = emitter.label();
-        emitter.emit(PbcOpcode.LOAD_NONE, location);
-        emitter.emit(PbcOpcode.NOT, location);
-        emitter.jump(PbcOpcode.JUMP_IF_FALSE, anchor, location);
+        emitter.emitSynthetic(PbcOpcode.LOAD_NONE, location);
+        emitter.emitSynthetic(PbcOpcode.NOT, location);
+        emitter.jumpSynthetic(PbcOpcode.JUMP_IF_FALSE, anchor, location);
         emitStatements(statements, plan, loops);
         emitter.mark(anchor);
     }
 
     private void emitExpression(Expression expression, FunctionPlan plan) throws CompilationException {
+        InstructionEmitter emitter = plan.emitter;
+        boolean previous = emitter.synthetic();
+        emitter.synthetic(program.isSynthetic(expression));
+        try {
+            emitExpressionInternal(expression, plan);
+        } finally {
+            emitter.synthetic(previous);
+        }
+    }
+
+    private void emitExpressionInternal(Expression expression, FunctionPlan plan)
+            throws CompilationException {
         InstructionEmitter emitter = plan.emitter;
         switch (expression) {
             case Literal literal -> {
@@ -1551,9 +1576,9 @@ final class CompilerEngine {
                 Label elseLabel = emitter.label();
                 Label endLabel = emitter.label();
                 emitExpression(conditional.condition(), plan);
-                emitter.jump(PbcOpcode.JUMP_IF_FALSE, elseLabel, conditional.location());
+                emitter.jumpSynthetic(PbcOpcode.JUMP_IF_FALSE, elseLabel, conditional.location());
                 emitExpression(conditional.ifTrue(), plan);
-                emitter.jump(PbcOpcode.JUMP, endLabel, conditional.location());
+                emitter.jumpSynthetic(PbcOpcode.JUMP, endLabel, conditional.location());
                 emitter.mark(elseLabel);
                 emitExpression(conditional.ifFalse(), plan);
                 emitter.mark(endLabel);
@@ -1600,17 +1625,17 @@ final class CompilerEngine {
                 if (slice.start().isPresent()) {
                     emitExpression(slice.start().orElseThrow(), plan);
                 } else {
-                    emitter.emit(PbcOpcode.LOAD_NONE, slice.location());
+                    emitter.emitSynthetic(PbcOpcode.LOAD_NONE, slice.location());
                 }
                 if (slice.stop().isPresent()) {
                     emitExpression(slice.stop().orElseThrow(), plan);
                 } else {
-                    emitter.emit(PbcOpcode.LOAD_NONE, slice.location());
+                    emitter.emitSynthetic(PbcOpcode.LOAD_NONE, slice.location());
                 }
                 if (slice.step().isPresent()) {
                     emitExpression(slice.step().orElseThrow(), plan);
                 } else {
-                    emitter.emit(PbcOpcode.LOAD_NONE, slice.location());
+                    emitter.emitSynthetic(PbcOpcode.LOAD_NONE, slice.location());
                 }
                 emitter.emit(PbcOpcode.GET_SLICE, slice.location());
             }
@@ -1681,10 +1706,10 @@ final class CompilerEngine {
         if (binary.operator() == BinaryOperator.AND || binary.operator() == BinaryOperator.OR) {
             Label end = emitter.label();
             emitExpression(binary.left(), plan);
-            emitter.emit(PbcOpcode.DUP, binary.location());
-            emitter.jump(binary.operator() == BinaryOperator.AND ? PbcOpcode.JUMP_IF_FALSE : PbcOpcode.JUMP_IF_TRUE,
+            emitter.emitSynthetic(PbcOpcode.DUP, binary.location());
+            emitter.jumpSynthetic(binary.operator() == BinaryOperator.AND ? PbcOpcode.JUMP_IF_FALSE : PbcOpcode.JUMP_IF_TRUE,
                     end, binary.location());
-            emitter.emit(PbcOpcode.POP, binary.location());
+            emitter.emitSynthetic(PbcOpcode.POP, binary.location());
             emitExpression(binary.right(), plan);
             emitter.mark(end);
             return;

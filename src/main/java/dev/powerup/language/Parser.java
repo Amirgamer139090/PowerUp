@@ -2,7 +2,9 @@ package dev.powerup.language;
 
 import dev.powerup.language.ast.Ast.*;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -11,6 +13,7 @@ import java.util.Set;
 public final class Parser {
     private final List<Token> tokens;
     private final List<ParserDiagnostic> diagnostics = new ArrayList<>();
+    private final Set<Node> syntheticNodes = Collections.newSetFromMap(new IdentityHashMap<>());
     private int current;
     private int lambdaCounter;
 
@@ -37,7 +40,13 @@ public final class Parser {
             synchronize();
         }
         SourceLocation programLocation = statements.isEmpty() ? eof.location() : statements.get(0).location();
-        return new ParseResult(new Program(List.copyOf(statements), programLocation), List.copyOf(diagnostics));
+        return new ParseResult(new Program(List.copyOf(statements), programLocation, syntheticNodes),
+                List.copyOf(diagnostics));
+    }
+
+    private <T extends Node> T synthetic(T node) {
+        syntheticNodes.add(node);
+        return node;
     }
 
     private List<Statement> parseStatements(boolean insideBlock) {
@@ -1185,40 +1194,48 @@ public final class Parser {
             List<ComprehensionClause> clauses, SourceLocation location, boolean dictionary) {
         int id = lambdaCounter++;
         String resultName = "<comprehension-result:" + id + ">";
-        Name iterableParameter = new Name("<comprehension-iterable:" + id + ">", location);
-        Expression empty = dictionary ? new DictLiteral(List.of(), location) : new ListLiteral(List.of(), location);
+        Name iterableParameter = synthetic(new Name("<comprehension-iterable:" + id + ">", location));
+        Expression empty = synthetic(dictionary ? new DictLiteral(List.of(), location)
+                : new ListLiteral(List.of(), location));
         List<Statement> body = new ArrayList<>();
-        body.add(new Assignment(new Name(resultName, location), empty, location));
+        body.add(synthetic(new Assignment(synthetic(new Name(resultName, location)), empty, location)));
         Statement nested = dictionary
-                ? new SubscriptAssignment(new Subscript(new Name(resultName, location), first, location), second, location)
-                : new ListAppendStatement(new Name(resultName, location), first, location);
+                ? synthetic(new SubscriptAssignment(
+                        synthetic(new Subscript(synthetic(new Name(resultName, location)), first, location)),
+                        second, location))
+                : synthetic(new ListAppendStatement(synthetic(new Name(resultName, location)), first,
+                        location));
         for (int clauseIndex = clauses.size() - 1; clauseIndex >= 0; clauseIndex--) {
             ComprehensionClause clause = clauses.get(clauseIndex);
             for (int filterIndex = clause.filters().size() - 1; filterIndex >= 0; filterIndex--) {
                 Expression filter = clause.filters().get(filterIndex);
-                nested = new IfStatement(filter, List.of(nested), List.of(), List.of(), filter.location());
+                nested = synthetic(new IfStatement(filter, List.of(nested), List.of(), List.of(),
+                        filter.location()));
             }
             boolean simpleTarget = !clause.sequenceTarget() && clause.targets().size() == 1
                     && !clause.targets().get(0).nested() && !clause.targets().get(0).starred();
             Name target = simpleTarget ? clause.targets().get(0).name()
-                    : new Name("<comprehension-target:" + id + ":" + clauseIndex + ">", clause.location());
+                    : synthetic(new Name("<comprehension-target:" + id + ":" + clauseIndex + ">",
+                            clause.location()));
             Expression iterable = clauseIndex == 0 ? iterableParameter : clause.iterable();
             if (simpleTarget) {
-                nested = new ForStatement(target, iterable, List.of(nested), clause.location());
+                nested = synthetic(new ForStatement(target, iterable, List.of(nested), clause.location()));
             } else {
                 List<Statement> unpacked = new ArrayList<>();
-                unpacked.add(new UnpackAssignment(clause.targets(), new Name(target.name(), target.location()),
-                        clause.location()));
+                unpacked.add(synthetic(new UnpackAssignment(clause.targets(),
+                        synthetic(new Name(target.name(), target.location())), clause.location())));
                 unpacked.add(nested);
-                nested = new ForStatement(target, iterable, unpacked, clause.location());
+                nested = synthetic(new ForStatement(target, iterable, unpacked, clause.location()));
             }
         }
         body.add(nested);
-        body.add(new ReturnStatement(Optional.of(new Name(resultName, location)), location));
-        FunctionDefinition definition = new FunctionDefinition(
-                new Name("<comprehension:" + id + ">", location), List.of(iterableParameter), body, location);
-        LambdaExpression lambda = new LambdaExpression(definition, location);
-        return new FunctionCall(lambda, List.of(clauses.get(0).iterable()), location);
+        body.add(synthetic(new ReturnStatement(
+                Optional.of(synthetic(new Name(resultName, location))), location)));
+        FunctionDefinition definition = synthetic(new FunctionDefinition(
+                synthetic(new Name("<comprehension:" + id + ">", location)),
+                List.of(iterableParameter), body, location));
+        LambdaExpression lambda = synthetic(new LambdaExpression(definition, location));
+        return synthetic(new FunctionCall(lambda, List.of(clauses.get(0).iterable()), location));
     }
 
     private Expression parseLambda() {
@@ -1243,12 +1260,13 @@ public final class Parser {
         }
         expect(TokenType.COLON, "EXPECTED_COLON", "Expected ':' after the lambda parameters.");
         Expression bodyExpression = parseExpression();
-        Name syntheticName = new Name("<lambda:" + (lambdaCounter++) + ">", lambdaToken.location());
+        Name syntheticName = synthetic(new Name("<lambda:" + (lambdaCounter++) + ">",
+                lambdaToken.location()));
         List<Statement> syntheticBody = List.of(
-                new ReturnStatement(Optional.of(bodyExpression), lambdaToken.location()));
-        FunctionDefinition synthetic = new FunctionDefinition(syntheticName, parameters, syntheticBody,
-                lambdaToken.location());
-        return new LambdaExpression(synthetic, lambdaToken.location());
+                synthetic(new ReturnStatement(Optional.of(bodyExpression), lambdaToken.location())));
+        FunctionDefinition definition = synthetic(new FunctionDefinition(syntheticName, parameters,
+                syntheticBody, lambdaToken.location()));
+        return synthetic(new LambdaExpression(definition, lambdaToken.location()));
     }
 
     private Name parseName() {

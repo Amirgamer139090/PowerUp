@@ -1,8 +1,11 @@
 package dev.powerup.language.ast;
 
 import dev.powerup.language.SourceLocation;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.Optional;
 
 public final class Ast {
@@ -87,10 +90,21 @@ public final class Ast {
         GREATER_EQUAL
     }
 
-    public record Program(List<Statement> statements, SourceLocation location) implements Node {
+    public record Program(List<Statement> statements, SourceLocation location,
+                          Set<Node> syntheticNodes) implements Node {
         public Program {
             statements = immutableList(statements);
             location = required(location);
+            syntheticNodes = immutableIdentitySet(syntheticNodes);
+        }
+
+        public Program(List<Statement> statements, SourceLocation location) {
+            this(statements, location, Set.of());
+        }
+
+        /** Whether this exact AST node was created by parser lowering rather than source syntax. */
+        public boolean isSynthetic(Node node) {
+            return syntheticNodes.contains(node);
         }
     }
 
@@ -712,6 +726,13 @@ public final class Ast {
             DICT,
             UNION
         }
+    }
+
+    private static Set<Node> immutableIdentitySet(Set<Node> values) {
+        Objects.requireNonNull(values, "values");
+        Set<Node> copy = Collections.newSetFromMap(new IdentityHashMap<>());
+        copy.addAll(values);
+        return Collections.unmodifiableSet(copy);
     }
 
     private static <T> List<T> immutableList(List<T> values) {

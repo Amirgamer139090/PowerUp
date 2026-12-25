@@ -23,6 +23,7 @@ final class InstructionEmitter {
     private final Map<Instruction, Integer> unpackLeafCounts = new IdentityHashMap<>();
     private int nextLabel;
     private int entryStackHeight;
+    private boolean synthetic;
 
     InstructionEmitter(PbcLimits limits) {
         this.limits = limits;
@@ -30,6 +31,14 @@ final class InstructionEmitter {
 
     Label label() {
         return new Label(nextLabel++);
+    }
+
+    boolean synthetic() {
+        return synthetic;
+    }
+
+    void synthetic(boolean synthetic) {
+        this.synthetic = synthetic;
     }
 
     void entryStackHeight(int height) {
@@ -61,13 +70,27 @@ final class InstructionEmitter {
     }
 
     void emit(PbcOpcode opcode, long operand, SourceLocation location) throws CompilationException {
+        emit(opcode, operand, location, synthetic);
+    }
+
+    void emit(PbcOpcode opcode, long operand, SourceLocation location, boolean synthetic)
+            throws CompilationException {
         Objects.requireNonNull(opcode, "opcode");
         Objects.requireNonNull(location, "location");
         if (operand < 0 || operand > 0xFFFFFFFFL) {
             throw new CompilationException(new CompilationDiagnostic(location,
                     CompilationDiagnosticCodes.COMPILATION_LIMIT, "Instruction operand is outside its unsigned range."));
         }
-        instructions.add(new Instruction(opcode, operand, null, location, -1));
+        instructions.add(new Instruction(opcode, operand, null, location, -1, synthetic));
+    }
+
+    void emitSynthetic(PbcOpcode opcode, SourceLocation location) throws CompilationException {
+        emit(opcode, 0, location, true);
+    }
+
+    void emitSynthetic(PbcOpcode opcode, long operand, SourceLocation location)
+            throws CompilationException {
+        emit(opcode, operand, location, true);
     }
 
     Instruction lastInstruction() {
@@ -113,6 +136,11 @@ final class InstructionEmitter {
     }
 
     void jump(PbcOpcode opcode, Label target, SourceLocation location) throws CompilationException {
+        jump(opcode, target, location, synthetic);
+    }
+
+    void jump(PbcOpcode opcode, Label target, SourceLocation location, boolean synthetic)
+            throws CompilationException {
         Objects.requireNonNull(opcode, "opcode");
         Objects.requireNonNull(target, "target");
         Objects.requireNonNull(location, "location");
@@ -121,7 +149,12 @@ final class InstructionEmitter {
             throw new CompilationException(new CompilationDiagnostic(location,
                     CompilationDiagnosticCodes.INVALID_CONTROL_FLOW, "Opcode is not a jump instruction."));
         }
-        instructions.add(new Instruction(opcode, 0, target, location, -1));
+        instructions.add(new Instruction(opcode, 0, target, location, -1, synthetic));
+    }
+
+    void jumpSynthetic(PbcOpcode opcode, Label target, SourceLocation location)
+            throws CompilationException {
+        jump(opcode, target, location, true);
     }
 
     void prependGeneratorAnchor(SourceLocation location) {
@@ -143,12 +176,16 @@ final class InstructionEmitter {
     }
 
     void emitSetup(ExceptionRegion region) throws CompilationException {
+        emitSetup(region, synthetic);
+    }
+
+    void emitSetup(ExceptionRegion region, boolean synthetic) throws CompilationException {
         Objects.requireNonNull(region, "region");
         if (region.opcode != PbcOpcode.SETUP_EXCEPT && region.opcode != PbcOpcode.SETUP_FINALLY) {
             throw new CompilationException(new CompilationDiagnostic(region.location,
                     CompilationDiagnosticCodes.INVALID_CONTROL_FLOW, "Invalid exception setup opcode."));
         }
-        emit(region.opcode, 0, region.location);
+        emit(region.opcode, 0, region.location, synthetic);
         Instruction instruction = instructions.get(instructions.size() - 1);
         instruction.exceptionRegion = region;
         region.setup = instruction;
