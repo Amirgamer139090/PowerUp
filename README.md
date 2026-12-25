@@ -101,6 +101,7 @@ Requires Java 21 and produces `build/libs/powerup-0.1.0-alpha.1.jar`. The langua
 - [Stage 15 final validation](docs/stage15-final-validation.md) — subsystem audit, security review, stress results, benchmarks, and verification boundaries
 - [Ultimate Computer System hardware foundation](docs/hardware-foundation.md) — model/instance architecture, typed specifications, registry, persistence, and Stage 1 limits
 - [Hardware compatibility engine](docs/hardware-compatibility.md) — pairwise and whole-configuration physical, electrical, interface, firmware, and structural validation
+- [Standard manufacturing system](docs/hardware-manufacturing.md) — validated manufacturing catalog, resource-aware jobs, unique named component instances, NeoForge server integration, and recovery guarantees
 - [Changelog](CHANGELOG.md) — alpha release notes
 
 ## Known limitations
