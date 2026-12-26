@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "Q Q",
+    "GDG",
+    "Q Q"
+  ],
+  "key": {
+    "Q": "minecraft:quartz",
+    "G": "minecraft:gold_ingot",
+    "D": "minecraft:diamond"
+  },
+  "result": {
+    "id": "powerup:programmable_fabricator",
+    "count": 1
+  }
+}

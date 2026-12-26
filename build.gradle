@@ -37,6 +37,22 @@ base {
 // Mojang ships Java 21 to end users in 1.21.11, so mods should target Java 21.
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 
+sourceSets.test {
+    compileClasspath += sourceSets.main.output + configurations.compileClasspath
+    runtimeClasspath += sourceSets.main.output + configurations.runtimeClasspath
+}
+
+sourceSets {
+    standalone {
+        java {
+            srcDir 'src/main/java'
+            exclude 'dev/powerup/integration/**'
+            exclude 'dev/powerup/PowerUpMod.java'
+        }
+        resources.srcDir 'src/main/resources'
+    }
+}
+
 neoForge {
     // Specify the version of NeoForge to use.
     version = project.neo_version
@@ -183,8 +199,58 @@ tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8' // Use the UTF-8 charset for Java compilation
 }
 
+// Environment-gated integration harnesses are development-only and must not
+// ship in the distributable JAR. They remain on the test runtime classpath.
+tasks.named('jar', Jar) {
+    exclude 'dev/powerup/integration/neoforge/RobotServerIntegrationTest*.class'
+    exclude 'dev/powerup/integration/neoforge/StressServerIntegrationTest*.class'
+    exclude 'dev/powerup/integration/neoforge/IntegrationMatrixServerTest*.class'
+    exclude 'dev/powerup/integration/neoforge/EnergySystemsServerTest*.class'
+}
+
 tasks.named('test', Test) {
     useJUnitPlatform()
+}
+
+tasks.register('languageServer', JavaExec) {
+    group = 'development'
+    description = 'Runs the JDK-only Power Up! language server on standard input/output.'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'dev.powerup.tooling.lsp.LspServer'
+}
+
+tasks.register('powerupTools', JavaExec) {
+    group = 'development'
+    description = 'Runs the Power Up! developer CLI. Use -PtoolArgs="check file.pu" for arguments.'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'dev.powerup.tooling.cli.PowerUpTools'
+    if (project.hasProperty('toolArgs')) {
+        args project.property('toolArgs').toString().split(' ')
+    }
+}
+
+tasks.register('standaloneTools', JavaExec) {
+    group = 'development'
+    description = 'Runs the JDK-only standalone developer CLI without Minecraft or NeoForge.'
+    classpath = sourceSets.standalone.runtimeClasspath
+    mainClass = 'dev.powerup.tooling.cli.PowerUpTools'
+    if (project.hasProperty('toolArgs')) {
+        args project.property('toolArgs').toString().split(' ')
+    }
+}
+
+tasks.register('standaloneJar', Jar) {
+    group = 'build'
+    description = 'Builds the standalone runtime and developer-tools JAR without Minecraft integration.'
+    archiveClassifier = 'standalone'
+    from sourceSets.standalone.output
+    manifest {
+        attributes 'Main-Class': 'dev.powerup.tooling.cli.PowerUpTools'
+    }
+}
+
+tasks.named('assemble') {
+    dependsOn tasks.named('standaloneJar')
 }
 
 // IDEA no longer automatically downloads sources/javadoc jars for dependencies, so we need to explicitly enable the behavior.

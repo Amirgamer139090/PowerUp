@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "PPP",
+    "C C",
+    "III"
+  ],
+  "key": {
+    "P": "minecraft:prismarine_shard",
+    "C": "minecraft:copper_ingot",
+    "I": "minecraft:iron_ingot"
+  },
+  "result": {
+    "id": "powerup:hydroelectric_generator",
+    "count": 1
+  }
+}

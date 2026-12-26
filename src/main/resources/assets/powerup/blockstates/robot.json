@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "powerup:block/robot"
+    },
+    "facing=south": {
+      "model": "powerup:block/robot",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "powerup:block/robot",
+      "y": 270
+    },
+    "facing=east": {
+      "model": "powerup:block/robot",
+      "y": 90
+    }
+  }
+}

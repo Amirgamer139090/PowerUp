@@ -1,0 +1,95 @@
+name: Power Up! CI
+
+on:
+  push:
+    branches:
+      - main
+      - vibe/feat/parser-ast-225498
+  pull_request:
+    branches:
+      - main
+      - vibe/feat/parser-ast-225498
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: powerup-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Test and build (Java 21)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Verify Gradle wrapper
+        uses: gradle/actions/wrapper-validation@v4
+
+      - name: Run tests and build the NeoForge mod
+        run: ./gradlew clean build --no-daemon --stacktrace
+
+      - name: Run robot server integration test
+        env:
+          POWERUP_ROBOT_IT: ${{ runner.temp }}/powerup-robot-it.txt
+        run: |
+          mkdir -p run
+          echo "eula=true" > run/eula.txt
+          timeout 420s ./gradlew runServer --no-daemon
+          grep -q "ROBOT_IT_RESULT=PASS" "$POWERUP_ROBOT_IT"
+
+      - name: Install virtual display for client smoke test
+        run: sudo apt-get update && sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0
+
+      - name: Run client resource reload smoke test
+        env:
+          CI: true
+          NEOFORGE_CLIENT_SELFTEST: ${{ runner.temp }}/powerup-client-selftest.txt
+          LIBGL_ALWAYS_SOFTWARE: 1
+          GALLIUM_DRIVER: llvmpipe
+        run: |
+          timeout 180s xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClient --no-daemon
+          test -f "$NEOFORGE_CLIENT_SELFTEST"
+
+      - name: Upload client logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: powerup-client-logs-${{ github.sha }}
+          path: run/logs/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: powerup-test-reports
+          path: build/reports/tests/test/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload mod JAR
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: powerup-mod-${{ github.sha }}
+          path: build/libs/*.jar
+          if-no-files-found: error
+          retention-days: 14
