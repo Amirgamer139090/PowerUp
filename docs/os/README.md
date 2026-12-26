@@ -1,12 +1,13 @@
 # Power Up! operating-system ecosystem architecture
 
-> **Status: architecture specification only.** This document set describes a future programmable
-> firmware, bootloader, kernel, driver, service, and application ecosystem. It does not implement
-> PIOS, a bootloader, a kernel, a driver, an operating system, a GUI, or a new runtime. No production
-> source file is changed by this mission.
+> **Status: architecture specification with OS-1 firmware storage implemented.** The document set
+> describes the future programmable firmware, bootloader, kernel, driver, service, and application
+> ecosystem. OS-1 implements motherboard-bound firmware storage and image management only. PIOS,
+> firmware execution, a bootloader, a kernel, drivers, an operating system, a GUI, and recovery
+> execution are not implemented. No guest firmware API or new runtime is included.
 >
-> **Baseline audited:** `118ce6cca1bfc3f62b536aad96f0d22aa259a8c6fa3aabf9349726fa56570c63`
-> on `vibe/feat/parser-ast-225498`.
+> **Architecture baseline audited:** `3fa655ebfb8c677c691146c9a9ec78d2100c2d6884ef35bd4966924914adbc4e`
+> on `vibe/feat/parser-ast-225498`; OS-1 storage is implemented on the same branch.
 
 ## 1. Purpose and scope
 
@@ -84,7 +85,8 @@ parser, module registry, or host adapter accepts them.
 | Packages and modules | `PackageManager`, `PackageArchiveCodec`, `PackageManifest`, `PackageModuleLoader`, `StorageModuleLoader` | Reuse package identity, dependency resolution, and lazy module loading; OS metadata needs a versioned extension. |
 | Checkpoints and persistence | `CheckpointStore`, `VmCheckpointCodec`, `SchedulerCheckpoint`, `HardwareRuntimeStateCodec`, `HardwareSavedData`, `DesktopSavedData` | Persist stable records only; never serialize live JVM/VM objects as a shortcut. |
 | M26 replaceable OS | `ComputerOperatingSystem`, `OsBootloader`, `OsInstallationManager`, `OsPackageStore`, `OsPackageValidator`, `OsSystemServices` | Preserve legacy package slots and boot behavior while designing the larger ecosystem. |
-| PIOS and custom firmware | **Proposed** | Requires firmware storage metadata, a restricted firmware profile, and recovery slots. |
+| Firmware storage and images | **Implemented in OS-1:** `dev.powerup.hardware.firmware`, dedicated motherboard-bound backends, verified image envelopes, atomic state, and per-server persistence | Storage only; no firmware execution or guest API. |
+| PIOS and custom firmware | **Proposed** | Requires firmware execution profiles, a pinned PIOS resource, and recovery execution design. |
 | Multi-boot bootloader and catalog | **Proposed** | The existing `OsBootloader` is a host-side single-active-OS state machine, not a multi-boot guest bootloader. |
 | Kernel and OS process model | **Proposed** | Existing scheduler tasks are reusable identities, but OS processes, permissions, IPC, and kernel services are not present. |
 | Standard/custom/advanced drivers | **Proposed** | Current device bindings are fixed canonical operations; dynamic driver bindings require a reviewed host extension. |
@@ -123,7 +125,7 @@ parser, module registry, or host adapter accepts them.
 ### Architecture specification
 
 - [Layered architecture and runtime contracts](architecture.md)
-- [Firmware and PIOS](firmware.md)
+- [Firmware storage and proposed PIOS execution](firmware.md)
 - [Boot process and multi-boot](boot-process.md)
 - [Kernel, processes, memory, and system calls](kernel.md)
 - [Driver architecture](drivers.md)

@@ -1,9 +1,9 @@
 # Architecture Decision Records (ADRs)
 
-> **Status: OS-0 contract freeze.** Each decision below is either `ACCEPTED` (frozen architecture
-> contract) or `DEFERRED` (blocked on an explicit prerequisite). No decision authorizes implementation.
-> All source class and method references were verified against the audited baseline at commit
-> `3fa655ebfb8c677c691146c9a9ec78d2100c2d6884ef35bd4966924914adbc4e`.
+> **Status: OS-0 contract freeze with OS-1 implementation note.** Each decision below is either
+> `ACCEPTED` (frozen architecture contract) or `DEFERRED` (blocked on an explicit prerequisite). ADR-B
+> storage and image management are implemented in OS-1; firmware execution and all later OS layers
+> remain proposed. No decision beyond the explicitly approved OS-1 scope authorizes implementation.
 
 ## Decision index
 
@@ -82,22 +82,23 @@
      model, registry, manufacturing, and codec changes; duplicates platform metadata).
   3. Storing firmware on the boot HDD/SSD alongside OS volumes (rejected: firmware must survive OS
      disk corruption and cannot be controlled by a potentially malicious OS).
-  4. A dedicated motherboard-bound `StorageBackend` instance using proposed `data/firmware/...` paths
-     in the existing `data` namespace (selected: requires no storage codec change, no hardware subtype
-     change, and keeps firmware physically/logically separate via a dedicated backend).
+  4. A dedicated motherboard-bound `StorageBackend` instance using dedicated `data/firmware/...` record
+     keys in the existing `data` namespace (selected and implemented in OS-1: requires no storage codec
+     change, no hardware subtype change, and keeps firmware physically/logically separate via a dedicated
+     backend).
 - **Selected decision:** Firmware storage is a **dedicated `StorageBackend` instance bound to the
-  motherboard/platform component instance ID**, using proposed `data/firmware/...` record paths in the
-  existing `data` namespace. The binding record includes: computer ID, motherboard/platform component
-  instance ID, platform key and model revision, region capacity/quota, format version, primary/custom/
-  recovery slot identities, active descriptor, candidate generation, and integrity hash. `FirmwareId`
-  (bounded identifier + integer revision) distinguishes PIOS, custom firmware, and recovery images.
-  Proposed initial bounds: image size ≤ 1,048,576 bytes (matching default `StorageProfile.maxRecordBytes`),
-  three slots (primary/custom/recovery), at most one candidate update in flight. Atomic replacement
-  uses the existing generation-checked `atomicReplace` pattern with the active descriptor as the single
-  commit point. When the motherboard is replaced, the firmware region binding is re-derived from the
-  new motherboard instance ID; previous region records are retained diagnostically but not automatically
-  trusted for the new hardware. If firmware storage becomes unavailable, boot enters recovery/FAULT
-  without touching OS volumes.
+  motherboard component instance ID**, using dedicated `data/firmware/...` record paths in the existing
+  `data` namespace. The OS-1 binding contains the computer UUID and motherboard component instance UUID;
+  platform and model metadata are evaluated separately during compatibility checks. `FirmwareImageId`
+  is the stable bounded image identity and is distinct from its semantic image version. OS-1 implements
+  `data/firmware/active.bin`, `data/firmware/images/<imageId>.bin`, and
+  `data/firmware/candidates/<imageId>.bin` with default bounds of 8 MiB total capacity, 1 MiB per image
+  role, 64 KiB active metadata, four custom images, two primary images including history, and eight
+  total images. Atomic replacement uses the existing generation-checked `atomicReplace` pattern with
+  the active-state record as the single commit point. When the motherboard is replaced, a new binding
+  and region are created; previous region records are retained diagnostically but not automatically
+  trusted for the new hardware. If firmware storage becomes unavailable, loading fails closed without
+  touching OS volumes.
 - **Technical justification:** A dedicated backend over the existing `data` namespace requires zero
   changes to `StorageIdentifier`, `StorageProfile`, or existing codecs. The motherboard component
   instance ID provides a stable hardware binding without inventing a new hardware subtype. The active
@@ -107,7 +108,7 @@
   firmware installation. CRC/hash detects corruption but is not authentication; a future distribution
   signature scheme is a separate decision.
 - **Compatibility implications:** No change to `StorageIdentifier` namespaces, `StorageProfile`
-  defaults, or existing hardware subtypes. The `data/firmware/...` paths are proposed record keys in a
+  defaults, or existing hardware subtypes. The `data/firmware/...` record keys are implemented in a
   dedicated backend, not VFS paths visible to guest programs.
 - **Persistence and migration implications:** New firmware records use a versioned codec with strict
   UTF-8, CRC, bounded lengths, duplicate rejection, and trailing-data rejection. No migration of
@@ -116,9 +117,10 @@
 - **Required future tests:** Firmware region round-trip; motherboard replacement rebinding; storage
   unavailability behavior; corrupt/oversized/trailing-data image rejection; atomic update preserving
   previous active descriptor; primary/custom/recovery slot isolation.
-- **Implementation boundary:** This ADR freezes the storage representation and identity model. It does
-  not implement firmware storage, image codecs, slot management, or update logic. A future typed
-  hardware-metadata extension for firmware capacity is a separate, optional decision.
+- **Implementation boundary:** OS-1 implements the dedicated firmware region, image identity/content
+  codecs, installation and selection metadata, atomic updates, recovery protection, and persistence.
+  It does not implement firmware execution, PIOS, bootloaders, kernels, drivers, or recovery execution.
+  A future typed hardware-metadata extension for firmware capacity remains optional.
 
 ---
 
@@ -187,17 +189,18 @@
      (selected: recovery firmware runs in the restricted environment without trusting active firmware;
      emergency reflash is owner/server-authorized host infrastructure, not a guest OS).
 - **Selected decision:** Recovery uses two independent levels. **Level 1 — recovery firmware:** a
-  separately stored, verified recovery image (ADR-B `slot-recovery.bin`) executes in the restricted
-  firmware environment. It can inspect firmware metadata, restore a known-good primary/custom image,
-  or select default PIOS. It never requires the broken custom firmware or installed OS to execute.
+  separately stored, verified recovery image in the ADR-B dedicated image region with role `RECOVERY`
+  executes in the restricted firmware environment (execution is proposed, not implemented). It can inspect
+  firmware metadata, restore a known-good primary/custom image, or select default PIOS. It never requires
+  the broken custom firmware or installed OS to execute.
   **Level 2 — host-authorized emergency reflash:** if firmware metadata or all firmware images are
   corrupt, the server owner can restore a future pinned default-PIOS resource through a proposed
   server-side installation path reusing existing SavedData patterns. This is emergency host
   infrastructure, not a Java recovery OS and not a normal boot path. Recovery preserves user data and
   OS volumes; it never formats `/data`, `/programs`, `/system/packages`, or OS volumes. Recovery
-  images are player-replaceable only through owner/server-authorized installation (same authorization
-  as custom firmware). Integrity uses SHA-256 content hashes; authenticity beyond hash is a future
-  signature decision. Automatic recovery attempts are bounded (proposed: at most 3 per power cycle)
+  images are player-replaceable only through owner/server-authorized installation in the future
+  architecture; OS-1 currently treats recovery images as write-once and rejects replacement.
+  Integrity uses SHA-256 content hashes; authenticity beyond hash is a future signature decision. Automatic recovery attempts are bounded (proposed: at most 3 per power cycle)
   before requiring explicit host/owner intervention.
 - **Technical justification:** The recovery firmware image is just another PBC module admitted through
   the canonical verifier, executed with the same restricted profile as ADR-C. The emergency reflash
@@ -215,8 +218,9 @@
   missing/damaged main storage behavior; bounded retry; owner-authorized emergency reflash; user data
   preservation across all recovery paths.
 - **Implementation boundary:** This ADR freezes the recovery architecture and trust model. It does not
-  implement recovery firmware, emergency reflash, or any recovery code. A pinned default-PIOS resource
-  and server-side installation path are future prerequisites for Level 2.
+  implement recovery firmware, emergency reflash, or any recovery code. OS-1 implements only verified
+  recovery image storage and write-once protection. A pinned default-PIOS resource and server-side
+  installation path are future prerequisites for Level 2.
 
 ---
 

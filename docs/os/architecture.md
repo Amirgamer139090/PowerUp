@@ -1,7 +1,8 @@
 # Layered architecture and runtime contracts
 
-> **Status: proposed architecture.** Existing classes named in the “Existing reuse” sections are
-> present at the audited baseline. Names introduced for the OS ecosystem are proposed contracts,
+> **Status: proposed architecture with OS-1 firmware storage implemented.** Existing classes named in the
+> “Existing reuse” sections are present in the source tree. OS-1 implements only the firmware storage
+> and image-management layer; firmware execution and the other OS layers remain proposed contracts,
 > not classes that currently exist.
 >
 > **Authoritative decisions:** ADR-A through ADR-L in [decisions.md](decisions.md).
@@ -45,6 +46,7 @@ policy, or driver policy in Java and then call that a guest OS.
 | Canonical runtime | Verified PBC execution, cooperative scheduling, cancellation, GC, checkpoints | **Existing** | `ComputerRuntime`, `Scheduler`, `VirtualMachine`, `VmExecutionSession` |
 | Hardware and platform model | Immutable models/instances, compatibility, platform readiness, ports and peripherals | **Existing** | `HardwareModelRegistry`, `HardwareCompatibilityEngine`, `DevicePlatformService`, `PeripheralConnectionService` |
 | Execution profile | Immutable CPU/RAM/storage/GPU/network/power/thermal snapshot and fingerprint | **Existing** | `RuntimeHardwareProfile`, `HardwareExecutionProfile` |
+| Firmware storage and images | Motherboard-bound dedicated records, verified images, installation metadata, and atomic selection | **Implemented in OS-1 (storage only)** | `dev.powerup.hardware.firmware`, `StorageBackend`, hardware identities |
 | Firmware environment | Restricted execution domain for PIOS/custom firmware and recovery | **Proposed** | Canonical runtime plus a firmware-specific profile and firmware storage binding |
 | Boot manager | POST handoff, boot catalog, entry selection, loader invocation, recovery transitions | **Proposed** | Firmware environment, boot volume, `DesktopPostService`, storage catalog |
 | Kernel | Process, memory, filesystem, device, permission, IPC, power and service policy | **Proposed** | Bootloader, canonical scheduler/VM, host syscall bridge |
@@ -104,8 +106,8 @@ The following APIs were inspected in the source tree, not inferred from a previo
   and `STORAGE`. `HardwareFirmwareCapability` and `PlatformCapability` provide other typed metadata,
   but they are not automatically guest grants.
 - `StorageIdentifier` accepts only `program`, `data`, and `checkpoint` namespaces. A firmware
-  namespace cannot be invented in a record without a compatibility decision. The recommended design
-  uses a dedicated firmware backend with proposed `data/firmware/...` paths in the existing `data`
+  namespace cannot be invented in a record without a compatibility decision. OS-1 uses a dedicated
+  firmware backend with implemented `data/firmware/...` record keys in the existing `data`
   namespace, not the ordinary OS disk.
 - `StorageDeviceRouter` does not implement a mount table, partition table, OS volume catalog, or
   arbitrary filesystem permissions. Those are proposed metadata/policy layers over existing backends.
@@ -116,8 +118,9 @@ The following APIs were inspected in the source tree, not inferred from a previo
 - `ComputerOperatingSystem`/`OsBootloader` implements `NO_OS`, `BOOTLOADER`, `BOOTING`, `READY`,
   `RECOVERY`, and `BOOT_ERROR` for the M26 package contract. It does not execute a complete guest
   kernel or multi-boot catalog.
-- There is no firmware-storage subtype in `HardwareSubtype`, no dedicated firmware execution profile,
-  no dynamic driver lifecycle, and no display rendering/input delivery implementation.
+- `HardwareSubtype` still has no firmware-storage subtype. OS-1 implements the approved logical
+  motherboard-bound region instead of adding a hardware subtype; no dedicated firmware execution
+  profile, dynamic driver lifecycle, or display rendering/input delivery implementation exists.
 
 ## 4. Identity, versioning, and ownership
 
@@ -134,13 +137,14 @@ The following APIs were inspected in the source tree, not inferred from a previo
 | Hardware profile | SHA-256 `fingerprint` | Any relevant hardware change invalidates execution and requires revalidation. |
 | Package | existing `PackageId`, `SemanticVersion`, archive hash | Reuse package identity and dependency semantics. |
 
-### 4.2 Proposed OS identities
+### 4.2 OS identities
 
-The following are conceptual typed identifiers, not existing Java records:
+The following are typed identifiers. `FirmwareImageId` is implemented by OS-1; the remaining entries
+are proposed conceptual identifiers, not existing Java records:
 
 | Proposed identifier | Recommended form and bound | Purpose |
 | --- | --- | --- |
-| `FirmwareId` | `[A-Za-z0-9][A-Za-z0-9._-]{0,63}` plus integer revision | Distinguishes PIOS, custom firmware, and recovery images. |
+| `FirmwareImageId` | Implemented bounded identifier; semantic image version is separate | Distinguishes PIOS, custom firmware, and recovery images without using display names as keys. |
 | `BootEntryId` | Same bounded identifier syntax | Stable key in the boot catalog; never use display text as identity. |
 | `VolumeId` | UUID or bounded identifier with a separate device component UUID | Logical storage region; device identity remains separate. |
 | `DriverId` | Bounded identifier plus semantic version and content hash | Driver package and loaded instance identity. |
@@ -380,7 +384,7 @@ The frozen Architecture Decision Records for this specification are in
 
 | Decision | ADR | Status | Recommended direction | Alternatives and reason |
 | --- | --- | --- | --- | --- |
-| Firmware storage binding | ADR-B | ACCEPTED | Dedicated motherboard-bound `StorageBackend` using proposed `data/firmware/...` paths in the existing `data` namespace and a separate profile. | A new `firmware` namespace would be clearer but requires a storage codec/migration change; raw block partitioning is not supported by current code. |
+| Firmware storage binding | ADR-B | ACCEPTED | Dedicated motherboard-bound `StorageBackend` using implemented `data/firmware/...` record keys in the existing `data` namespace and a separate profile. | A new `firmware` namespace would be clearer but requires a storage codec/migration change; raw block partitioning is not supported by current code. |
 | OS package metadata | ADR-F | ACCEPTED | Extend the existing package envelope with a backward-compatible versioned OS manifest, retaining one package identity/dependency graph. | A separate OS package database would duplicate dependency and installation responsibilities. Legacy M26 `OsPackage` v1 must remain supported through an adapter/migration. |
 | Dynamic drivers | ADR-H | **DEFERRED** | Extend the existing device binding/capability bridge with versioned, authorized driver operations. **Prerequisite: binding extension design.** | A parallel driver registry would violate the no-duplicate-systems rule; leaving bindings fixed makes custom drivers impossible. |
 | Process mapping | ADR-G | ACCEPTED | Use canonical scheduler task IDs as initial process IDs and existing guest async tasks for threads. | A new process/thread scheduler would be a parallel scheduler; richer process models require a canonical runtime extension. |

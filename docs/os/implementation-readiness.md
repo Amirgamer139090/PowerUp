@@ -1,17 +1,17 @@
 # OS Implementation Readiness
 
-> **Status: OS-0 contract freeze.** This document assesses readiness for each roadmap milestone based
-> on the frozen ADRs in [decisions.md](decisions.md) and the authoritative contracts in
-> [contracts.md](contracts.md). It does not authorize implementation. Source references verified
-> against baseline commit `3fa655ebfb8c677c691146c9a9ec78d2100c2d6884ef35bd4966924914adbc4e`.
+> **Status: OS-0 contract freeze with OS-1 storage implementation status.** This document assesses
+> readiness for each roadmap milestone based on the frozen ADRs in [decisions.md](decisions.md) and the
+> authoritative contracts in [contracts.md](contracts.md). It does not authorize implementation. OS-1
+> implements storage only; OS-2 has not started.
 
 ## 1. Readiness summary
 
 | Milestone | Depends on | ADR status | Readiness | Blocking prerequisite |
 | --- | --- | --- | --- | --- |
 | OS-0: Contract freeze | This review | All | **COMPLETE** (this mission) | — |
-| OS-1: Firmware region and recovery records | OS-0 | ADR-B ACCEPTED | **READY** | None |
-| OS-2: Restricted firmware runner | OS-1 | ADR-C ACCEPTED | **READY** | Pinned default-PIOS resource (future) |
+| OS-1: Firmware region and recovery records | OS-0 | ADR-B ACCEPTED | **COMPLETE WITH LIMITATIONS** (storage only) | Firmware execution and recovery execution remain deferred |
+| OS-2: Restricted firmware runner | OS-1 | ADR-C ACCEPTED | **BLOCKED / NOT STARTED** | Pinned default-PIOS resource and explicit OS-2 approval |
 | OS-3: Boot catalog and bootloader | OS-2 | ADR-E, ADR-F ACCEPTED | **READY** | None |
 | OS-4: Kernel ABI and process model | OS-3 | ADR-G ACCEPTED | **READY** | None (priority scheduling deferred, not blocking) |
 | OS-5: Volumes and release packages | OS-1, OS-3 | ADR-F ACCEPTED | **READY** | Package manifest extension design (future) |
@@ -25,7 +25,7 @@
 | ADR | Decision | Implementation impact |
 | --- | --- | --- |
 | ADR-A | Single canonical execution pipeline; host is root of trust | All milestones reuse existing VM/scheduler/compiler; no new runtime |
-| ADR-B | Dedicated motherboard-bound firmware backend with `data/firmware/...` paths | OS-1 can implement firmware storage without storage codec changes |
+| ADR-B | Dedicated motherboard-bound firmware backend with `data/firmware/...` paths | **OS-1 implemented:** storage, image identity, integrity, atomic selection, recovery protection, and persistence; execution remains proposed |
 | ADR-C | PIOS as guest program with narrowed `RuntimeHardwareProfile`; default-deny API | OS-2 can implement firmware runner using existing profile contract |
 | ADR-D | Two-level independent recovery (recovery firmware + emergency reflash) | OS-1/OS-2 include recovery records and paths |
 | ADR-E | Boot state machine mapped to existing lifecycle states; M26 preserved | OS-3 can implement boot catalog without replacing M26 |
@@ -64,8 +64,8 @@ These gaps affect implementation planning but do not block the frozen architectu
 
 ```text
 OS-0 (this mission) — COMPLETE
-  └── OS-1: Firmware region and recovery records — READY (ADR-B)
-        └── OS-2: Restricted firmware runner — READY (ADR-C; needs PIOS resource)
+  └── OS-1: Firmware region and recovery records — COMPLETE WITH LIMITATIONS (storage only)
+        └── OS-2: Restricted firmware runner — BLOCKED / NOT STARTED (needs PIOS resource and approval)
               └── OS-3: Boot catalog and bootloader — READY (ADR-E, ADR-F)
                     └── OS-4: Kernel ABI and process model — READY (ADR-G)
                           ├── OS-5: Volumes and release packages — READY (ADR-F)
@@ -89,10 +89,12 @@ CI/signature/remote/PR verification.
 
 **READY WITH DOCUMENTED DEFERMENTS.**
 
-Eleven of twelve ADRs are ACCEPTED and frozen. OS-1 through OS-5 have no blocking architectural
-prerequisites. OS-6 (Driver system) and everything downstream (OS-7, OS-8, GUI-1) are blocked on a
-single deferred decision: ADR-H, the versioned host-authorized device binding extension. The priority
-scheduling sub-decision (ADR-G) is deferred but non-blocking because priorities are advisory-only in
-the frozen design.
+Eleven of twelve ADRs are ACCEPTED and frozen. OS-1 firmware storage is implemented with documented
+limitations: recovery images are write-once, primary history is capped at two installations without a
+primary-removal operation, and no firmware execution or recovery execution exists.
+OS-2 has not started and requires a pinned default-PIOS resource plus explicit approval. OS-6 (Driver
+system) and everything downstream (OS-7, OS-8, GUI-1) remain blocked on ADR-H, the versioned
+host-authorized device binding extension. The priority scheduling sub-decision (ADR-G) is deferred but
+non-blocking because priorities are advisory-only in the frozen design.
 
-No implementation has started. This document authorizes nothing.
+No OS-2 implementation has started. This document authorizes nothing.

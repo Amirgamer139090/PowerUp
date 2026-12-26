@@ -1,7 +1,8 @@
 # Storage, packages, installation, and lazy loading
 
-> **Status: existing storage foundations; proposed OS layout and metadata.** No partition system,
-> mount manager, OS release format, or new package database is implemented by this specification.
+> **Status: existing storage foundations with OS-1 firmware storage implemented; other OS layout and
+> metadata remain proposed.** No partition system, mount manager, OS release format, or new package
+> database is implemented by this specification.
 >
 > **Authoritative contracts:** ADR-F (multi-boot/storage), ADR-J (lazy loading/memory) in
 > [decisions.md](decisions.md); contracts C-06/C-10 in [contracts.md](contracts.md).
@@ -34,7 +35,7 @@ use bounded encoded identifiers.
 
 | Region | Proposed records / paths | Owner and access |
 | --- | --- | --- |
-| Motherboard firmware region | Dedicated backend: `data/firmware/active.bin`, `slot-primary.bin`, `slot-custom.bin`, `slot-recovery.bin`, `config.bin` | Firmware/recovery only; separate from ordinary OS disk and not exposed through guest `/data`. |
+| Motherboard firmware region | **Implemented in OS-1:** dedicated backend with `data/firmware/active.bin`, `data/firmware/images/<imageId>.bin`, and `data/firmware/candidates/<imageId>.bin` | Firmware host/recovery metadata only; separate from ordinary OS disk and not exposed through guest `/data`. |
 | Boot volume | `/system/boot/catalog.bin`, `/system/boot/loader.pbc`, recovery bootloader records | Bootloader/firmware read; owner-authorized installation; no arbitrary OS writes. |
 | Legacy M26 OS slot area | `/system/os/active.bin`, `/system/os/slot0.bin`, `/system/os/slot1.bin`, optional `/system/os/*.pkg` | Existing M26 compatibility; preserved during migration. |
 | OS volume per installation | `/os/<osId>/kernel.pbc`, `/os/<osId>/loader.pbc`, `/os/<osId>/drivers/...`, `/os/<osId>/services/...`, `/os/<osId>/apps/...` | Access controlled by boot entry, OS identity and volume policy. |

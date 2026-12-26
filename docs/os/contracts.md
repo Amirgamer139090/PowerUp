@@ -1,18 +1,18 @@
 # OS Architecture Contracts
 
-> **Status: OS-0 contract freeze.** This document is the single authoritative definition for each
-> major OS contract. Other documents link here rather than duplicating specifications. All source
-> references were verified against baseline commit `3fa655ebfb8c677c691146c9a9ec78d2100c2d6884ef35bd4966924914adbc4e`.
-> Proposed APIs and records are illustrative, not implemented.
+> **Status: OS-0 contracts frozen; OS-1 firmware storage implemented where marked.** This document is
+> the single authoritative definition for each major OS contract. Other documents link here rather than
+> duplicating specifications. Source references were verified against the audited source tree. Proposed
+> APIs and records are illustrative, not implemented; OS-1 storage APIs are identified explicitly.
 
 ## Contract index
 
 | Contract | Authoritative definition | Status |
 | --- | --- | --- |
 | Execution pipeline | ADR-A in [decisions.md](decisions.md#adr-a-execution-and-trust-architecture) | ACCEPTED |
-| Firmware storage | ADR-B + [firmware.md](firmware.md) §3 | ACCEPTED |
-| Firmware execution | ADR-C + [firmware.md](firmware.md) §2 | ACCEPTED |
-| Recovery | ADR-D + [firmware.md](firmware.md) §5 | ACCEPTED |
+| Firmware storage | ADR-B + [firmware.md](firmware.md) §1–6 | IMPLEMENTED (OS-1 storage; execution proposed) |
+| Firmware execution | ADR-C in [decisions.md](decisions.md#adr-c-pios-and-restricted-firmware-execution) | ACCEPTED |
+| Recovery | ADR-D in [decisions.md](decisions.md#adr-d-independent-recovery-architecture) | ACCEPTED |
 | Boot chain | ADR-E + [boot-process.md](boot-process.md) §2 | ACCEPTED |
 | Multi-boot and volumes | ADR-F + [storage-and-packages.md](storage-and-packages.md) §2 | ACCEPTED |
 | Kernel and processes | ADR-G + [kernel.md](kernel.md) §3 | ACCEPTED |
@@ -58,43 +58,46 @@ stages. No new profile type is required.
 
 ## C-02: Firmware storage contract
 
-**Authority:** ADR-B. **Status:** ACCEPTED. **Detail:** [firmware.md](firmware.md) §3.
+**Authority:** ADR-B. **Status:** IMPLEMENTED for OS-1 storage and image management; firmware execution
+remains proposed. **Detail:** [firmware.md](firmware.md).
 
-Firmware storage is a dedicated `StorageBackend` instance bound to the motherboard/platform component
-instance ID, using proposed `data/firmware/...` record paths in the existing `data` namespace.
+Firmware storage is a dedicated `StorageBackend` instance bound to exactly one computer and motherboard
+component instance through `FirmwareStorageBinding`. The implementation is in
+`dev.powerup.hardware.firmware`; it does not change `StorageIdentifier` namespaces or guest VFS.
 
-**Binding record fields:** computer ID, motherboard component instance ID, platform key + revision,
-region capacity/quota, format version, slot identities (primary/custom/recovery), active descriptor,
-candidate generation, integrity hash.
-
-**Proposed record paths:**
+**Implemented record paths:**
 | Path | Purpose |
 | --- | --- |
-| `data/firmware/active.bin` | Active descriptor (commit point) |
-| `data/firmware/slot-primary.bin` | Default PIOS image |
-| `data/firmware/slot-custom.bin` | Custom firmware |
-| `data/firmware/slot-recovery.bin` | Independent recovery image |
-| `data/firmware/config.bin` | Bounded firmware settings |
-| `data/firmware/history.bin` | Update/recovery metadata (optional) |
+| `data/firmware/active.bin` | Versioned active-state, installation, selection, and pending-update record |
+| `data/firmware/images/<imageId>.bin` | Immutable verified image envelope and content |
+| `data/firmware/candidates/<imageId>.bin` | Staged content during an atomic update |
 
-**Proposed bounds:** image ≤ 1,048,576 bytes; 3 slots; ≤ 1 candidate update in flight;
-config ≤ 4,096 bytes.
+**Implemented default bounds:** total capacity 8,388,608 bytes; primary/custom/recovery content
+1,048,576 bytes each; active metadata 65,536 bytes; four custom images; two primary images including
+history; eight total images; 64 storage records; 32,768-byte image metadata allowance; 64 diagnostics.
 
 **Invariants:**
-- Firmware region is not exposed through guest `/data` API.
-- Custom firmware cannot overwrite primary or recovery slots.
-- Active descriptor replacement is the single atomic commit point.
-- Motherboard replacement re-derives the binding; previous records are diagnostic only.
+- Firmware records are not exposed through guest `/data` or ordinary HDD/SSD routing.
+- Image content and immutable technical metadata are separate from mutable installation and selection
+  metadata; display names are never identity keys.
+- Active-state replacement is the atomic selection/commit point; pending candidates are reconciled on
+  reload without changing the previous active image.
+- Recovery images are write-once in OS-1 and are protected from ordinary updates.
+- Motherboard replacement creates a new binding; old regions are diagnostic only.
 
-**Existing APIs reused:** `StorageBackend`, `StorageIdentifier` (data namespace), `StorageProfile`.
-**Proposed records:** Firmware manifest, image codec, binding record. All versioned, strict UTF-8,
-CRC, bounded, trailing-data rejecting.
+**Implemented APIs:** `FirmwareStorage`, `FirmwareStorageManager`, `FirmwareImage`,
+`FirmwareImageMetadata`, `FirmwareImageInstallation`, `FirmwareImageCodec`, `FirmwareStorageCodec`,
+`FirmwareCompatibility`, and the host operations in `FirmwareServerRuntime`.
+
+**Persistence:** the new `powerup_firmware_storage` SavedData type reuses `ComputerStorageBackend`
+serialization. Existing Stage 1–8 SavedData formats are unchanged. Firmware execution, PIOS, recovery
+execution, and emergency reflash remain proposed.
 
 ---
 
 ## C-03: Firmware execution contract
 
-**Authority:** ADR-C. **Status:** ACCEPTED. **Detail:** [firmware.md](firmware.md) §2.
+**Authority:** ADR-C in [decisions.md](decisions.md#adr-c-pios-and-restricted-firmware-execution). **Status:** ACCEPTED; execution is not implemented. **Detail:** [firmware.md](firmware.md) §7.
 
 PIOS and custom firmware execute as Power Up! PBC through the canonical runtime with a narrowed
 immutable profile implementing `RuntimeHardwareProfile`.
@@ -126,14 +129,20 @@ filesystem, Minecraft internals, another computer's records.
 
 ## C-04: Recovery contract
 
-**Authority:** ADR-D. **Status:** ACCEPTED. **Detail:** [firmware.md](firmware.md) §5.
+**Authority:** ADR-D in [decisions.md](decisions.md#adr-d-independent-recovery-architecture). **Status:** ACCEPTED; OS-1 implements recovery image storage only, while recovery execution and emergency reflash remain proposed. **Detail:** [firmware.md](firmware.md) §5 and §7.
 
-Two independent recovery levels:
+Two independent recovery levels are proposed:
 
-1. **Recovery firmware:** verified image in `slot-recovery.bin`, executes in restricted firmware
-   environment without trusting active firmware or OS. Can restore known-good images or select PIOS.
-2. **Host-authorized emergency reflash:** server owner restores a future pinned default-PIOS resource
-   through proposed server-side installation path. Host infrastructure, not a guest OS.
+1. **Recovery firmware (proposed execution):** a verified image in the dedicated firmware region,
+   stored under `data/firmware/images/<imageId>.bin` with role `RECOVERY`. A future restricted firmware
+   environment would execute it without trusting active firmware or OS and could restore known-good
+   images or select PIOS. OS-1 does not execute this image.
+2. **Host-authorized emergency reflash (proposed):** the server owner restores a future pinned
+   default-PIOS resource through a proposed server-side installation path. Host infrastructure, not a
+   guest OS.
+
+The execution and recovery invariants below are proposed; OS-1 implements only verified recovery
+storage, recovery-region protection, and deterministic persistence.
 
 **Invariants:**
 - Recovery never requires broken firmware or installed OS to execute.

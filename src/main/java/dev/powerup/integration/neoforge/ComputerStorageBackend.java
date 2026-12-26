@@ -1,6 +1,6 @@
 package dev.powerup.integration.neoforge;
 
-import dev.powerup.runtime.storage.StorageBackend;
+import dev.powerup.hardware.firmware.FirmwareStorageBackend;
 import dev.powerup.runtime.storage.StorageException;
 import dev.powerup.runtime.storage.StorageIdentifier;
 import dev.powerup.runtime.storage.StorageMetadata;
@@ -22,7 +22,7 @@ import java.util.Objects;
 import java.util.TreeMap;
 import java.util.zip.CRC32;
 
-public final class ComputerStorageBackend implements StorageBackend {
+public final class ComputerStorageBackend implements FirmwareStorageBackend {
     private static final int RECORD_OVERHEAD = 32;
     private static final int SERIAL_MAGIC = 0x50434453;
     private static final int SERIAL_VERSION = 1;
