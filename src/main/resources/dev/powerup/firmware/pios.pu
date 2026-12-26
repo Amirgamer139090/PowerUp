@@ -1,0 +1,130 @@
+# PIOS — PowerUp! Operating System firmware
+# Real Power Up! guest program for OS-2 restricted firmware execution.
+#
+# PIOS responsibilities (minimal for OS-2):
+#   1. Initialize firmware startup
+#   2. Inspect authorized motherboard/platform information (provided by host)
+#   3. Inspect only permitted hardware information (provided by host)
+#   4. Validate minimum startup requirements
+#   5. Detect and report hardware or compatibility problems
+#   6. Produce a structured startup result
+#   7. Enter a stable firmware-ready state
+#
+# Entry point: firmware_main(platform_info)
+#   platform_info: dict with keys:
+#     - platform_family: str (e.g. "DESKTOP", "LAPTOP", "SERVER", "MICROCONTROLLER", "EMBEDDED")
+#     - architecture: str (e.g. "x86_64", "aarch64")
+#     - firmware_version: int (minimum supported version)
+#     - memory_bytes: int (available RAM)
+#     - cpu_cores: int
+#     - has_storage: bool
+#     - has_power: bool
+#
+# Returns: dict with keys:
+#     - status: str ("READY", "INCOMPATIBLE", "INSUFFICIENT_INFORMATION", "ERROR")
+#     - firmware_version: int
+#     - checks: list of str (diagnostic messages)
+#     - ready: bool
+
+PIOS_VERSION = 1
+
+MIN_MEMORY_BYTES = 1048576          # 1 MiB minimum
+MIN_CPU_CORES = 1
+MIN_FIRMWARE_VERSION = 1
+
+def _check(condition, message, checks):
+    if not condition:
+        checks.append(message)
+    return condition
+
+def _validate_platform(platform_info, checks):
+    # Validate platform family
+    family = platform_info.get("platform_family", "")
+    valid_families = ["DESKTOP", "LAPTOP", "SERVER", "MICROCONTROLLER", "EMBEDDED"]
+    _check(family in valid_families, "INVALID_PLATFORM_FAMILY: " + family, checks)
+
+    # Validate architecture
+    arch = platform_info.get("architecture", "")
+    _check(len(arch) > 0, "MISSING_ARCHITECTURE", checks)
+
+    # Validate firmware version
+    fw_version = platform_info.get("firmware_version", 0)
+    _check(fw_version >= MIN_FIRMWARE_VERSION,
+           "FIRMWARE_VERSION_TOO_OLD: " + str(fw_version), checks)
+
+    return family in valid_families and len(arch) > 0 and fw_version >= MIN_FIRMWARE_VERSION
+
+def _validate_hardware(platform_info, checks):
+    # Validate minimum memory
+    memory = platform_info.get("memory_bytes", 0)
+    _check(memory >= MIN_MEMORY_BYTES,
+           "INSUFFICIENT_MEMORY: " + str(memory), checks)
+
+    # Validate minimum CPU cores
+    cores = platform_info.get("cpu_cores", 0)
+    _check(cores >= MIN_CPU_CORES,
+           "INSUFFICIENT_CPU: " + str(cores), checks)
+
+    # Validate storage presence
+    has_storage = platform_info.get("has_storage", False)
+    _check(has_storage, "NO_STORAGE_DEVICE", checks)
+
+    # Validate power availability
+    has_power = platform_info.get("has_power", False)
+    _check(has_power, "NO_POWER_SOURCE", checks)
+
+    return memory >= MIN_MEMORY_BYTES and cores >= MIN_CPU_CORES and has_storage and has_power
+
+def firmware_main(platform_info):
+    """
+    PIOS firmware entry point.
+
+    Args:
+        platform_info: dict containing authorized platform and hardware information
+                          provided by the host. The guest cannot query the host
+                          directly — all information flows through this argument.
+
+    Returns:
+        dict with structured startup result:
+            status: "READY" | "INCOMPATIBLE" | "INSUFFICIENT_INFORMATION" | "ERROR"
+            firmware_version: int
+            checks: list of diagnostic strings
+            ready: bool
+    """
+    checks = []
+
+    if platform_info is None:
+        return {
+            "status": "ERROR",
+            "firmware_version": PIOS_VERSION,
+            "checks": ["NULL_PLATFORM_INFO"],
+            "ready": False
+        }
+
+    # Step 1: Validate platform information
+    platform_ok = _validate_platform(platform_info, checks)
+
+    # Step 2: Validate hardware information
+    hardware_ok = _validate_hardware(platform_info, checks)
+
+    # Step 3: Determine overall status
+    if platform_ok and hardware_ok:
+        status = "READY"
+        ready = True
+    elif not platform_ok:
+        status = "INCOMPATIBLE"
+        ready = False
+    else:
+        status = "INSUFFICIENT_INFORMATION"
+        ready = False
+
+    # Step 4: Produce structured startup result
+    return {
+        "status": status,
+        "firmware_version": PIOS_VERSION,
+        "checks": checks,
+        "ready": ready
+    }
+
+# Stable firmware-ready state marker
+FIRMWARE_READY = True

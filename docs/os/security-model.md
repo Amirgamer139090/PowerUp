@@ -1,16 +1,18 @@
 # OS Security Model
 
-> **Status: OS-0 contract freeze.** This document is the authoritative security model for the proposed
+> **Status: OS-0 contract freeze with OS-2 restricted firmware execution implemented.** This document is
+> the authoritative security model for the proposed
 > OS ecosystem. It defines the threat model, authority hierarchy, isolation guarantees, and failure
-> containment over existing host controls. No OS permission manager or new host capability is
-> implemented. Source references verified against baseline commit
+> containment over existing host controls. The restricted firmware execution profile
+> (`FirmwareExecutionProfile`) is implemented for OS-2. No OS permission manager or new host capability
+> is implemented. Source references verified against baseline commit
 > `3fa655ebfb8c677c691146c9a9ec78d2100c2d6884ef35bd4966924914adbc4e`.
 
 ## 1. Threat model
 
 | Threat | Attacker / failure | Required containment | Authority |
 | --- | --- | --- | --- |
-| Malicious custom firmware | Player-authored firmware attempts host access, arbitrary storage, or boot manipulation | Restricted firmware profile (ADR-C), verified PBC, default-deny API, independent recovery (ADR-D) | Host |
+| Malicious custom firmware | Player-authored firmware attempts host access, arbitrary storage, or boot manipulation | Restricted firmware profile (`FirmwareExecutionProfile`, ADR-C), verified PBC, default-deny API, independent recovery (ADR-D) | Host |
 | Malicious bootloader/kernel | Guest code attempts privilege elevation, scheduler bypass, cross-process/computer access | Same canonical VM/scheduler and host capability/resource enforcement (ADR-A); kernel panic recovery (ADR-E) | Host |
 | Malicious driver | Driver crashes, spoofs events/capabilities, exhausts resources, accesses unauthorized devices | Driver manifest validation, explicit host grants, quarantine, dependency isolation (ADR-H — binding deferred) | Host |
 | Malicious package | Corrupt archive, path traversal, dependency confusion, invalid PBC or hash | Strict codecs, bounded resolver, path confinement, verification before execution, transactional install (ADR-F) | Host |
@@ -50,6 +52,13 @@ These controls are present in the audited source and remain authoritative:
 - `ProgramRepository`, `PackageManager`, and checkpoint restore revalidate PBC/module compatibility.
 - The VM uses logical `ResourceAccounting`/`ManagedHeap`, not unrestricted JVM heap access.
   Default VM memory ceiling: 4,194,304 bytes.
+- **`FirmwareExecutionProfile` (OS-2):** restricted firmware execution profile implementing
+  `RuntimeHardwareProfile`. Default-deny capabilities (`SYSTEM`, `TIME` only). Bounded memory
+  (4 MiB), bounded instructions (100,000/tick, 1,000,000/session), single task, zero storage quota,
+  zero message quota. Immutable after creation — guests cannot self-escalate.
+- **`FirmwareExecutionCoordinator` (OS-2):** host-side firmware lifecycle manager. Prevents duplicate
+  concurrent sessions per computer. Host remains root of trust — guest assertions are never
+  authoritative. All host bridges validate the current execution context.
 
 CRC and SHA-256 integrity checks detect accidental corruption. They are **not** signatures or proofs
 of author identity. No signing-key or certificate infrastructure currently exists.

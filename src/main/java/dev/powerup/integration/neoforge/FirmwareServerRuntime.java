@@ -3,6 +3,7 @@ package dev.powerup.integration.neoforge;
 import dev.powerup.PowerUpMod;
 import dev.powerup.hardware.desktop.DesktopComputer;
 import dev.powerup.hardware.firmware.FirmwareCompatibilityResult;
+import dev.powerup.hardware.firmware.FirmwareExecutionCoordinator;
 import dev.powerup.hardware.firmware.FirmwareImage;
 import dev.powerup.hardware.firmware.FirmwareImageId;
 import dev.powerup.hardware.firmware.FirmwareImageInspection;
@@ -10,11 +11,13 @@ import dev.powerup.hardware.firmware.FirmwareImageMetadata;
 import dev.powerup.hardware.firmware.FirmwareImageInstallation;
 import dev.powerup.hardware.firmware.FirmwareLimits;
 import dev.powerup.hardware.firmware.FirmwareRecoveryStatus;
+import dev.powerup.hardware.firmware.FirmwareStartupResult;
 import dev.powerup.hardware.firmware.FirmwareStorage;
 import dev.powerup.hardware.firmware.FirmwareStorageBinding;
 import dev.powerup.hardware.firmware.FirmwareStorageInspection;
 import dev.powerup.hardware.firmware.FirmwareStorageManager;
 import dev.powerup.hardware.firmware.FirmwareException;
+import dev.powerup.hardware.firmware.PiosProvisioner;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -206,6 +209,62 @@ public final class FirmwareServerRuntime {
         }
     }
 
+    /**
+     * Starts firmware execution for a computer through the canonical runtime.
+     * The host remains the root of trust.
+     */
+    public static FirmwareStartupResult startFirmware(MinecraftServer server, UUID computerId,
+                                                       UUID requesterId) {
+        ServerFirmware runtime = runtime(server);
+        synchronized (runtime) {
+            requireValid(runtime);
+            DesktopComputer computer = computer(server, computerId, requesterId);
+            FirmwareStartupResult result = runtime.coordinator.startFirmware(computer, requesterId);
+            changed(runtime);
+            return result;
+        }
+    }
+
+    /**
+     * Terminates an active firmware session for a computer.
+     */
+    public static boolean terminateFirmware(MinecraftServer server, UUID computerId) {
+        ServerFirmware runtime = runtime(server);
+        synchronized (runtime) {
+            requireValid(runtime);
+            boolean terminated = runtime.coordinator.terminateFirmware(computerId);
+            changed(runtime);
+            return terminated;
+        }
+    }
+
+    /**
+     * Checks if a firmware session is currently active for a computer.
+     */
+    public static boolean hasActiveFirmwareSession(MinecraftServer server, UUID computerId) {
+        ServerFirmware runtime = runtime(server);
+        synchronized (runtime) {
+            requireValid(runtime);
+            return runtime.coordinator.hasActiveSession(computerId);
+        }
+    }
+
+    /**
+     * Provisions the default PIOS image if no primary firmware exists.
+     * Idempotent and server-authoritative. Never overwrites custom or recovery images.
+     */
+    public static boolean provisionDefaultPios(MinecraftServer server, UUID computerId, UUID requesterId) {
+        ServerFirmware runtime = runtime(server);
+        synchronized (runtime) {
+            requireValid(runtime);
+            DesktopComputer computer = computer(server, computerId, requesterId);
+            FirmwareStorage storage = storage(runtime, computer, requesterId);
+            boolean provisioned = PiosProvisioner.provisionIfNeeded(storage, computer, requesterId);
+            changed(runtime);
+            return provisioned;
+        }
+    }
+
     private static DesktopComputer computer(MinecraftServer server, UUID computerId, UUID requesterId) {
         return DesktopServerRuntime.computer(server, computerId, requesterId)
                 .orElseThrow(() -> new FirmwareException("COMPUTER_NOT_FOUND", "The firmware computer does not exist"));
@@ -269,11 +328,13 @@ public final class FirmwareServerRuntime {
     private static final class ServerFirmware {
         private final FirmwareStorageManager manager;
         private final FirmwareSavedData savedData;
+        private final FirmwareExecutionCoordinator coordinator;
         private boolean valid = true;
 
         private ServerFirmware(FirmwareStorageManager manager, FirmwareSavedData savedData) {
             this.manager = manager;
             this.savedData = savedData;
+            this.coordinator = new FirmwareExecutionCoordinator(manager);
         }
     }
 }

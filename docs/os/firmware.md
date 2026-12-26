@@ -1,9 +1,10 @@
 # Firmware storage and image management
 
-> **Status: OS-1 storage foundation implemented.** Motherboard-bound firmware storage, immutable image
-> envelopes, installation metadata, integrity checks, atomic selection, recovery protection, and
-> server-side persistence are implemented. PIOS, custom firmware execution, firmware VM profiles,
-> bootloaders, kernels, drivers, GUI, and recovery execution remain proposed and are not implemented.
+> **Status: OS-1 storage and OS-2 restricted firmware execution implemented.** Motherboard-bound
+> firmware storage, immutable image envelopes, installation metadata, integrity checks, atomic
+> selection, recovery protection, server-side persistence, restricted firmware execution profiles,
+> PIOS guest program, and host-controlled firmware lifecycle are implemented. Bootloaders, kernels,
+> drivers, GUI, and recovery execution remain proposed and are not implemented.
 
 ## 1. Implemented storage contract
 
@@ -122,14 +123,158 @@ record contains the computer/motherboard/owner identities and the existing defen
 The backend serialization format is reused; no live VM, scheduler, world, player, or registry object is
 serialized.
 
-## 7. Explicit limitations
+## 7. OS-2: Restricted firmware execution
 
-- No PIOS resource or firmware execution exists.
-- No firmware execution profile, bootloader, multi-boot catalog, kernel, driver, or GUI exists.
+OS-2 introduces a restricted firmware execution environment. Firmware (PIOS or custom) executes as
+a real Power Up! guest program through the canonical pipeline:
+
+```text
+Power Up! source
+  -> Lexer / Parser / Validator / NameResolver
+  -> Compiler / SourceCompiler
+  -> PbcModule / PbcCodec / PbcVerifier / PbcVerificationProfile
+  -> Scheduler / SchedulerProfile / TaskSnapshot
+  -> VirtualMachine / VmExecutionSession / VmExecutionProfile
+  -> FirmwareExecutionProfile (restricted RuntimeHardwareProfile)
+```
+
+### 7.1 FirmwareExecutionProfile
+
+`FirmwareExecutionProfile` (in `dev.powerup.hardware.firmware`) implements `RuntimeHardwareProfile`
+and narrows the Stage 8 hardware execution/resource model for firmware:
+
+| Resource | Bound |
+| --- | --- |
+| RAM | 4,194,304 bytes (4 MiB) |
+| Instructions/tick | ≤ 100,000 (Stage 8 ceiling) |
+| Total instructions | 1,000,000 per boot session |
+| Tasks | 1 (single boot-stage task) |
+| Capabilities | Default: `SYSTEM`, `TIME` only (default-deny) |
+| Device quota | 64 operations, 4 KiB payload, 0 messages, 0 storage bytes |
+
+The profile is immutable after creation. A firmware guest cannot increase its own permissions
+or resource limits. The host is the root of trust — only the host constructs the profile.
+
+### 7.2 PIOS guest program
+
+PIOS is a real Power Up! program stored as a source resource at
+`src/main/resources/dev/powerup/firmware/pios.pu`. It is compiled through the canonical
+`SourceCompiler` pipeline and stored as a `FirmwareImage` via `PiosProvisioner`.
+
+**Entry point:** `firmware_main(platform_info)`
+
+**Input:** `platform_info` — a dictionary provided by the host containing authorized
+platform/hardware information:
+- `platform_family`: string (e.g. `"DESKTOP"`, `"LAPTOP"`, `"SERVER"`)
+- `architecture`: string (e.g. `"x86_64"`, `"aarch64"`)
+- `firmware_version`: integer
+- `memory_bytes`: integer (available RAM)
+- `cpu_cores`: integer
+- `has_storage`: boolean
+- `has_power`: boolean
+
+**Output:** a dictionary with structured startup result:
+- `status`: string (`"READY"`, `"INCOMPATIBLE"`, `"INSUFFICIENT_INFORMATION"`, `"ERROR"`)
+- `firmware_version`: integer
+- `checks`: list of diagnostic strings
+- `ready`: boolean
+
+PIOS responsibilities (minimal for OS-2):
+1. Initialize firmware startup
+2. Inspect authorized motherboard/platform information (provided by host)
+3. Inspect only permitted hardware information (provided by host)
+4. Validate minimum startup requirements
+5. Detect and report hardware or compatibility problems
+6. Produce a structured startup result
+7. Enter a stable firmware-ready state
+
+PIOS does NOT implement: bootloader, kernel, OS process manager, driver system, or GUI.
+
+### 7.3 Host-controlled firmware lifecycle
+
+`FirmwareExecutionCoordinator` (in `dev.powerup.hardware.firmware`) manages the firmware
+lifecycle on the host side:
+
+1. Resolve the computer and motherboard
+2. Resolve the active OS-1 firmware installation
+3. Verify motherboard binding, integrity, format, version, compatibility
+4. Construct a restricted `FirmwareExecutionProfile`
+5. Create a canonical VM execution session
+6. Execute through the canonical scheduler and VM
+7. Track startup state and resource usage
+8. Handle completion, failure, and termination
+9. Prevent duplicate concurrent firmware sessions per computer
+
+The host remains the root of trust. Guest assertions are never authoritative.
+
+### 7.4 Startup states
+
+`FirmwareStartupStatus` enum:
+- `NOT_STARTED` — firmware has not been started
+- `RESOLVING` — resolving firmware image
+- `COMPILING` — compiling/verifying PBC
+- `CREATING_SESSION` — creating VM session
+- `EXECUTING` — firmware is executing
+- `READY` — firmware completed successfully
+- `INCOMPATIBLE` — firmware incompatible with hardware
+- `FAILED` — firmware execution failed
+- `TERMINATED` — explicitly terminated by host
+- `TIMEOUT` — exceeded instruction/memory budget
+- `NO_FIRMWARE` — no active firmware installed
+
+### 7.5 Provisioning
+
+`PiosProvisioner.provisionIfNeeded()` provisions the default PIOS image:
+- Idempotent — does nothing if a valid primary image exists
+- Server-authoritative — only the host can provision
+- Safe across reloads — uses OS-1 firmware storage rules
+- Never overwrites custom firmware images
+- Never overwrites the Recovery image
+- Never modifies motherboard-bound firmware semantics
+
+### 7.6 Failure handling
+
+Firmware failures are host-controlled and never permanently brick the computer:
+- Missing active firmware → `NO_FIRMWARE` status
+- Corrupt firmware content → `FIRMWARE_CORRUPT` status
+- Integrity mismatch → detected during storage inspection
+- Unsupported format → rejected during image validation
+- Invalid PBC → `INVALID_PBC` status
+- Verifier rejection → `SESSION_CREATION_FAILED` status
+- Incompatible motherboard → `INCOMPATIBLE` status
+- Instruction/memory exhaustion → `TIMEOUT` status
+- Runtime exception → `FAILED` status with diagnostics
+- Explicit termination → `TERMINATED` status
+
+Recovery firmware availability is independent from normal firmware execution. Recovery execution
+and emergency reflashing are NOT implemented in OS-2.
+
+### 7.7 Security boundaries
+
+Firmware guests are default-deny and cannot:
+- Grant themselves capabilities
+- Expand their execution profile
+- Access arbitrary host paths
+- Access another computer's firmware
+- Access another motherboard's storage
+- Escape their execution budget
+- Invoke arbitrary Java APIs
+- Use reflection
+- Spawn host processes
+- Access unrestricted networking
+- Read player data without permission
+
+All host bridges validate the current execution context. Authorization is enforced at the
+host boundary, not relying only on guest-side validation.
+
+## 8. Explicit limitations
+
+- Firmware execution (OS-2) is implemented for PIOS and custom primary firmware images.
 - Recovery storage is implemented; recovery execution and emergency reflash are not implemented.
 - Recovery images are write-once in this milestone.
 - Primary image history is bounded to two installations; OS-1 does not provide primary-image removal,
   so further primary installations are rejected at that limit.
+- No bootloader, multi-boot catalog, kernel, driver framework, or GUI exists.
 - NeoForge persistence uses the existing `ComputerStorageBackend` serializer; other backend
   implementations must provide an equivalent bounded serialization contract before being used by the
   server adapter.

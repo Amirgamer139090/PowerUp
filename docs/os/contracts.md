@@ -1,17 +1,17 @@
 # OS Architecture Contracts
 
-> **Status: OS-0 contracts frozen; OS-1 firmware storage implemented where marked.** This document is
+> **Status: OS-0 contracts frozen; OS-1 firmware storage and OS-2 restricted firmware execution implemented where marked.** This document is
 > the single authoritative definition for each major OS contract. Other documents link here rather than
 > duplicating specifications. Source references were verified against the audited source tree. Proposed
-> APIs and records are illustrative, not implemented; OS-1 storage APIs are identified explicitly.
+> APIs and records are illustrative, not implemented; OS-1 storage and OS-2 execution APIs are identified explicitly.
 
 ## Contract index
 
 | Contract | Authoritative definition | Status |
 | --- | --- | --- |
 | Execution pipeline | ADR-A in [decisions.md](decisions.md#adr-a-execution-and-trust-architecture) | ACCEPTED |
-| Firmware storage | ADR-B + [firmware.md](firmware.md) §1–6 | IMPLEMENTED (OS-1 storage; execution proposed) |
-| Firmware execution | ADR-C in [decisions.md](decisions.md#adr-c-pios-and-restricted-firmware-execution) | ACCEPTED |
+| Firmware storage | ADR-B + [firmware.md](firmware.md) §1–6 | IMPLEMENTED (OS-1 storage) |
+| Firmware execution | ADR-C + [firmware.md](firmware.md) §7 | IMPLEMENTED (OS-2 restricted execution) |
 | Recovery | ADR-D in [decisions.md](decisions.md#adr-d-independent-recovery-architecture) | ACCEPTED |
 | Boot chain | ADR-E + [boot-process.md](boot-process.md) §2 | ACCEPTED |
 | Multi-boot and volumes | ADR-F + [storage-and-packages.md](storage-and-packages.md) §2 | ACCEPTED |
@@ -97,24 +97,25 @@ execution, and emergency reflash remain proposed.
 
 ## C-03: Firmware execution contract
 
-**Authority:** ADR-C in [decisions.md](decisions.md#adr-c-pios-and-restricted-firmware-execution). **Status:** ACCEPTED; execution is not implemented. **Detail:** [firmware.md](firmware.md) §7.
+**Authority:** ADR-C in [decisions.md](decisions.md#adr-c-pios-and-restricted-firmware-execution). **Status:** IMPLEMENTED (OS-2). **Detail:** [firmware.md](firmware.md) §7.
 
 PIOS and custom firmware execute as Power Up! PBC through the canonical runtime with a narrowed
 immutable profile implementing `RuntimeHardwareProfile`.
 
-**Proposed profile bounds:**
+**Implemented profile bounds (`FirmwareExecutionProfile`):**
 | Resource | Bound |
 | --- | --- |
-| RAM | min(available guest RAM, 4,194,304 bytes) |
+| RAM | 4,194,304 bytes (4 MiB) |
 | Instructions/tick | ≤ 100,000 (existing Stage 8 ceiling) |
+| Total instructions | 1,000,000 per boot session |
 | Tasks | 1 active boot-stage task |
-| Capabilities | ≤ 64, default-deny |
+| Capabilities | Default: `SYSTEM`, `TIME` only (default-deny, ≤ 64) |
 | Diagnostics | ≤ 64 entries |
-| Recovery attempts | ≤ 3 per power cycle |
+| Device quota | 64 operations, 4 KiB payload, 0 messages, 0 storage bytes |
 
-**Proposed guest API (default-deny, host-mediated):**
-`powerup.firmware.info()`, `hardware()`, `post()`, `bootEntries()`, `boot(entryId)`, `recover()`,
-`configRead(key)`, `configWrite(key, value)`.
+**Implemented guest API (default-deny, host-mediated):**
+PIOS receives `platform_info` dictionary as input (host-derived, guest cannot query host directly)
+and returns a structured startup result dictionary. No generic unrestricted host bridge exists.
 
 **Forbidden:** arbitrary filesystem, OS data paths, host process, Java reflection, network/host
 filesystem, Minecraft internals, another computer's records.
@@ -123,7 +124,10 @@ filesystem, Minecraft internals, another computer's records.
 - At most one boot-stage execution context active per computer at a time.
 - Stage transitions stop/suspend the previous context and release device contexts.
 - Hardware profile change invalidates the firmware context.
-- PIOS must eventually ship as a real Power Up! program resource (not yet present).
+- PIOS ships as a real Power Up! program resource (`src/main/resources/dev/powerup/firmware/pios.pu`).
+
+**Implemented APIs:** `FirmwareExecutionProfile`, `FirmwareExecutionCoordinator`,
+`FirmwareStartupResult`, `FirmwareStartupStatus`, `PiosProvisioner`.
 
 ---
 
