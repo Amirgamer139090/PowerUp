@@ -216,13 +216,21 @@ public final class Scheduler {
     }
 
     public SchedulerCycleResult advanceCycle() {
+        return advanceCycle(profile.maxInstructionsPerCycle());
+    }
+
+    public SchedulerCycleResult advanceCycle(long maximumInstructions) {
+        if (maximumInstructions <= 0) {
+            throw new IllegalArgumentException("maximumInstructions must be positive");
+        }
+        final long cycleInstructionLimit = Math.min(profile.maxInstructionsPerCycle(), maximumInstructions);
         if (advancing) {
             throw new IllegalStateException("Scheduler cycle cannot be reentered");
         }
         if (logicalTime >= profile.maxLogicalTime()) {
             throw new IllegalStateException("Scheduler logical-time limit exhausted");
         }
-        if (cycleCount == Long.MAX_VALUE || totalInstructions > Long.MAX_VALUE - profile.maxInstructionsPerCycle()
+        if (cycleCount == Long.MAX_VALUE || totalInstructions > Long.MAX_VALUE - cycleInstructionLimit
                 || totalSchedulerWork > Long.MAX_VALUE - profile.maxSchedulerWorkPerCycle()) {
             throw new IllegalStateException("Scheduler counter overflow limit exhausted");
         }
@@ -234,7 +242,7 @@ public final class Scheduler {
         try {
             wakeElapsedTasks();
             while (!readyQueue.isEmpty()) {
-                if (cycleInstructions >= profile.maxInstructionsPerCycle()) {
+                if (cycleInstructions >= cycleInstructionLimit) {
                     instructionBudgetExhausted = true;
                     break;
                 }
@@ -250,7 +258,7 @@ public final class Scheduler {
                 }
                 task.queued = false;
                 long slice = Math.min(profile.instructionsPerQuantum(),
-                        profile.maxInstructionsPerCycle() - cycleInstructions);
+                        cycleInstructionLimit - cycleInstructions);
                 slice = Math.min(slice, profile.maxSchedulerWorkPerCycle() - cycleWork);
                 if (slice <= 0) {
                     readyQueue.addFirst(id);
@@ -281,7 +289,7 @@ public final class Scheduler {
                     task.status = TaskStatus.READY;
                     enqueue(task);
                 }
-                if (cycleInstructions >= profile.maxInstructionsPerCycle()) {
+                if (cycleInstructions >= cycleInstructionLimit) {
                     instructionBudgetExhausted = true;
                     break;
                 }
@@ -389,6 +397,21 @@ public final class Scheduler {
             result.add(snapshot(task));
         }
         return List.copyOf(result);
+    }
+
+    public long taskMemoryUsageBytes(long taskId) {
+        Task task = requireTask(taskId);
+        return task.session == null ? 0L : task.session.memoryUsageBytes();
+    }
+
+    public long memoryUsageBytes() {
+        long total = 0L;
+        for (Task task : tasks.values()) {
+            if (task.session != null) {
+                total = Math.addExact(total, task.session.memoryUsageBytes());
+            }
+        }
+        return total;
     }
 
     public SchedulerStatistics statistics() {

@@ -28,6 +28,10 @@ public final class SourceProgramManager {
     }
 
     public SourceProgramManager(ComputerFileSystem files, ComputerHardwareProfile hardware) {
+        this(files, (RuntimeHardwareProfile) hardware);
+    }
+
+    public SourceProgramManager(ComputerFileSystem files, RuntimeHardwareProfile hardware) {
         this.files = Objects.requireNonNull(files, "files");
         Objects.requireNonNull(hardware, "hardware");
         VmExecutionProfile base = hardware.toVmExecutionProfile();

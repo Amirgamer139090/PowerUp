@@ -68,6 +68,10 @@ public final class VmExecutionSession {
         return VmCheckpointCodec.encode(this, profile);
     }
 
+    public long memoryUsageBytes() {
+        return context.accounting().usedBytes();
+    }
+
     public void collectGarbage() {
         context.collectGarbage();
     }

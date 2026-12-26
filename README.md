@@ -40,6 +40,7 @@ Verify the download with its SHA-256 checksum if you want to be sure the file is
 - **Ultimate Computer System desktop assembly** — persistent desktop identities, typed platform slots and connections, atomic component installation, deterministic compatibility diagnostics, POST/readiness assessment, defensive saved data, and a minimal server-authoritative NeoForge API. See [the desktop computer system guide](docs/desktop-computer-system.md).
 - **Ultimate Computer System peripherals and connectivity** — typed peripheral models and independent component instances, wired/wireless connections, capability and protocol negotiation, desktop host-port derivation, deterministic diagnostics, defensive persistence, and a minimal server-authoritative NeoForge API. See [the peripheral connectivity guide](docs/peripheral-connectivity.md).
 - **Ultimate Computer System device platforms** — laptop, rack-server, microcontroller, and embedded platform definitions with integrated/replaceable components, typed pins and ports, platform power/thermal/battery validation, deterministic fixtures, defensive definition/instance persistence, and server-authoritative NeoForge integration. See [the device platforms guide](docs/device-platforms.md).
+- **Ultimate Computer System runtime integration** — canonical VM execution on validated hardware profiles with deterministic CPU/RAM/storage accounting, power/thermal behavior, multi-program scheduling, guest inspection APIs, defensive runtime persistence, and reproducible Stage 8 experiments. See [the runtime integration guide](docs/runtime-integration.md).
 
 ## First-time survival progression
 
@@ -109,6 +110,7 @@ Requires Java 21 and produces `build/libs/powerup-0.1.0-alpha.1.jar`. The langua
 - [Custom engineering system](docs/custom-engineering.md) — constrained designs, technology profiles, validation diagnostics, cost estimates, registration, persistence, and recovery
 - [Desktop computer system](docs/desktop-computer-system.md) — platform slots, atomic assembly, compatibility and POST validation, persistence, and server integration
 - [Peripheral and connectivity system](docs/peripheral-connectivity.md) — typed peripherals, wired/wireless connections, host capabilities, persistence, and server integration
+- [Runtime integration and validation](docs/runtime-integration.md) — Stage 8 hardware execution profiles, canonical VM integration, resource accounting, guest APIs, persistence, and measurements
 - [Changelog](CHANGELOG.md) — alpha release notes
 
 ## Known limitations

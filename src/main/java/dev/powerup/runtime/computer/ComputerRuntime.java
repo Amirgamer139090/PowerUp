@@ -21,6 +21,7 @@ import dev.powerup.runtime.vm.VmCheckpointProfile;
 import dev.powerup.runtime.vm.VmExecutionProfile;
 import dev.powerup.runtime.vm.VmOutput;
 import dev.powerup.runtime.vm.VmModuleLoader;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -42,6 +43,8 @@ public final class ComputerRuntime {
     private PbcModule installedModule;
     private ComputerRuntimeState state = ComputerRuntimeState.STOPPED;
     private long taskId = -1;
+    private final Map<Long, ComputerProgramReference> taskPrograms = new HashMap<>();
+    private final Map<Long, PbcModule> taskModules = new HashMap<>();
     private String diagnostic = "STOPPED";
     private boolean removed;
     private boolean paused;
@@ -171,24 +174,19 @@ public final class ComputerRuntime {
             suspendExecution();
             state = ComputerRuntimeState.STOPPED;
         }
+        ComputerProgramReference reference = programReference;
+        PbcModule module = installedModule;
         try {
             Scheduler created = new Scheduler(profile.toSchedulerProfile(), this::writeOutput, moduleLoader);
-            String entrypoint = ComputerProgramReference.MODULE_ENTRYPOINT.equals(programReference.entrypoint())
-                    ? null : programReference.entrypoint();
-            java.util.List<dev.powerup.runtime.Value> arguments = entrypoint == null ? null : List.of();
-            TaskSnapshot task = created.register(installedModule, profile.toVmExecutionProfile(),
-                    entrypoint, arguments,
-                    taskId -> {
-                        DeviceExecutionContext context = contexts.computeIfAbsent(taskId, id ->
-                                new DeviceExecutionContext(created, id, programReference.programId(), deviceId,
-                                        CapabilityProfile.of(profile.supportedCapabilities().toArray(Capability[]::new)),
-                                        devices, bindings, profile.toDeviceQuota()));
-                        return new dev.powerup.runtime.device.DeviceVmBridge(context);
-                    });
+            TaskSnapshot task = registerTask(created, reference, module);
             scheduler = created;
+            contexts.clear();
+            taskPrograms.clear();
+            taskModules.clear();
+            taskPrograms.put(task.taskId(), reference);
+            taskModules.put(task.taskId(), module);
             taskId = task.taskId();
             lastTask = task;
-            contexts.clear();
             lastCycle = null;
             if (task.status() != TaskStatus.READY) {
                 state = ComputerRuntimeState.FAULTED;
@@ -199,6 +197,77 @@ public final class ComputerRuntime {
             diagnostic = "RUNNING";
             return ComputerRuntimeResult.success(ComputerRuntimeResult.Status.STARTED, taskId);
         } catch (RuntimeException error) {
+            state = ComputerRuntimeState.FAULTED;
+            diagnostic = "SCHEDULER_FAILURE";
+            return failure(ComputerRuntimeResult.Status.FAULTED, diagnostic, "Scheduler could not start the program");
+        }
+    }
+
+    public ComputerRuntimeResult startProgram(ComputerProgramReference reference, PbcModule module,
+                                               boolean hasPower) {
+        Objects.requireNonNull(reference, "reference");
+        Objects.requireNonNull(module, "module");
+        if (removed) {
+            return failure(ComputerRuntimeResult.Status.DENIED, "COMPUTER_REMOVED", "Computer has been removed");
+        }
+        if (state == ComputerRuntimeState.UNAVAILABLE) {
+            return failure(ComputerRuntimeResult.Status.DENIED, "COMPUTER_UNAVAILABLE", "Computer is not loaded");
+        }
+        if (!hasPower) {
+            return failure(ComputerRuntimeResult.Status.DENIED, "INSUFFICIENT_ENERGY", "Computer has no energy");
+        }
+        if (state == ComputerRuntimeState.FAULTED) {
+            suspendExecution();
+            state = ComputerRuntimeState.STOPPED;
+        }
+        if (scheduler != null && scheduler.tasks().stream().allMatch(task -> isTerminal(task.status()))) {
+            suspendExecution();
+            state = ComputerRuntimeState.STOPPED;
+        }
+        if (scheduler != null && scheduler.tasks().stream().anyMatch(task -> {
+            ComputerProgramReference active = taskPrograms.get(task.taskId());
+            return active != null && !isTerminal(task.status()) && active.programId().equals(reference.programId());
+        })) {
+            return failure(ComputerRuntimeResult.Status.DENIED, "DUPLICATE_PROGRAM",
+                    "Program is already active on this computer");
+        }
+        boolean createdScheduler = scheduler == null;
+        ComputerRuntimeState previousState = state;
+        try {
+            Scheduler target = createdScheduler
+                    ? new Scheduler(profile.toSchedulerProfile(), this::writeOutput, moduleLoader) : scheduler;
+            TaskSnapshot task = registerTask(target, reference, module);
+            if (createdScheduler) {
+                scheduler = target;
+                contexts.clear();
+            }
+            taskPrograms.put(task.taskId(), reference);
+            taskModules.put(task.taskId(), module);
+            if (taskId <= 0 || isTerminal(target.task(taskId).status())) {
+                taskId = task.taskId();
+                programReference = reference;
+                installedModule = module;
+            }
+            lastTask = task;
+            if (task.status() != TaskStatus.READY) {
+                if (createdScheduler) {
+                    state = ComputerRuntimeState.FAULTED;
+                    diagnostic = firstDiagnostic(task);
+                    return failure(ComputerRuntimeResult.Status.FAULTED, diagnostic, "Program could not be started");
+                }
+                return ComputerRuntimeResult.failure(ComputerRuntimeResult.Status.DENIED, "PROGRAM_START_FAILED",
+                        "Additional program could not be started", task.taskId());
+            }
+            state = ComputerRuntimeState.RUNNING;
+            diagnostic = "RUNNING";
+            return ComputerRuntimeResult.success(ComputerRuntimeResult.Status.STARTED, task.taskId());
+        } catch (RuntimeException error) {
+            if (!createdScheduler) {
+                state = previousState;
+                diagnostic = "PROGRAM_START_FAILED";
+                return failure(ComputerRuntimeResult.Status.DENIED, "SCHEDULER_FAILURE",
+                        "Scheduler could not start the additional program");
+            }
             state = ComputerRuntimeState.FAULTED;
             diagnostic = "SCHEDULER_FAILURE";
             return failure(ComputerRuntimeResult.Status.FAULTED, diagnostic, "Scheduler could not start the program");
@@ -255,6 +324,10 @@ public final class ComputerRuntime {
     }
 
     public ComputerRuntimeResult tick(boolean hasPower) {
+        return tick(hasPower, Long.MAX_VALUE);
+    }
+
+    public ComputerRuntimeResult tick(boolean hasPower, long maximumInstructions) {
         if (paused) {
             return ComputerRuntimeResult.success(ComputerRuntimeResult.Status.NO_OP, taskId);
         }
@@ -276,20 +349,45 @@ public final class ComputerRuntime {
             return failure(ComputerRuntimeResult.Status.DENIED, diagnostic, "Computer device is unavailable");
         }
         try {
-            lastCycle = scheduler.advanceCycle();
-            lastTask = scheduler.task(taskId);
-            TaskSnapshot task = lastTask;
-            if (isTerminal(task.status())) {
-                if (task.status() == TaskStatus.COMPLETED) {
-                    state = ComputerRuntimeState.STOPPED;
-                    diagnostic = "COMPLETED";
-                    return ComputerRuntimeResult.success(ComputerRuntimeResult.Status.STOPPED, taskId);
-                }
+            lastCycle = scheduler.advanceCycle(maximumInstructions);
+            cleanupTerminalTasks();
+            if (scheduler == null) {
+                state = ComputerRuntimeState.STOPPED;
+                return ComputerRuntimeResult.success(ComputerRuntimeResult.Status.STOPPED, taskId);
+            }
+            TaskSnapshot primary = scheduler.task(taskId);
+            lastTask = primary;
+            if (!isTerminal(primary.status())) {
+                return ComputerRuntimeResult.success(ComputerRuntimeResult.Status.RUNNING, taskId);
+            }
+            Optional<TaskSnapshot> active = scheduler.tasks().stream()
+                    .filter(task -> !isTerminal(task.status())).findFirst();
+            if (active.isPresent()) {
+                TaskSnapshot next = active.get();
+                taskId = next.taskId();
+                programReference = taskPrograms.get(taskId);
+                installedModule = taskModules.get(taskId);
+                lastTask = next;
+                state = ComputerRuntimeState.RUNNING;
+                diagnostic = "RUNNING";
+                return ComputerRuntimeResult.success(ComputerRuntimeResult.Status.RUNNING, taskId);
+            }
+            Optional<TaskSnapshot> failed = scheduler.tasks().stream()
+                    .filter(task -> task.status() == TaskStatus.FAILED || task.status() == TaskStatus.CANCELLED)
+                    .findFirst();
+            if (failed.isPresent()) {
                 state = ComputerRuntimeState.FAULTED;
-                diagnostic = firstDiagnostic(task);
+                diagnostic = firstDiagnostic(failed.orElseThrow());
                 return failure(ComputerRuntimeResult.Status.FAULTED, diagnostic, "Program task failed");
             }
-            return ComputerRuntimeResult.success(ComputerRuntimeResult.Status.RUNNING, taskId);
+            if (primary.status() == TaskStatus.COMPLETED) {
+                state = ComputerRuntimeState.STOPPED;
+                diagnostic = "COMPLETED";
+                return ComputerRuntimeResult.success(ComputerRuntimeResult.Status.STOPPED, taskId);
+            }
+            state = ComputerRuntimeState.FAULTED;
+            diagnostic = firstDiagnostic(primary);
+            return failure(ComputerRuntimeResult.Status.FAULTED, diagnostic, "Program task failed");
         } catch (RuntimeException error) {
             state = ComputerRuntimeState.FAULTED;
             diagnostic = "SCHEDULER_FAILURE";
@@ -298,12 +396,32 @@ public final class ComputerRuntime {
     }
 
     public DeviceExecutionContext deviceContext(long requestedTaskId) {
-        if (scheduler == null || programReference == null || requestedTaskId <= 0) {
+        if (scheduler == null || requestedTaskId <= 0) {
+            throw new IllegalStateException("Computer task is not active");
+        }
+        TaskSnapshot requested = scheduler.task(requestedTaskId);
+        ComputerProgramReference reference = taskPrograms.get(requestedTaskId);
+        if (reference == null || isTerminal(requested.status())) {
             throw new IllegalStateException("Computer task is not active");
         }
         return contexts.computeIfAbsent(requestedTaskId, id -> new DeviceExecutionContext(scheduler, id,
-                programReference.programId(), deviceId, CapabilityProfile.of(profile.supportedCapabilities().toArray(Capability[]::new)),
+                reference.programId(), deviceId, CapabilityProfile.of(profile.supportedCapabilities().toArray(Capability[]::new)),
                 devices, bindings, profile.toDeviceQuota()));
+    }
+
+    public long memoryUsageBytes() {
+        return scheduler == null ? 0L : scheduler.memoryUsageBytes();
+    }
+
+    public RuntimeHardwareProfile runtimeHardwareProfile() {
+        return profile;
+    }
+
+    public int activeTaskCount() {
+        if (scheduler == null) {
+            return 0;
+        }
+        return (int) scheduler.tasks().stream().filter(task -> !isTerminal(task.status())).count();
     }
 
     public DeviceCheckpointResult checkpoint(VmCheckpointProfile profile) {
@@ -342,6 +460,10 @@ public final class ComputerRuntime {
                 taskId = context.schedulerTaskId();
                 contexts.clear();
                 contexts.put(taskId, context);
+                taskPrograms.clear();
+                taskModules.clear();
+                taskPrograms.put(taskId, programReference);
+                taskModules.put(taskId, installedModule);
                 lastTask = candidate.task(taskId);
                 state = ComputerRuntimeState.RUNNING;
                 diagnostic = "RESTORED";
@@ -385,6 +507,23 @@ public final class ComputerRuntime {
 
     public Optional<Scheduler> scheduler() {
         return Optional.ofNullable(scheduler);
+    }
+
+    public Map<ComputerProgramReference, PbcModule> activePrograms() {
+        Map<ComputerProgramReference, PbcModule> result = new LinkedHashMap<>();
+        if (scheduler == null) {
+            return result;
+        }
+        for (TaskSnapshot task : scheduler.tasks()) {
+            if (!isTerminal(task.status())) {
+                ComputerProgramReference reference = taskPrograms.get(task.taskId());
+                PbcModule module = taskModules.get(task.taskId());
+                if (reference != null && module != null) {
+                    result.put(reference, module);
+                }
+            }
+        }
+        return result;
     }
 
     public Optional<SchedulerCycleResult> lastCycle() {
@@ -448,15 +587,50 @@ public final class ComputerRuntime {
         scheduler = null;
         taskId = -1;
         paused = false;
-        for (DeviceExecutionContext context : contexts.values()) {
-            context.close();
-        }
-        contexts.clear();
+        closeContexts();
+        taskPrograms.clear();
+        taskModules.clear();
         lastCycle = null;
         lastTask = null;
         if (state == ComputerRuntimeState.RUNNING) {
             state = ComputerRuntimeState.STOPPED;
         }
+    }
+
+    private TaskSnapshot registerTask(Scheduler target, ComputerProgramReference reference, PbcModule module) {
+        String entrypoint = ComputerProgramReference.MODULE_ENTRYPOINT.equals(reference.entrypoint())
+                ? null : reference.entrypoint();
+        java.util.List<dev.powerup.runtime.Value> arguments = entrypoint == null ? null : List.of();
+        return target.register(module, profile.toVmExecutionProfile(), entrypoint, arguments,
+                taskId -> new dev.powerup.runtime.device.DeviceVmBridge(contextFor(target, taskId, reference)));
+    }
+
+    private DeviceExecutionContext contextFor(Scheduler target, long requestedTaskId,
+                                               ComputerProgramReference reference) {
+        return contexts.computeIfAbsent(requestedTaskId, id -> new DeviceExecutionContext(target, id,
+                reference.programId(), deviceId, CapabilityProfile.of(profile.supportedCapabilities().toArray(Capability[]::new)),
+                devices, bindings, profile.toDeviceQuota()));
+    }
+
+    private void cleanupTerminalTasks() {
+        if (scheduler == null) {
+            return;
+        }
+        for (TaskSnapshot task : scheduler.tasks()) {
+            if (isTerminal(task.status())) {
+                DeviceExecutionContext context = contexts.remove(task.taskId());
+                if (context != null) {
+                    context.close();
+                }
+            }
+        }
+    }
+
+    private void closeContexts() {
+        for (DeviceExecutionContext context : contexts.values()) {
+            context.close();
+        }
+        contexts.clear();
     }
 
     private ComputerRuntimeResult failure(ComputerRuntimeResult.Status status, String code, String message) {
