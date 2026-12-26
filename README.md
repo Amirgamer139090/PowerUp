@@ -41,6 +41,7 @@ Verify the download with its SHA-256 checksum if you want to be sure the file is
 - **Ultimate Computer System peripherals and connectivity** — typed peripheral models and independent component instances, wired/wireless connections, capability and protocol negotiation, desktop host-port derivation, deterministic diagnostics, defensive persistence, and a minimal server-authoritative NeoForge API. See [the peripheral connectivity guide](docs/peripheral-connectivity.md).
 - **Ultimate Computer System device platforms** — laptop, rack-server, microcontroller, and embedded platform definitions with integrated/replaceable components, typed pins and ports, platform power/thermal/battery validation, deterministic fixtures, defensive definition/instance persistence, and server-authoritative NeoForge integration. See [the device platforms guide](docs/device-platforms.md).
 - **Ultimate Computer System runtime integration** — canonical VM execution on validated hardware profiles with deterministic CPU/RAM/storage accounting, power/thermal behavior, multi-program scheduling, guest inspection APIs, defensive runtime persistence, and reproducible Stage 8 experiments. See [the runtime integration guide](docs/runtime-integration.md).
+- **Programmable OS ecosystem architecture (specification only)** — proposed PIOS/custom firmware, multi-boot, Power Up! kernel, driver, package, recovery, security, and optional GUI architecture built on the existing runtime. No OS, firmware, bootloader, kernel, driver, or GUI implementation is included. See [the OS architecture specification](docs/os/README.md).
 
 ## First-time survival progression
 
@@ -111,6 +112,7 @@ Requires Java 21 and produces `build/libs/powerup-0.1.0-alpha.1.jar`. The langua
 - [Desktop computer system](docs/desktop-computer-system.md) — platform slots, atomic assembly, compatibility and POST validation, persistence, and server integration
 - [Peripheral and connectivity system](docs/peripheral-connectivity.md) — typed peripherals, wired/wireless connections, host capabilities, persistence, and server integration
 - [Runtime integration and validation](docs/runtime-integration.md) — Stage 8 hardware execution profiles, canonical VM integration, resource accounting, guest APIs, persistence, and measurements
+- [Programmable OS ecosystem architecture](docs/os/README.md) — documentation-only specification for future firmware, bootloader, kernel, drivers, packages, recovery, security, and optional GUI
 - [Changelog](CHANGELOG.md) — alpha release notes
 
 ## Known limitations

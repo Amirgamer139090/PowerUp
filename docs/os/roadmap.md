@@ -1,0 +1,86 @@
+# OS ecosystem implementation roadmap
+
+> **Status: future planning only.** This is an OS architecture roadmap, not a new language roadmap
+> stage and not authorization to implement. No milestone below has been started by the documentation
+> mission. Stage 8 remains the last completed Ultimate Computer System stage; no Stage 9 is created.
+
+## 1. Dependency order
+
+The roadmap is ordered by technical dependencies, not by feature attractiveness. A milestone may
+start only after its prerequisite contracts and tests are accepted.
+
+| Milestone | Dependency | Deliverable | Acceptance criteria |
+| --- | --- | --- | --- |
+| OS-0: Contract freeze | This architecture review | Versioned terminology, identity, capability, storage and recovery contracts | Every proposed API is labeled; existing API names are verified; unresolved decisions have owners and trade-offs |
+| OS-1: Firmware region and recovery records | OS-0; hardware/platform metadata review | Dedicated motherboard-bound firmware backend, image codec, primary/custom/recovery slots | Strict codecs, quotas, atomic active descriptor, corruption tests and independent recovery fixture pass |
+| OS-2: Restricted firmware runner | OS-1; canonical runtime/profile review | Firmware execution profile and host bootstrap for PIOS/custom PBC | Real source-to-VM firmware tests; default-deny API; no second VM/scheduler; stale profile rejection |
+| OS-3: Boot catalog and bootloader | OS-2; volume/catalog design | Boot catalog, multi-entry selection, loader handoff and recovery states | Default/priority/manual/timeout/recovery selection, invalid catalog/image tests and M26 regression pass |
+| OS-4: Kernel ABI and process model | OS-3; scheduler/process contract review | Power Up! kernel contract, process identities, memory/syscall bridge | Real kernel source executes on canonical VM; process/memory/GC/isolation tests pass; no live-object persistence |
+| OS-5: Volumes and release packages | OS-1, OS-3; package-format decision | Volume catalog/routing, versioned OS release manifest, transactional installation | Multi-volume/multi-OS tests, interrupted install/update recovery, package compatibility and quota tests pass |
+| OS-6: Driver system | OS-4, OS-5; binding/capability decision | Standard/custom/advanced driver manifests, lifecycle, discovery and quarantine | Lifecycle atomicity, custom capability binding, malicious driver, dependency and failure-isolation tests pass |
+| OS-7: Default headless reference OS | OS-4, OS-5, OS-6 | Power Up! kernel, process/memory/filesystem/device/service/security managers, shell and package services | Default OS is guest Power Up! code; headless boot and service tests pass; no Java-only guest OS |
+| OS-8: Platform and multi-OS validation | OS-7 | Desktop/laptop/server/MCU/embedded fixtures and multi-boot validation | All platform families execute through the same runtime; compatibility/unknown metadata and recovery tests pass |
+| GUI-1: Optional graphical layer | OS-7 and a separately approved display/input/rendering design | Isolated display server, window manager, input and rendering driver contracts | Explicitly optional; headless fallback, GUI isolation and no server-tick monopolization tests pass |
+
+GUI-1 is not part of the initial headless OS and must not be inferred from OS-7/OS-8 completion.
+
+## 2. Cross-cutting test requirements
+
+Every milestone needs deterministic tests at the appropriate level:
+
+| Test level | Required coverage |
+| --- | --- |
+| Codec/unit | Strict UTF-8, versions, bounds, duplicate IDs, invalid enums, CRC/hash mismatch, truncation, oversized input and trailing data |
+| Domain | Identity separation, immutable snapshots, validation outcomes, atomic state transitions and deterministic diagnostics |
+| Runtime integration | Real source → AST → compiler → PBC → verifier → scheduler → VM → host API paths; no mocks when the real pipeline is available |
+| Security | Capability spoofing, path traversal, cross-process/computer/owner isolation, malicious packages and server authority |
+| Persistence | Round trips, corrupt records, unresolved references, reload, server-world isolation and crash recovery |
+| Platform | Desktop, laptop, server single/multi-socket, microcontroller and embedded capability/resource outcomes |
+| Recovery | Firmware/POST/bootloader/kernel/driver/OOM/storage/power/thermal/hardware-change failure paths |
+| Regression | Existing language, VM, scheduler, hardware, compatibility, manufacturing, engineering, desktop, peripheral and Stage 8 suites |
+
+## 3. Technical risks and mitigations
+
+| Risk | Impact | Mitigation / required decision |
+| --- | --- | --- |
+| Fixed `Capability` enum and `DeviceModules` | Custom drivers cannot be invoked merely by declaring metadata | Design a versioned, host-authorized binding extension; reject unknown operations until then |
+| No firmware-storage hardware metadata | Firmware cannot be safely separated from OS disk | Add typed platform/model metadata or a documented logical firmware-region binding; preserve existing hardware registry |
+| `StorageIdentifier` namespace restriction | A new firmware namespace would break compatibility | Prefer dedicated backend with proposed `data/firmware/...` paths in the existing `data` namespace or design a reviewed migration |
+| Single-active M26 OS slot model | Multi-boot requires new catalog semantics | Preserve M26 v1 records through an adapter/migration; use a separate generation-checked boot catalog |
+| Package manifest strictness | OS metadata cannot be added as unknown JSON fields | Use an explicit backward-compatible manifest version; never silently ignore unknown fields |
+| Scheduler has no priority API | OS priorities cannot be hard-enforced in guest code | Start with round-robin/budgets or review a canonical scheduler extension; never create a parallel scheduler |
+| Module unloading is not a general runtime feature | Driver replacement may retain objects/references | Define safe module ownership and unload boundaries before dynamic drivers; reject unsafe unload |
+| No display/input/rendering implementation | GUI cannot be promised | Keep initial OS headless and treat GUI as a separate later milestone |
+| NeoForge artifact infrastructure | Local full build may fail before Java compilation | Report `:createMinecraftArtifacts`/Vineflower separately; use adapter compilation and exact-commit CI evidence |
+| Recovery trust | A recovery mechanism could itself become a host escape | Recovery code is guest PBC with narrow APIs; emergency reflash is owner/server-authorized and data-preserving |
+
+## 4. Unresolved architectural decisions
+
+| Decision | Recommendation | Trade-off to resolve before implementation |
+| --- | --- | --- |
+| Firmware region representation | Dedicated backend bound to motherboard/platform with proposed `data/firmware/...` paths in the existing `data` namespace | Whether typed hardware metadata should describe capacity/endurance and whether a new namespace is worth a migration |
+| OS release package format | Backward-compatible versioned extension of the existing package manifest/database | How to migrate M26 `OsPackage` v1 without losing recovery slots or changing existing hashes |
+| Dynamic driver bindings | Extend the existing device binding/capability bridge with authorized versioned operations | How to version custom modules and prevent a driver from bypassing canonical operation validation |
+| Process/thread model | Canonical scheduler task ID as initial process ID; guest async tasks for threads | Whether multi-root processes are needed now or should wait for a canonical runtime extension |
+| Priority scheduling | Defer hard priorities; use existing round-robin budgets | Whether future OS requirements justify a canonical scheduler change and its regression cost |
+| Recovery authority | Independent recovery firmware plus emergency owner-authorized default reflash | Distribution/signature policy and how much recovery metadata must be duplicated for corruption tolerance |
+| GUI timing | Headless first, optional GUI later | Required display/input hardware metadata and host adapter scope are not present today |
+
+## 5. Required validation gates before any implementation milestone
+
+- Architecture review approves the relevant contract and unresolved decisions.
+- Focused tests exercise actual behavior, not just object construction.
+- The complete available JDK-only regression suite passes with exact totals reported.
+- Standalone build/execution is run where applicable.
+- NeoForge adapter compilation is reported separately from the full Gradle build.
+- The full NeoForge Gradle build is attempted and any known Vineflower/NeoForm infrastructure failure
+  is reported accurately, not represented as a Java compilation failure or a successful build.
+- Exact-commit CI, commit signature, remote HEAD, clean tree and PR #2 state are verified for any
+  future delivery.
+
+## 6. Approval boundary
+
+This document is a foundation for a future approved implementation mission. It does not implement
+PIOS, a bootloader, a kernel, drivers, an OS, a GUI, or any production runtime feature. Implementation
+requires explicit user approval and a new scoped mission; it must not create Stage 9 or alter the
+completed language roadmap.
