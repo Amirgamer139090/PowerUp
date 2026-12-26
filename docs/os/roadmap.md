@@ -9,18 +9,18 @@
 The roadmap is ordered by technical dependencies, not by feature attractiveness. A milestone may
 start only after its prerequisite contracts and tests are accepted.
 
-| Milestone | Dependency | Deliverable | Acceptance criteria |
-| --- | --- | --- | --- |
-| OS-0: Contract freeze | This architecture review | Versioned terminology, identity, capability, storage and recovery contracts | Every proposed API is labeled; existing API names are verified; unresolved decisions have owners and trade-offs |
-| OS-1: Firmware region and recovery records | OS-0; hardware/platform metadata review | Dedicated motherboard-bound firmware backend, image codec, primary/custom/recovery slots | Strict codecs, quotas, atomic active descriptor, corruption tests and independent recovery fixture pass |
-| OS-2: Restricted firmware runner | OS-1; canonical runtime/profile review | Firmware execution profile and host bootstrap for PIOS/custom PBC | Real source-to-VM firmware tests; default-deny API; no second VM/scheduler; stale profile rejection |
-| OS-3: Boot catalog and bootloader | OS-2; volume/catalog design | Boot catalog, multi-entry selection, loader handoff and recovery states | Default/priority/manual/timeout/recovery selection, invalid catalog/image tests and M26 regression pass |
-| OS-4: Kernel ABI and process model | OS-3; scheduler/process contract review | Power Up! kernel contract, process identities, memory/syscall bridge | Real kernel source executes on canonical VM; process/memory/GC/isolation tests pass; no live-object persistence |
-| OS-5: Volumes and release packages | OS-1, OS-3; package-format decision | Volume catalog/routing, versioned OS release manifest, transactional installation | Multi-volume/multi-OS tests, interrupted install/update recovery, package compatibility and quota tests pass |
-| OS-6: Driver system | OS-4, OS-5; binding/capability decision | Standard/custom/advanced driver manifests, lifecycle, discovery and quarantine | Lifecycle atomicity, custom capability binding, malicious driver, dependency and failure-isolation tests pass |
-| OS-7: Default headless reference OS | OS-4, OS-5, OS-6 | Power Up! kernel, process/memory/filesystem/device/service/security managers, shell and package services | Default OS is guest Power Up! code; headless boot and service tests pass; no Java-only guest OS |
-| OS-8: Platform and multi-OS validation | OS-7 | Desktop/laptop/server/MCU/embedded fixtures and multi-boot validation | All platform families execute through the same runtime; compatibility/unknown metadata and recovery tests pass |
-| GUI-1: Optional graphical layer | OS-7 and a separately approved display/input/rendering design | Isolated display server, window manager, input and rendering driver contracts | Explicitly optional; headless fallback, GUI isolation and no server-tick monopolization tests pass |
+| Milestone | Dependency | Deliverable | Acceptance criteria | Readiness |
+| --- | --- | --- | --- | --- |
+| OS-0: Contract freeze | This architecture review | Versioned terminology, identity, capability, storage and recovery contracts; ADRs A–L | Every proposed API is labeled; existing API names are verified; unresolved decisions have owners and trade-offs | **COMPLETE** (this mission) |
+| OS-1: Firmware region and recovery records | OS-0; hardware/platform metadata review | Dedicated motherboard-bound firmware backend, image codec, primary/custom/recovery slots | Strict codecs, quotas, atomic active descriptor, corruption tests and independent recovery fixture pass | READY (ADR-B) |
+| OS-2: Restricted firmware runner | OS-1; canonical runtime/profile review | Firmware execution profile and host bootstrap for PIOS/custom PBC | Real source-to-VM firmware tests; default-deny API; no second VM/scheduler; stale profile rejection | READY (ADR-C; needs PIOS resource) |
+| OS-3: Boot catalog and bootloader | OS-2; volume/catalog design | Boot catalog, multi-entry selection, loader handoff and recovery states | Default/priority/manual/timeout/recovery selection, invalid catalog/image tests and M26 regression pass | READY (ADR-E, ADR-F) |
+| OS-4: Kernel ABI and process model | OS-3; scheduler/process contract review | Power Up! kernel contract, process identities, memory/syscall bridge | Real kernel source executes on canonical VM; process/memory/GC/isolation tests pass; no live-object persistence | READY (ADR-G) |
+| OS-5: Volumes and release packages | OS-1, OS-3; package-format decision | Volume catalog/routing, versioned OS release manifest, transactional installation | Multi-volume/multi-OS tests, interrupted install/update recovery, package compatibility and quota tests pass | READY (ADR-F) |
+| OS-6: Driver system | OS-4, OS-5; binding/capability decision | Standard/custom/advanced driver manifests, lifecycle, discovery and quarantine | Lifecycle atomicity, custom capability binding, malicious driver, dependency and failure-isolation tests pass | **BLOCKED** (ADR-H binding extension) |
+| OS-7: Default headless reference OS | OS-4, OS-5, OS-6 | Power Up! kernel, process/memory/filesystem/device/service/security managers, shell and package services | Default OS is guest Power Up! code; headless boot and service tests pass; no Java-only guest OS | BLOCKED (needs OS-6) |
+| OS-8: Platform and multi-OS validation | OS-7 | Desktop/laptop/server/MCU/embedded fixtures and multi-boot validation | All platform families execute through the same runtime; compatibility/unknown metadata and recovery tests pass | BLOCKED (needs OS-7) |
+| GUI-1: Optional graphical layer | OS-7 and a separately approved display/input/rendering design | Isolated display server, window manager, input and rendering driver contracts | Explicitly optional; headless fallback, GUI isolation and no server-tick monopolization tests pass | BLOCKED (needs OS-7 + separate approval) |
 
 GUI-1 is not part of the initial headless OS and must not be inferred from OS-7/OS-8 completion.
 
@@ -54,17 +54,30 @@ Every milestone needs deterministic tests at the appropriate level:
 | NeoForge artifact infrastructure | Local full build may fail before Java compilation | Report `:createMinecraftArtifacts`/Vineflower separately; use adapter compilation and exact-commit CI evidence |
 | Recovery trust | A recovery mechanism could itself become a host escape | Recovery code is guest PBC with narrow APIs; emergency reflash is owner/server-authorized and data-preserving |
 
-## 4. Unresolved architectural decisions
+## 4. Frozen decisions and unresolved decisions
 
-| Decision | Recommendation | Trade-off to resolve before implementation |
-| --- | --- | --- |
-| Firmware region representation | Dedicated backend bound to motherboard/platform with proposed `data/firmware/...` paths in the existing `data` namespace | Whether typed hardware metadata should describe capacity/endurance and whether a new namespace is worth a migration |
-| OS release package format | Backward-compatible versioned extension of the existing package manifest/database | How to migrate M26 `OsPackage` v1 without losing recovery slots or changing existing hashes |
-| Dynamic driver bindings | Extend the existing device binding/capability bridge with authorized versioned operations | How to version custom modules and prevent a driver from bypassing canonical operation validation |
-| Process/thread model | Canonical scheduler task ID as initial process ID; guest async tasks for threads | Whether multi-root processes are needed now or should wait for a canonical runtime extension |
-| Priority scheduling | Defer hard priorities; use existing round-robin budgets | Whether future OS requirements justify a canonical scheduler change and its regression cost |
-| Recovery authority | Independent recovery firmware plus emergency owner-authorized default reflash | Distribution/signature policy and how much recovery metadata must be duplicated for corruption tolerance |
-| GUI timing | Headless first, optional GUI later | Required display/input hardware metadata and host adapter scope are not present today |
+The Architecture Decision Records (ADRs) in [decisions.md](decisions.md) are the authoritative freeze
+for OS-0. The table below summarizes status; the ADRs contain full problem statements, alternatives,
+and prerequisites.
+
+| Decision | ADR | Status | Prerequisite to resolve |
+| --- | --- | --- | --- |
+| Execution and trust architecture | ADR-A | ACCEPTED | — |
+| Firmware storage and identity | ADR-B | ACCEPTED | — |
+| PIOS and restricted firmware execution | ADR-C | ACCEPTED | Pinned default-PIOS resource (future) |
+| Independent recovery architecture | ADR-D | ACCEPTED | Pinned PIOS resource + server reflash path (future) |
+| Boot chain and state machine | ADR-E | ACCEPTED | — |
+| Multi-boot and storage | ADR-F | ACCEPTED | Package manifest extension design (future) |
+| Kernel, processes, and scheduler | ADR-G | ACCEPTED | — (priority scheduling sub-decision DEFERRED: canonical scheduler extension design) |
+| Driver architecture | ADR-H | **DEFERRED** | Versioned host-authorized device binding extension design |
+| Permissions and capabilities | ADR-I | ACCEPTED | — |
+| Lazy loading and memory | ADR-J | ACCEPTED | — |
+| Platform compatibility | ADR-K | ACCEPTED | — |
+| GUI boundary | ADR-L | ACCEPTED | Separate GUI-1 design approval |
+
+Implementation readiness per milestone is tracked in
+[implementation-readiness.md](implementation-readiness.md). OS-6 (Driver system) is blocked on ADR-H;
+OS-7, OS-8, and GUI-1 are downstream of OS-6.
 
 ## 5. Required validation gates before any implementation milestone
 

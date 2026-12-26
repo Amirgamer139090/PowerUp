@@ -112,6 +112,16 @@ parser, module registry, or host adapter accepts them.
 
 ## 6. Documentation map
 
+### OS-0 contract freeze (authoritative)
+
+- [Architecture Decision Records (ADRs A–L)](decisions.md)
+- [Authoritative contracts](contracts.md)
+- [Security model](security-model.md)
+- [Platform compatibility matrix](compatibility-matrix.md)
+- [Implementation readiness](implementation-readiness.md)
+
+### Architecture specification
+
 - [Layered architecture and runtime contracts](architecture.md)
 - [Firmware and PIOS](firmware.md)
 - [Boot process and multi-boot](boot-process.md)

@@ -2,6 +2,9 @@
 
 > **Status: proposed OS security policy over existing host controls.** No OS permission manager,
 > advanced-driver permission system, or new host capability is implemented by this document.
+>
+> **Authoritative contracts:** ADR-I (permissions/capabilities), ADR-D (recovery) in
+> [decisions.md](decisions.md); the authoritative security model is [security-model.md](security-model.md).
 
 ## 1. Threat model
 

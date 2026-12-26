@@ -3,6 +3,10 @@
 > **Status: proposed.** Standard, custom, and advanced driver packages, their manifests, dynamic
 > bindings, and lifecycle services are not implemented. Existing hardware model/port metadata and
 > device capability contracts are reusable foundations, but current device bindings are fixed.
+>
+> **Authoritative contract:** ADR-H in [decisions.md](decisions.md) — **DEFERRED** pending a
+> versioned host-authorized device binding extension. Contract C-08 in [contracts.md](contracts.md).
+> Readiness: [implementation-readiness.md](implementation-readiness.md).
 
 ## 1. Driver classes
 

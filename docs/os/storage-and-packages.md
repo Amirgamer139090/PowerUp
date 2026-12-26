@@ -2,6 +2,9 @@
 
 > **Status: existing storage foundations; proposed OS layout and metadata.** No partition system,
 > mount manager, OS release format, or new package database is implemented by this specification.
+>
+> **Authoritative contracts:** ADR-F (multi-boot/storage), ADR-J (lazy loading/memory) in
+> [decisions.md](decisions.md); contracts C-06/C-10 in [contracts.md](contracts.md).
 
 ## 1. Existing storage contracts to reuse
 

@@ -3,6 +3,9 @@
 > **Status: proposed.** A Power Up! kernel, OS process manager, kernel syscall API, OS permissions,
 > IPC, and kernel-level power/service management are not implemented. The canonical VM, scheduler,
 > memory accounting, runtime lifecycle, storage, and hardware profile are existing foundations.
+>
+> **Authoritative contracts:** ADR-G (kernel/processes/scheduler), ADR-I (permissions),
+> ADR-J (lazy loading/memory) in [decisions.md](decisions.md); contract C-07 in [contracts.md](contracts.md).
 
 ## 1. Kernel purpose and trust boundary
 

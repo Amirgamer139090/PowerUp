@@ -3,6 +3,9 @@
 > **Status: proposed.** PIOS, custom firmware, firmware storage records, firmware execution profiles,
 > and firmware guest APIs are not implemented. The host runtime, hardware platform, compatibility,
 > storage, and Stage 8 profile foundations named below are existing.
+>
+> **Authoritative contracts:** ADR-B (firmware storage), ADR-C (firmware execution), ADR-D (recovery)
+> in [decisions.md](decisions.md); contract C-02/C-03/C-04 in [contracts.md](contracts.md).
 
 ## 1. Firmware responsibilities
 

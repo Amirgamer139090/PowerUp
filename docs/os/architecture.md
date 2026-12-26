@@ -3,6 +3,9 @@
 > **Status: proposed architecture.** Existing classes named in the “Existing reuse” sections are
 > present at the audited baseline. Names introduced for the OS ecosystem are proposed contracts,
 > not classes that currently exist.
+>
+> **Authoritative decisions:** ADR-A through ADR-L in [decisions.md](decisions.md).
+> **Authoritative contracts:** [contracts.md](contracts.md).
 
 ## 1. Architecture overview
 
@@ -371,15 +374,19 @@ interfaces are design targets only.
 
 ## 7. Decisions and trade-offs
 
-| Decision | Recommended direction | Alternatives and reason |
-| --- | --- | --- |
-| Firmware storage binding | Dedicated motherboard-bound `StorageBackend` using proposed `data/firmware/...` paths in the existing `data` namespace and a separate profile. | A new `firmware` namespace would be clearer but requires a storage codec/migration change; raw block partitioning is not supported by current code. |
-| OS package metadata | Extend the existing package envelope with a backward-compatible versioned OS manifest, retaining one package identity/dependency graph. | A separate OS package database would duplicate dependency and installation responsibilities. Legacy M26 `OsPackage` v1 must remain supported through an adapter/migration. |
-| Dynamic drivers | Extend the existing device binding/capability bridge with versioned, authorized driver operations. | A parallel driver registry would violate the no-duplicate-systems rule; leaving bindings fixed makes custom drivers impossible. |
-| Process mapping | Use canonical scheduler task IDs as initial process IDs and existing guest async tasks for threads. | A new process/thread scheduler would be a parallel scheduler; richer process models require a canonical runtime extension. |
-| Priorities | Start with existing round-robin budgets; defer priority preemption or review a canonical scheduler extension. | Simulating priority in guest code cannot guarantee fairness or hard resource bounds. |
-| Recovery | Independent recovery firmware/image plus a host-authorized emergency default reflash path. | Relying only on the active OS or broken custom firmware cannot recover; a Java-only recovery OS would violate the product vision. |
-| GUI | Keep the first OS headless and design GUI as a later isolated layer. | Assuming current display/input support would fabricate functionality that does not exist. |
+The frozen Architecture Decision Records for this specification are in
+[decisions.md](decisions.md) (ADR-A through ADR-L). The authoritative contract definitions are in
+[contracts.md](contracts.md). The summary table below is informative; the ADRs are authoritative.
+
+| Decision | ADR | Status | Recommended direction | Alternatives and reason |
+| --- | --- | --- | --- | --- |
+| Firmware storage binding | ADR-B | ACCEPTED | Dedicated motherboard-bound `StorageBackend` using proposed `data/firmware/...` paths in the existing `data` namespace and a separate profile. | A new `firmware` namespace would be clearer but requires a storage codec/migration change; raw block partitioning is not supported by current code. |
+| OS package metadata | ADR-F | ACCEPTED | Extend the existing package envelope with a backward-compatible versioned OS manifest, retaining one package identity/dependency graph. | A separate OS package database would duplicate dependency and installation responsibilities. Legacy M26 `OsPackage` v1 must remain supported through an adapter/migration. |
+| Dynamic drivers | ADR-H | **DEFERRED** | Extend the existing device binding/capability bridge with versioned, authorized driver operations. **Prerequisite: binding extension design.** | A parallel driver registry would violate the no-duplicate-systems rule; leaving bindings fixed makes custom drivers impossible. |
+| Process mapping | ADR-G | ACCEPTED | Use canonical scheduler task IDs as initial process IDs and existing guest async tasks for threads. | A new process/thread scheduler would be a parallel scheduler; richer process models require a canonical runtime extension. |
+| Priorities | ADR-G (sub) | DEFERRED | Start with existing round-robin budgets; defer priority preemption or review a canonical scheduler extension. | Simulating priority in guest code cannot guarantee fairness or hard resource bounds. |
+| Recovery | ADR-D | ACCEPTED | Independent recovery firmware/image plus a host-authorized emergency default reflash path. | Relying only on the active OS or broken custom firmware cannot recover; a Java-only recovery OS would violate the product vision. |
+| GUI | ADR-L | ACCEPTED | Keep the first OS headless and design GUI as a later isolated layer. | Assuming current display/input support would fabricate functionality that does not exist. |
 
 These decisions are expanded in [the roadmap](roadmap.md). No decision in this document authorizes
 implementation.

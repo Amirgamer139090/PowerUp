@@ -3,6 +3,9 @@
 > **Status: proposed.** The complete guest bootloader, multi-boot catalog, OS loader, and boot state
 > machine described here are not implemented. The existing M26 `OsBootloader` and `ComputerOperatingSystem`
 > remain the legacy single-active-OS contract.
+>
+> **Authoritative contracts:** ADR-E (boot chain), ADR-F (multi-boot/storage) in [decisions.md](decisions.md);
+> contracts C-05/C-06 in [contracts.md](contracts.md).
 
 ## 1. Boot lifecycle
 
