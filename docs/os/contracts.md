@@ -114,8 +114,11 @@ immutable profile implementing `RuntimeHardwareProfile`.
 | Device quota | 64 operations, 4 KiB payload, 0 messages, 0 storage bytes |
 
 **Implemented guest API (default-deny, host-mediated):**
-PIOS receives `platform_info` dictionary as input (host-derived, guest cannot query host directly)
-and returns a structured startup result dictionary. No generic unrestricted host bridge exists.
+PIOS receives seven scalar arguments (platform_family, architecture, firmware_version,
+memory_bytes, cpu_cores, has_storage, has_power) derived from actual `DesktopComputer`
+hardware state. It returns an integer status code (0=READY, 1=INCOMPATIBLE,
+2=INSUFFICIENT_INFORMATION, 3=ERROR). No dict/list literals or method calls are used
+because the language subset does not support them. No generic unrestricted host bridge exists.
 
 **Forbidden:** arbitrary filesystem, OS data paths, host process, Java reflection, network/host
 filesystem, Minecraft internals, another computer's records.

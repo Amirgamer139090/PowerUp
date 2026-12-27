@@ -1,130 +1,69 @@
 # PIOS — PowerUp! Operating System firmware
 # Real Power Up! guest program for OS-2 restricted firmware execution.
 #
-# PIOS responsibilities (minimal for OS-2):
-#   1. Initialize firmware startup
-#   2. Inspect authorized motherboard/platform information (provided by host)
-#   3. Inspect only permitted hardware information (provided by host)
-#   4. Validate minimum startup requirements
-#   5. Detect and report hardware or compatibility problems
-#   6. Produce a structured startup result
-#   7. Enter a stable firmware-ready state
+# This program uses only the supported language subset:
+#   - Scalar arguments (no dict/list literals)
+#   - Integer return codes (no dict return)
+#   - Basic operators and builtins only
 #
-# Entry point: firmware_main(platform_info)
-#   platform_info: dict with keys:
-#     - platform_family: str (e.g. "DESKTOP", "LAPTOP", "SERVER", "MICROCONTROLLER", "EMBEDDED")
-#     - architecture: str (e.g. "x86_64", "aarch64")
-#     - firmware_version: int (minimum supported version)
-#     - memory_bytes: int (available RAM)
-#     - cpu_cores: int
-#     - has_storage: bool
-#     - has_power: bool
+# Entry point: firmware_main(platform_family, architecture, firmware_version,
+#                           memory_bytes, cpu_cores, has_storage, has_power)
 #
-# Returns: dict with keys:
-#     - status: str ("READY", "INCOMPATIBLE", "INSUFFICIENT_INFORMATION", "ERROR")
-#     - firmware_version: int
-#     - checks: list of str (diagnostic messages)
-#     - ready: bool
+# Returns: int status code
+#   0 = READY
+#   1 = INCOMPATIBLE
+#   2 = INSUFFICIENT_INFORMATION
+#   3 = ERROR
 
 PIOS_VERSION = 1
 
-MIN_MEMORY_BYTES = 1048576          # 1 MiB minimum
+MIN_MEMORY_BYTES = 1048576
 MIN_CPU_CORES = 1
 MIN_FIRMWARE_VERSION = 1
 
-def _check(condition, message, checks):
-    if not condition:
-        checks.append(message)
-    return condition
+STATUS_READY = 0
+STATUS_INCOMPATIBLE = 1
+STATUS_INSUFFICIENT_INFORMATION = 2
+STATUS_ERROR = 3
 
-def _validate_platform(platform_info, checks):
+def firmware_main(platform_family, architecture, firmware_version,
+                  memory_bytes, cpu_cores, has_storage, has_power):
     # Validate platform family
-    family = platform_info.get("platform_family", "")
-    valid_families = ["DESKTOP", "LAPTOP", "SERVER", "MICROCONTROLLER", "EMBEDDED"]
-    _check(family in valid_families, "INVALID_PLATFORM_FAMILY: " + family, checks)
+    if platform_family == "DESKTOP":
+        pass
+    elif platform_family == "LAPTOP":
+        pass
+    elif platform_family == "SERVER":
+        pass
+    elif platform_family == "MICROCONTROLLER":
+        pass
+    elif platform_family == "EMBEDDED":
+        pass
+    else:
+        return STATUS_INCOMPATIBLE
 
     # Validate architecture
-    arch = platform_info.get("architecture", "")
-    _check(len(arch) > 0, "MISSING_ARCHITECTURE", checks)
+    if len(architecture) == 0:
+        return STATUS_INSUFFICIENT_INFORMATION
 
     # Validate firmware version
-    fw_version = platform_info.get("firmware_version", 0)
-    _check(fw_version >= MIN_FIRMWARE_VERSION,
-           "FIRMWARE_VERSION_TOO_OLD: " + str(fw_version), checks)
+    if firmware_version < MIN_FIRMWARE_VERSION:
+        return STATUS_INCOMPATIBLE
 
-    return family in valid_families and len(arch) > 0 and fw_version >= MIN_FIRMWARE_VERSION
+    # Validate memory
+    if memory_bytes < MIN_MEMORY_BYTES:
+        return STATUS_INSUFFICIENT_INFORMATION
 
-def _validate_hardware(platform_info, checks):
-    # Validate minimum memory
-    memory = platform_info.get("memory_bytes", 0)
-    _check(memory >= MIN_MEMORY_BYTES,
-           "INSUFFICIENT_MEMORY: " + str(memory), checks)
-
-    # Validate minimum CPU cores
-    cores = platform_info.get("cpu_cores", 0)
-    _check(cores >= MIN_CPU_CORES,
-           "INSUFFICIENT_CPU: " + str(cores), checks)
+    # Validate CPU cores
+    if cpu_cores < MIN_CPU_CORES:
+        return STATUS_INSUFFICIENT_INFORMATION
 
     # Validate storage presence
-    has_storage = platform_info.get("has_storage", False)
-    _check(has_storage, "NO_STORAGE_DEVICE", checks)
+    if not has_storage:
+        return STATUS_INSUFFICIENT_INFORMATION
 
     # Validate power availability
-    has_power = platform_info.get("has_power", False)
-    _check(has_power, "NO_POWER_SOURCE", checks)
+    if not has_power:
+        return STATUS_INSUFFICIENT_INFORMATION
 
-    return memory >= MIN_MEMORY_BYTES and cores >= MIN_CPU_CORES and has_storage and has_power
-
-def firmware_main(platform_info):
-    """
-    PIOS firmware entry point.
-
-    Args:
-        platform_info: dict containing authorized platform and hardware information
-                          provided by the host. The guest cannot query the host
-                          directly — all information flows through this argument.
-
-    Returns:
-        dict with structured startup result:
-            status: "READY" | "INCOMPATIBLE" | "INSUFFICIENT_INFORMATION" | "ERROR"
-            firmware_version: int
-            checks: list of diagnostic strings
-            ready: bool
-    """
-    checks = []
-
-    if platform_info is None:
-        return {
-            "status": "ERROR",
-            "firmware_version": PIOS_VERSION,
-            "checks": ["NULL_PLATFORM_INFO"],
-            "ready": False
-        }
-
-    # Step 1: Validate platform information
-    platform_ok = _validate_platform(platform_info, checks)
-
-    # Step 2: Validate hardware information
-    hardware_ok = _validate_hardware(platform_info, checks)
-
-    # Step 3: Determine overall status
-    if platform_ok and hardware_ok:
-        status = "READY"
-        ready = True
-    elif not platform_ok:
-        status = "INCOMPATIBLE"
-        ready = False
-    else:
-        status = "INSUFFICIENT_INFORMATION"
-        ready = False
-
-    # Step 4: Produce structured startup result
-    return {
-        "status": status,
-        "firmware_version": PIOS_VERSION,
-        "checks": checks,
-        "ready": ready
-    }
-
-# Stable firmware-ready state marker
-FIRMWARE_READY = True
+    return STATUS_READY

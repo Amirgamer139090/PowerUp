@@ -161,49 +161,53 @@ PIOS is a real Power Up! program stored as a source resource at
 `src/main/resources/dev/powerup/firmware/pios.pu`. It is compiled through the canonical
 `SourceCompiler` pipeline and stored as a `FirmwareImage` via `PiosProvisioner`.
 
-**Entry point:** `firmware_main(platform_info)`
+**Entry point:** `firmware_main(platform_family, architecture, firmware_version, memory_bytes, cpu_cores, has_storage, has_power)`
 
-**Input:** `platform_info` — a dictionary provided by the host containing authorized
-platform/hardware information:
-- `platform_family`: string (e.g. `"DESKTOP"`, `"LAPTOP"`, `"SERVER"`)
-- `architecture`: string (e.g. `"x86_64"`, `"aarch64"`)
-- `firmware_version`: integer
-- `memory_bytes`: integer (available RAM)
-- `cpu_cores`: integer
-- `has_storage`: boolean
-- `has_power`: boolean
+**Input:** Seven scalar arguments provided by the host, derived from actual
+`DesktopComputer` hardware state:
+- `platform_family`: string (e.g. `"DESKTOP"`, `"LAPTOP"`, `"SERVER"`, `"MICROCONTROLLER"`, `"EMBEDDED"`)
+- `architecture`: string (e.g. `"X86_64"`, `"AARCH64"`)
+- `firmware_version`: integer (platform firmware version, 0 if unknown)
+- `memory_bytes`: integer (total installed RAM capacity, 0 if unknown)
+- `cpu_cores`: integer (total CPU cores, 0 if unknown)
+- `has_storage`: boolean (whether a storage device is installed)
+- `has_power`: boolean (whether a power source is installed)
 
-**Output:** a dictionary with structured startup result:
-- `status`: string (`"READY"`, `"INCOMPATIBLE"`, `"INSUFFICIENT_INFORMATION"`, `"ERROR"`)
-- `firmware_version`: integer
-- `checks`: list of diagnostic strings
-- `ready`: boolean
+**Output:** integer status code:
+- `0` = `READY`
+- `1` = `INCOMPATIBLE`
+- `2` = `INSUFFICIENT_INFORMATION`
+- `3` = `ERROR`
+
+The language subset at this stage does not support dict/list literals or method calls,
+so PIOS uses scalar arguments and integer return codes. The host interprets the status code
+and constructs the structured `FirmwareStartupResult`.
 
 PIOS responsibilities (minimal for OS-2):
 1. Initialize firmware startup
-2. Inspect authorized motherboard/platform information (provided by host)
-3. Inspect only permitted hardware information (provided by host)
-4. Validate minimum startup requirements
-5. Detect and report hardware or compatibility problems
-6. Produce a structured startup result
-7. Enter a stable firmware-ready state
+2. Validate platform family, architecture, firmware version
+3. Validate minimum hardware requirements (memory, CPU, storage, power)
+4. Detect and report hardware or compatibility problems via return code
+5. Enter a stable firmware-ready state
 
 PIOS does NOT implement: bootloader, kernel, OS process manager, driver system, or GUI.
 
 ### 7.3 Host-controlled firmware lifecycle
 
 `FirmwareExecutionCoordinator` (in `dev.powerup.hardware.firmware`) manages the firmware
-lifecycle on the host side:
+lifecycle on the host side through the canonical Scheduler:
 
-1. Resolve the computer and motherboard
-2. Resolve the active OS-1 firmware installation
-3. Verify motherboard binding, integrity, format, version, compatibility
-4. Construct a restricted `FirmwareExecutionProfile`
-5. Create a canonical VM execution session
-6. Execute through the canonical scheduler and VM
-7. Track startup state and resource usage
-8. Handle completion, failure, and termination
-9. Prevent duplicate concurrent firmware sessions per computer
+1. Resolve the computer and motherboard via `FirmwareStorageManager`
+2. Resolve the active OS-1 firmware installation via `FirmwareStorageInspection`
+3. Verify motherboard binding, integrity, format version, compatibility
+4. Construct a restricted `FirmwareExecutionProfile` (package-private factory)
+5. Extract real hardware info from `DesktopComputer` components and platform definition
+6. Create a canonical `Scheduler` with the restricted `SchedulerProfile`
+7. Register the firmware session via `Scheduler.register()`
+8. Execute bounded slices via `Scheduler.advanceCycle()`
+9. Observe completion via `TaskSnapshot`
+10. Handle completion, failure, termination, resource exhaustion
+11. Prevent duplicate concurrent firmware sessions per computer
 
 The host remains the root of trust. Guest assertions are never authoritative.
 

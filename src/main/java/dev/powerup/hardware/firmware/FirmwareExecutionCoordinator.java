@@ -1,24 +1,26 @@
 package dev.powerup.hardware.firmware;
 
+import dev.powerup.hardware.HardwareComponentInstance;
+import dev.powerup.hardware.HardwareComponentRole;
+import dev.powerup.hardware.HardwareMemoryPerformance;
+import dev.powerup.hardware.HardwareProcessingPerformance;
+import dev.powerup.hardware.HardwareStoragePerformance;
 import dev.powerup.hardware.desktop.DesktopComputer;
-import dev.powerup.runtime.BooleanValue;
-import dev.powerup.runtime.DictValue;
-import dev.powerup.runtime.IntValue;
-import dev.powerup.runtime.ListValue;
-import dev.powerup.runtime.ResourceAccounting;
-import dev.powerup.runtime.StringValue;
+import dev.powerup.hardware.desktop.DesktopComponentAssignment;
+import dev.powerup.hardware.desktop.DesktopPlatformDefinition;
 import dev.powerup.runtime.Value;
 import dev.powerup.runtime.ValueRuntime;
+import dev.powerup.runtime.ResourceAccounting;
 import dev.powerup.runtime.pbc.PbcCodec;
 import dev.powerup.runtime.pbc.PbcDecodingResult;
 import dev.powerup.runtime.pbc.PbcModule;
 import dev.powerup.runtime.pbc.PbcVerificationProfile;
+import dev.powerup.runtime.scheduler.Scheduler;
+import dev.powerup.runtime.scheduler.SchedulerCycleResult;
+import dev.powerup.runtime.scheduler.TaskSnapshot;
+import dev.powerup.runtime.scheduler.TaskStatus;
 import dev.powerup.runtime.vm.VmExecutionProfile;
 import dev.powerup.runtime.vm.VmExecutionResult;
-import dev.powerup.runtime.vm.VmExecutionSession;
-import dev.powerup.runtime.vm.VmExecutionSlice;
-import dev.powerup.runtime.vm.VmSessionCreationResult;
-import dev.powerup.runtime.vm.VirtualMachine;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -29,17 +31,15 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Host-side firmware execution coordinator.
  *
- * <p>Responsible for:
+ * <p>Manages the firmware lifecycle through the canonical Scheduler and VM:
  * <ul>
- *   <li>Resolving the computer and motherboard</li>
- *   <li>Resolving the active OS-1 firmware installation</li>
- *   <li>Verifying motherboard binding, integrity, format, version, compatibility</li>
- *   <li>Constructing a restricted {@link FirmwareExecutionProfile}</li>
- *   <li>Creating a canonical VM execution session</li>
- *   <li>Executing through the canonical scheduler and VM</li>
- *   <li>Tracking startup state and resource usage</li>
- *   <li>Handling completion, failure, and termination</li>
- *   <li>Preventing duplicate concurrent firmware sessions per computer</li>
+ *   <li>Resolves computer, motherboard, and active firmware installation</li>
+ *   <li>Verifies binding, integrity, format, version, compatibility</li>
+ *   <li>Constructs a restricted {@link FirmwareExecutionProfile}</li>
+ *   <li>Registers firmware session with the canonical {@link Scheduler}</li>
+ *   <li>Executes bounded slices through the scheduler</li>
+ *   <li>Handles completion, failure, termination, resource exhaustion</li>
+ *   <li>Prevents duplicate concurrent sessions per computer</li>
  * </ul>
  *
  * <p>The host remains the root of trust. Guest assertions are never authoritative.
@@ -53,12 +53,11 @@ public final class FirmwareExecutionCoordinator {
     }
 
     /**
-     * Starts firmware execution for a computer.
+     * Starts firmware execution for a computer through the canonical Scheduler.
      *
      * @param computer The desktop computer to boot
      * @param requesterId The requesting user's UUID (must be the owner)
      * @return The startup result
-     * @throws FirmwareException if the request is invalid or a session already exists
      */
     public FirmwareStartupResult startFirmware(DesktopComputer computer, UUID requesterId) {
         Objects.requireNonNull(computer, "computer");
@@ -68,11 +67,15 @@ public final class FirmwareExecutionCoordinator {
 
         // Prevent duplicate concurrent sessions
         if (activeSessions.containsKey(computerId)) {
-            throw new FirmwareException("DUPLICATE_SESSION",
-                    "A firmware session is already active for this computer");
+            return FirmwareStartupResult.failure(
+                    FirmwareStartupStatus.FAILED,
+                    "DUPLICATE_SESSION",
+                    "A firmware session is already active for this computer",
+                    List.of(FirmwareDiagnostic.of("DUPLICATE_SESSION", "Session already active"))
+            );
         }
 
-        VmExecutionSession session = null;
+        FirmwareSession firmwareSession = null;
         try {
             // Step 1: Resolve firmware storage and verify binding
             FirmwareStorage storage = storageManager.open(computer, requesterId);
@@ -103,54 +106,76 @@ public final class FirmwareExecutionCoordinator {
                 );
             }
 
-            // Step 3: Read the firmware image content (PBC bytes)
+            // Step 3: Get image metadata and verify format/version
+            FirmwareImageMetadata metadata = imageInspection.get().metadata().orElseThrow();
+            if (metadata.formatVersion() != FirmwareLimits.FORMAT_VERSION) {
+                return FirmwareStartupResult.failure(
+                        FirmwareStartupStatus.FAILED,
+                        "UNSUPPORTED_FORMAT",
+                        "Unsupported firmware format version: " + metadata.formatVersion(),
+                        List.of(FirmwareDiagnostic.of("UNSUPPORTED_FORMAT",
+                                "Format version " + metadata.formatVersion() + " is not supported"))
+                );
+            }
+
+            // Step 4: Verify compatibility with actual hardware
             byte[] imageContent = storage.readImage(imageId, requesterId);
+            FirmwareImage image = FirmwareImage.create(
+                    metadata.id(), metadata.family(), metadata.version(), metadata.formatVersion(),
+                    metadata.role(), metadata.compatibility(), imageContent);
+            FirmwareCompatibilityResult compatibility = FirmwareCompatibility.evaluate(image, computer);
+            if (compatibility.status() != FirmwareCompatibilityStatus.COMPATIBLE) {
+                FirmwareStartupStatus status = compatibility.status() == FirmwareCompatibilityStatus.INCOMPATIBLE
+                        ? FirmwareStartupStatus.INCOMPATIBLE
+                        : FirmwareStartupStatus.FAILED;
+                String code = compatibility.status() == FirmwareCompatibilityStatus.INCOMPATIBLE
+                        ? "INCOMPATIBLE_FIRMWARE" : "INSUFFICIENT_INFORMATION";
+                return FirmwareStartupResult.failure(
+                        status,
+                        code,
+                        "Firmware compatibility check failed: " + compatibility.status(),
+                        compatibility.diagnostics()
+                );
+            }
 
-            // Step 4: Verify compatibility using the image metadata
-            // We need to reconstruct the FirmwareImage from storage
-            // The readImage returns raw content; we need the metadata too
-            // For now, decode the PBC directly and check compatibility separately
-            PbcModule module = decodePbcModule(imageContent);
+            // Step 5: Decode and verify the PBC module
+            PbcModule module = decodeAndVerifyPbc(imageContent);
 
-            // Step 5: Construct the restricted execution profile
+            // Step 6: Construct the restricted execution profile
             String fingerprint = computeFingerprint(computer);
-            FirmwareExecutionProfile profile = FirmwareExecutionProfile.create(
+            FirmwareExecutionProfile profile = FirmwareExecutionProfile.createForComputer(
                     computerId,
                     fingerprint
             );
 
-            // Step 6: Create the canonical VM session
-            VmExecutionProfile vmProfile = profile.toVmExecutionProfile();
+            // Step 7: Build real hardware info as scalar arguments for the guest
             ValueRuntime runtime = new ValueRuntime(new ResourceAccounting(1_000_000));
-            Value platformInfo = createPlatformInfoArgument(runtime, computer);
+            List<Value> args = createFirmwareArgs(runtime, computer);
 
-            VmSessionCreationResult sessionResult = VirtualMachine.createSession(
-                    module,
-                    vmProfile,
-                    "firmware_main",
-                    List.of(platformInfo),
-                    null
-            );
+            // Step 8: Create canonical Scheduler and register the firmware session
+            VmExecutionProfile vmProfile = profile.toVmExecutionProfile();
+            Scheduler scheduler = new Scheduler(profile.toSchedulerProfile());
+            TaskSnapshot registered = scheduler.register(
+                    module, vmProfile, "firmware_main", args);
 
-            if (!sessionResult.isSuccess()) {
+            if (registered.status() == TaskStatus.FAILED) {
                 return FirmwareStartupResult.failure(
                         FirmwareStartupStatus.FAILED,
                         "SESSION_CREATION_FAILED",
                         "Could not create firmware VM session",
-                        sessionResult.diagnostics().stream()
+                        registered.diagnostics().stream()
                                 .map(d -> FirmwareDiagnostic.of(d.code(), d.message()))
                                 .toList()
                 );
             }
 
-            session = sessionResult.sessionOrThrow();
-
-            // Step 7: Execute through the canonical VM
-            FirmwareSession firmwareSession = new FirmwareSession(computerId, session, profile);
+            long taskId = registered.taskId();
+            firmwareSession = new FirmwareSession(computerId, scheduler, taskId, profile);
             activeSessions.put(computerId, firmwareSession);
 
-            VmExecutionResult result = executeSession(session, vmProfile);
-            return processExecutionResult(result, session);
+            // Step 9: Execute through the canonical Scheduler with bounded cycles
+            VmExecutionResult result = executeThroughScheduler(scheduler, taskId, vmProfile);
+            return processExecutionResult(result, scheduler, taskId);
         } catch (FirmwareException e) {
             return FirmwareStartupResult.failure(
                     FirmwareStartupStatus.FAILED,
@@ -166,9 +191,9 @@ public final class FirmwareExecutionCoordinator {
                     List.of(FirmwareDiagnostic.of("RUNTIME_ERROR", e.getMessage()))
             );
         } finally {
-            activeSessions.remove(computerId);
-            if (session != null) {
-                session.release();
+            if (firmwareSession != null) {
+                activeSessions.remove(computerId);
+                firmwareSession.scheduler.removeTask(firmwareSession.taskId());
             }
         }
     }
@@ -179,8 +204,8 @@ public final class FirmwareExecutionCoordinator {
     public boolean terminateFirmware(UUID computerId) {
         FirmwareSession session = activeSessions.remove(computerId);
         if (session != null) {
-            session.session().requestCancellation();
-            session.session().release();
+            session.scheduler.cancel(session.taskId());
+            session.scheduler.removeTask(session.taskId());
             return true;
         }
         return false;
@@ -193,79 +218,60 @@ public final class FirmwareExecutionCoordinator {
         return activeSessions.containsKey(computerId);
     }
 
-    private VmExecutionResult executeSession(VmExecutionSession session, VmExecutionProfile profile) {
-        // Run the session to completion
-        while (!session.isTerminated()) {
-            VmExecutionSlice slice = session.runSlice((int) Math.min(profile.maxInstructions(), 100_000));
-            if (slice.isTerminal()) {
+    /**
+     * Executes the firmware session through the canonical Scheduler.
+     * Uses bounded cycles to avoid blocking the server thread.
+     */
+    private VmExecutionResult executeThroughScheduler(Scheduler scheduler, long taskId,
+                                                       VmExecutionProfile vmProfile) {
+        int maxCycles = 100;
+        for (int cycle = 0; cycle < maxCycles; cycle++) {
+            TaskSnapshot snapshot = scheduler.task(taskId);
+            if (snapshot == null || isTerminal(snapshot.status())) {
                 break;
             }
+            scheduler.advanceCycle(Math.min(vmProfile.maxInstructionsPerTask(), 100_000));
         }
-        return session.result().orElseThrow(() ->
+        TaskSnapshot finalSnapshot = scheduler.task(taskId);
+        return finalSnapshot.result().orElseThrow(() ->
                 new FirmwareException("EXECUTION_INCOMPLETE", "Firmware session did not produce a result"));
     }
 
+    private boolean isTerminal(TaskStatus status) {
+        return status == TaskStatus.COMPLETED || status == TaskStatus.FAILED
+                || status == TaskStatus.CANCELLED;
+    }
+
     private FirmwareStartupResult processExecutionResult(VmExecutionResult result,
-                                                          VmExecutionSession session) {
-        long memoryUsed = session.memoryUsageBytes();
+                                                          Scheduler scheduler, long taskId) {
+        TaskSnapshot snapshot = scheduler.task(taskId);
+        long memoryUsed = 0;
 
         if (result.isSuccess()) {
-            // Parse the structured result from the guest
             Value value = result.valueOrThrow();
-            if (value instanceof DictValue dict) {
-                ValueRuntime runtime = new ValueRuntime(new ResourceAccounting(1_000_000));
-                StringValue statusKey = runtime.string("status");
-                StringValue readyKey = runtime.string("ready");
-                StringValue versionKey = runtime.string("firmware_version");
-                StringValue checksKey = runtime.string("checks");
-
-                String status = "UNKNOWN";
-                if (dict.containsKey(statusKey)) {
-                    Value v = dict.get(statusKey);
-                    status = v.toString();
-                }
-
-                boolean ready = false;
-                if (dict.containsKey(readyKey)) {
-                    Value v = dict.get(readyKey);
-                    if (v instanceof BooleanValue b) {
-                        ready = b.value();
-                    }
-                }
-
-                int fwVersion = 0;
-                if (dict.containsKey(versionKey)) {
-                    Value v = dict.get(versionKey);
-                    if (v instanceof IntValue i) {
-                        fwVersion = (int) i.value();
-                    }
-                }
-
-                List<String> checks = new ArrayList<>();
-                if (dict.containsKey(checksKey)) {
-                    Value v = dict.get(checksKey);
-                    if (v instanceof ListValue list) {
-                        for (Value item : list.elements()) {
-                            checks.add(item.toString());
-                        }
-                    }
-                }
-
-                FirmwareStartupStatus startupStatus = switch (status) {
-                    case "READY" -> FirmwareStartupStatus.READY;
-                    case "INCOMPATIBLE" -> FirmwareStartupStatus.INCOMPATIBLE;
-                    case "INSUFFICIENT_INFORMATION" -> FirmwareStartupStatus.FAILED;
+            if (value instanceof dev.powerup.runtime.IntValue intValue) {
+                int statusCode = (int) intValue.value();
+                FirmwareStartupStatus startupStatus = switch (statusCode) {
+                    case 0 -> FirmwareStartupStatus.READY;
+                    case 1 -> FirmwareStartupStatus.INCOMPATIBLE;
+                    case 2 -> FirmwareStartupStatus.FAILED;
                     default -> FirmwareStartupStatus.FAILED;
                 };
-
+                String guestStatus = switch (statusCode) {
+                    case 0 -> "READY";
+                    case 1 -> "INCOMPATIBLE";
+                    case 2 -> "INSUFFICIENT_INFORMATION";
+                    default -> "ERROR";
+                };
+                boolean ready = statusCode == 0;
                 return new FirmwareStartupResult(
                         startupStatus,
-                        Optional.of(status),
-                        checks,
-                        ready,
-                        fwVersion,
+                        Optional.of(guestStatus),
                         List.of(),
-                        0,
+                        ready,
+                        1,
+                        List.of(),
+                        snapshot.instructionsExecuted(),
                         memoryUsed,
                         "",
                         ""
@@ -299,7 +305,7 @@ public final class FirmwareExecutionCoordinator {
         return FirmwareStartupResult.failure(status, code, message, diagnostics);
     }
 
-    private PbcModule decodePbcModule(byte[] content) {
+    private PbcModule decodeAndVerifyPbc(byte[] content) {
         PbcVerificationProfile profile = PbcVerificationProfile.defaults();
         PbcDecodingResult decoded = PbcCodec.decode(content, profile);
         if (!decoded.isSuccess()) {
@@ -309,25 +315,80 @@ public final class FirmwareExecutionCoordinator {
         return decoded.moduleOrThrow();
     }
 
-    private Value createPlatformInfoArgument(ValueRuntime runtime, DesktopComputer computer) {
-        // Build a dictionary with platform/hardware info for the guest
-        // This is host-derived data — the guest cannot query the host directly
-        DictValue dict = runtime.dictionary();
-        dict.put(runtime.string("platform_family"), runtime.string(computer.platformKey().toString()));
-        dict.put(runtime.string("architecture"), runtime.string("x86_64"));
-        dict.put(runtime.string("firmware_version"), runtime.integer(1));
-        dict.put(runtime.string("memory_bytes"), runtime.integer(4_194_304));
-        dict.put(runtime.string("cpu_cores"), runtime.integer(1));
-        dict.put(runtime.string("has_storage"), runtime.bool(true));
-        dict.put(runtime.string("has_power"), runtime.bool(true));
-        return dict;
+    /**
+     * Builds scalar arguments from actual hardware state.
+     * All values are derived from the DesktopComputer's installed components
+     * and platform definition — no hardcoded values.
+     *
+     * Argument order matches PIOS firmware_main signature:
+     * (platform_family, architecture, firmware_version, memory_bytes,
+     *  cpu_cores, has_storage, has_power)
+     */
+    private List<Value> createFirmwareArgs(ValueRuntime runtime, DesktopComputer computer) {
+        List<Value> args = new ArrayList<>();
+
+        // Platform family
+        String family = "UNKNOWN";
+        String architecture = "UNKNOWN";
+        int firmwareVersion = 0;
+        if (computer.platform().isPresent()) {
+            DesktopPlatformDefinition platform = computer.platform().orElseThrow();
+            family = platform.family().name();
+            architecture = platform.context().architecture().orElse("UNKNOWN");
+            firmwareVersion = platform.context().firmwareVersion().orElse(0);
+        }
+        args.add(runtime.string(family));
+        args.add(runtime.string(architecture));
+        args.add(runtime.integer(firmwareVersion));
+
+        // Hardware info from installed components
+        long memoryBytes = 0;
+        int cpuCores = 0;
+        boolean hasStorage = false;
+        boolean hasPower = false;
+
+        for (DesktopComponentAssignment assignment : computer.components()) {
+            HardwareComponentInstance instance = assignment.instance();
+            Optional<dev.powerup.hardware.HardwareModel> modelOpt = instance.model();
+            if (modelOpt.isEmpty()) continue;
+            var model = modelOpt.get();
+            HardwareComponentRole role = assignment.component().role();
+
+            if (role == HardwareComponentRole.MEMORY
+                    && model.performance() instanceof HardwareMemoryPerformance mem) {
+                memoryBytes += mem.capacityBytes();
+            }
+            if (role == HardwareComponentRole.CPU
+                    && model.performance() instanceof HardwareProcessingPerformance proc) {
+                cpuCores += proc.cores();
+            }
+            if (role == HardwareComponentRole.STORAGE
+                    && model.performance() instanceof HardwareStoragePerformance) {
+                hasStorage = true;
+            }
+            if (role == HardwareComponentRole.PSU || role == HardwareComponentRole.BATTERY) {
+                hasPower = true;
+            }
+        }
+
+        args.add(runtime.integer(memoryBytes));
+        args.add(runtime.integer(cpuCores));
+        args.add(runtime.bool(hasStorage));
+        args.add(runtime.bool(hasPower));
+
+        return args;
     }
 
     private String computeFingerprint(DesktopComputer computer) {
-        return computer.id() + "|" + computer.platformKey();
+        StringBuilder sb = new StringBuilder();
+        sb.append(computer.id()).append('|').append(computer.platformKey());
+        for (DesktopComponentAssignment a : computer.components()) {
+            sb.append('|').append(a.instance().id());
+        }
+        return sb.toString();
     }
 
-    private record FirmwareSession(UUID computerId, VmExecutionSession session,
+    private record FirmwareSession(UUID computerId, Scheduler scheduler, long taskId,
                                     FirmwareExecutionProfile profile) {
     }
 }
