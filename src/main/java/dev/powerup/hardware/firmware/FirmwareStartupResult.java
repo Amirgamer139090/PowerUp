@@ -51,6 +51,25 @@ public record FirmwareStartupResult(FirmwareStartupStatus status,
         );
     }
 
+    /**
+     * Creates a result indicating the firmware session was registered
+     * but has not yet executed to completion.
+     */
+    public static FirmwareStartupResult registered(long instructionsUsed, long memoryUsedBytes) {
+        return new FirmwareStartupResult(
+                FirmwareStartupStatus.REGISTERED,
+                Optional.empty(),
+                List.of(),
+                false,
+                0,
+                List.of(),
+                instructionsUsed,
+                memoryUsedBytes,
+                "",
+                ""
+        );
+    }
+
     public static FirmwareStartupResult failure(FirmwareStartupStatus status, String failureCode,
                                                  String failureMessage,
                                                  List<FirmwareDiagnostic> diagnostics) {

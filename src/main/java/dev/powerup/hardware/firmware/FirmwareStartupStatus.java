@@ -10,16 +10,13 @@ public enum FirmwareStartupStatus {
     /** Firmware has not been started yet. */
     NOT_STARTED,
 
-    /** Firmware image is being resolved and validated. */
-    RESOLVING,
+    /** Firmware image is being validated. */
+    VALIDATING,
 
-    /** Firmware PBC is being compiled/verified. */
-    COMPILING,
+    /** Firmware session has been registered and is ready to execute. */
+    REGISTERED,
 
-    /** Firmware VM session is being created. */
-    CREATING_SESSION,
-
-    /** Firmware is executing through the canonical VM. */
+    /** Firmware is currently executing through the scheduler. */
     EXECUTING,
 
     /** Firmware completed successfully and entered firmware-ready state. */

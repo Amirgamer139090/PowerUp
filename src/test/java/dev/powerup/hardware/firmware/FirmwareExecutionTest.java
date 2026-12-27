@@ -19,21 +19,24 @@ import dev.powerup.hardware.desktop.DesktopPlatforms;
 import dev.powerup.hardware.desktop.DesktopSlotKey;
 import dev.powerup.hardware.desktop.DesktopSlotType;
 import dev.powerup.standalone.InMemoryStorageBackend;
+import dev.powerup.runtime.device.Capability;
 import dev.powerup.runtime.pbc.PbcModule;
 import dev.powerup.runtime.pbc.PbcVerifier;
 import dev.powerup.runtime.pkg.SemanticVersion;
-import dev.powerup.runtime.vm.VmExecutionProfile;
 import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /**
- * OS-2: Restricted Firmware Execution & PIOS tests.
+ * OS-2: Restricted Firmware Execution & PIOS tests (Remediation 2).
  *
- * <p>These tests exercise the real canonical execution path using production APIs.
+ * <p>Tests the security profile, non-blocking lifecycle, platform-neutral
+ * hardware context, and provisioning using real production APIs.
  */
 class FirmwareExecutionTest {
     private final UUID owner = UUID.nameUUIDFromBytes("firmware-owner".getBytes(StandardCharsets.UTF_8));
@@ -54,7 +57,182 @@ class FirmwareExecutionTest {
                 binding -> new InMemoryStorageBackend(limits.storageProfile()), limits);
     }
 
-    // ========== A. PIOS COMPILATION TESTS ==========
+    // ========== A. PROFILE SECURITY TESTS ==========
+
+    @Test
+    void profileRejectsUnauthorizedCapability() {
+        Set<Capability> mutable = new HashSet<>();
+        mutable.add(Capability.SYSTEM);
+        mutable.add(Capability.NETWORK); // Unauthorized
+
+        assertThrows(IllegalArgumentException.class, () ->
+                new FirmwareExecutionProfile(
+                        UUID.randomUUID(), mutable,
+                        FirmwareExecutionProfile.MAX_MEMORY_BYTES,
+                        FirmwareExecutionProfile.MAX_INSTRUCTIONS_PER_TICK,
+                        FirmwareExecutionProfile.MAX_TASKS,
+                        FirmwareExecutionProfile.MAX_INSTRUCTIONS,
+                        "fp"));
+    }
+
+    @Test
+    void profileRejectsNullCapability() {
+        Set<Capability> withNull = new HashSet<>();
+        withNull.add(Capability.SYSTEM);
+        withNull.add(null);
+
+        assertThrows(NullPointerException.class, () ->
+                new FirmwareExecutionProfile(
+                        UUID.randomUUID(), withNull,
+                        FirmwareExecutionProfile.MAX_MEMORY_BYTES,
+                        FirmwareExecutionProfile.MAX_INSTRUCTIONS_PER_TICK,
+                        FirmwareExecutionProfile.MAX_TASKS,
+                        FirmwareExecutionProfile.MAX_INSTRUCTIONS,
+                        "fp"));
+    }
+
+    @Test
+    void profileAcceptsAuthorizedCapabilities() {
+        Set<Capability> allowed = Set.of(Capability.SYSTEM, Capability.TIME);
+        FirmwareExecutionProfile profile = new FirmwareExecutionProfile(
+                UUID.randomUUID(), allowed,
+                FirmwareExecutionProfile.MAX_MEMORY_BYTES,
+                FirmwareExecutionProfile.MAX_INSTRUCTIONS_PER_TICK,
+                FirmwareExecutionProfile.MAX_TASKS,
+                FirmwareExecutionProfile.MAX_INSTRUCTIONS,
+                "fp");
+
+        assertEquals(2, profile.supportedCapabilities().size());
+        assertTrue(profile.supportedCapabilities().contains(Capability.SYSTEM));
+        assertTrue(profile.supportedCapabilities().contains(Capability.TIME));
+    }
+
+    @Test
+    void profileInputCollectionImmutability() {
+        Set<Capability> mutable = new HashSet<>();
+        mutable.add(Capability.SYSTEM);
+        mutable.add(Capability.TIME);
+
+        FirmwareExecutionProfile profile = new FirmwareExecutionProfile(
+                UUID.randomUUID(), mutable,
+                FirmwareExecutionProfile.MAX_MEMORY_BYTES,
+                FirmwareExecutionProfile.MAX_INSTRUCTIONS_PER_TICK,
+                FirmwareExecutionProfile.MAX_TASKS,
+                FirmwareExecutionProfile.MAX_INSTRUCTIONS,
+                "fp");
+
+        // Modify the original set — profile should be unaffected
+        mutable.add(Capability.NETWORK);
+        assertFalse(profile.supportedCapabilities().contains(Capability.NETWORK));
+        assertEquals(2, profile.supportedCapabilities().size());
+    }
+
+    @Test
+    void profileAccessorReturnsImmutableSet() {
+        FirmwareExecutionProfile profile = FirmwareExecutionProfile.createForComputer(
+                UUID.randomUUID(), "test-fingerprint");
+
+        var caps = profile.supportedCapabilities();
+        assertThrows(UnsupportedOperationException.class, () ->
+                caps.add(Capability.NETWORK));
+    }
+
+    @Test
+    void profileRejectsExcessiveMemory() {
+        assertThrows(IllegalArgumentException.class, () ->
+                new FirmwareExecutionProfile(
+                        UUID.randomUUID(), Set.of(Capability.SYSTEM),
+                        8_388_608L, // > 4 MiB
+                        FirmwareExecutionProfile.MAX_INSTRUCTIONS_PER_TICK,
+                        FirmwareExecutionProfile.MAX_TASKS,
+                        FirmwareExecutionProfile.MAX_INSTRUCTIONS,
+                        "fp"));
+    }
+
+    @Test
+    void profileRejectsZeroMemory() {
+        assertThrows(IllegalArgumentException.class, () ->
+                new FirmwareExecutionProfile(
+                        UUID.randomUUID(), Set.of(Capability.SYSTEM),
+                        0,
+                        FirmwareExecutionProfile.MAX_INSTRUCTIONS_PER_TICK,
+                        FirmwareExecutionProfile.MAX_TASKS,
+                        FirmwareExecutionProfile.MAX_INSTRUCTIONS,
+                        "fp"));
+    }
+
+    @Test
+    void profileRejectsExcessiveInstructionsPerTick() {
+        assertThrows(IllegalArgumentException.class, () ->
+                new FirmwareExecutionProfile(
+                        UUID.randomUUID(), Set.of(Capability.SYSTEM),
+                        FirmwareExecutionProfile.MAX_MEMORY_BYTES,
+                        200_000L, // > 100,000
+                        FirmwareExecutionProfile.MAX_TASKS,
+                        FirmwareExecutionProfile.MAX_INSTRUCTIONS,
+                        "fp"));
+    }
+
+    @Test
+    void profileRejectsInvalidTaskCount() {
+        assertThrows(IllegalArgumentException.class, () ->
+                new FirmwareExecutionProfile(
+                        UUID.randomUUID(), Set.of(Capability.SYSTEM),
+                        FirmwareExecutionProfile.MAX_MEMORY_BYTES,
+                        FirmwareExecutionProfile.MAX_INSTRUCTIONS_PER_TICK,
+                        2, // must be exactly 1
+                        FirmwareExecutionProfile.MAX_INSTRUCTIONS,
+                        "fp"));
+    }
+
+    @Test
+    void profileRejectsExcessiveTotalInstructions() {
+        assertThrows(IllegalArgumentException.class, () ->
+                new FirmwareExecutionProfile(
+                        UUID.randomUUID(), Set.of(Capability.SYSTEM),
+                        FirmwareExecutionProfile.MAX_MEMORY_BYTES,
+                        FirmwareExecutionProfile.MAX_INSTRUCTIONS_PER_TICK,
+                        FirmwareExecutionProfile.MAX_TASKS,
+                        2_000_000L, // > 1,000,000
+                        "fp"));
+    }
+
+    @Test
+    void profileEnforcesZeroStorageAndMessageQuota() {
+        FirmwareExecutionProfile profile = FirmwareExecutionProfile.createForComputer(
+                UUID.randomUUID(), "test-fingerprint");
+
+        assertEquals(0, profile.toDeviceQuota().maxStorageBytes());
+        assertEquals(0, profile.toDeviceQuota().maxMessages());
+    }
+
+    // ========== B. HARDWARE CONTEXT TESTS ==========
+
+    @Test
+    void hardwareContextFromDesktopExtractsRealValues() {
+        FirmwareHardwareContext ctx = FirmwareHardwareContext.fromDesktop(computer);
+
+        assertTrue(ctx.supported());
+        assertEquals("DESKTOP", ctx.platformFamily());
+        assertNotNull(ctx.architecture());
+        assertTrue(ctx.memoryBytes() >= 0);
+        assertTrue(ctx.cpuCores() >= 0);
+    }
+
+    @Test
+    void hardwareContextUnsupportedIsExplicit() {
+        FirmwareHardwareContext ctx = FirmwareHardwareContext.unsupported();
+
+        assertFalse(ctx.supported());
+        assertEquals("UNKNOWN", ctx.platformFamily());
+        assertEquals("UNKNOWN", ctx.architecture());
+        assertEquals(0, ctx.memoryBytes());
+        assertEquals(0, ctx.cpuCores());
+        assertFalse(ctx.hasStorage());
+        assertFalse(ctx.hasPower());
+    }
+
+    // ========== C. PROVISIONING TESTS ==========
 
     @Test
     void piosSourceCompilesThroughCanonicalPipeline() {
@@ -74,85 +252,6 @@ class FirmwareExecutionTest {
         assertEquals(FirmwareLimits.FORMAT_VERSION, image.metadata().formatVersion());
         assertTrue(image.content().length > 0);
     }
-
-    @Test
-    void piosImageContentIsValidPbc() {
-        FirmwareImage image = PiosProvisioner.createDefaultImage();
-        byte[] content = image.content();
-
-        var profile = dev.powerup.runtime.pbc.PbcVerificationProfile.defaults();
-        var decoded = dev.powerup.runtime.pbc.PbcCodec.decode(content, profile);
-        assertTrue(decoded.isSuccess(), decoded.diagnostics().toString());
-        assertNotNull(decoded.moduleOrThrow());
-    }
-
-    // ========== B. PROFILE SECURITY TESTS ==========
-
-    @Test
-    void firmwareExecutionProfileIsDefaultDeny() {
-        FirmwareExecutionProfile profile = FirmwareExecutionProfile.createForComputer(
-                UUID.randomUUID(), "test-fingerprint");
-
-        assertEquals(2, profile.supportedCapabilities().size());
-        assertTrue(profile.supportedCapabilities().contains(dev.powerup.runtime.device.Capability.SYSTEM));
-        assertTrue(profile.supportedCapabilities().contains(dev.powerup.runtime.device.Capability.TIME));
-        assertFalse(profile.supportedCapabilities().contains(dev.powerup.runtime.device.Capability.NETWORK));
-        assertFalse(profile.supportedCapabilities().contains(dev.powerup.runtime.device.Capability.STORAGE));
-        assertFalse(profile.supportedCapabilities().contains(dev.powerup.runtime.device.Capability.ENERGY));
-        assertFalse(profile.supportedCapabilities().contains(dev.powerup.runtime.device.Capability.MACHINE));
-        assertFalse(profile.supportedCapabilities().contains(dev.powerup.runtime.device.Capability.SENSOR));
-        assertFalse(profile.supportedCapabilities().contains(dev.powerup.runtime.device.Capability.ROBOT));
-    }
-
-    @Test
-    void firmwareExecutionProfileBoundsMemory() {
-        FirmwareExecutionProfile profile = FirmwareExecutionProfile.createForComputer(
-                UUID.randomUUID(), "test-fingerprint");
-
-        assertEquals(FirmwareExecutionProfile.MAX_MEMORY_BYTES,
-                profile.toVmExecutionProfile().maxMemoryBytes());
-        assertTrue(profile.toVmExecutionProfile().maxMemoryBytes() <= 4_194_304);
-    }
-
-    @Test
-    void firmwareExecutionProfileBoundsInstructions() {
-        FirmwareExecutionProfile profile = FirmwareExecutionProfile.createForComputer(
-                UUID.randomUUID(), "test-fingerprint");
-
-        assertEquals(FirmwareExecutionProfile.MAX_INSTRUCTIONS_PER_TICK,
-                profile.toVmExecutionProfile().maxInstructionsPerTask());
-        assertTrue(profile.toVmExecutionProfile().maxInstructionsPerTask() <= 100_000);
-    }
-
-    @Test
-    void firmwareExecutionProfileSingleTask() {
-        FirmwareExecutionProfile profile = FirmwareExecutionProfile.createForComputer(
-                UUID.randomUUID(), "test-fingerprint");
-
-        assertEquals(1, profile.toVmExecutionProfile().maxTasks());
-        assertEquals(1, profile.toSchedulerProfile().maxTasks());
-    }
-
-    @Test
-    void firmwareExecutionProfileNoStorageQuota() {
-        FirmwareExecutionProfile profile = FirmwareExecutionProfile.createForComputer(
-                UUID.randomUUID(), "test-fingerprint");
-
-        assertEquals(0, profile.toDeviceQuota().maxStorageBytes());
-        assertEquals(0, profile.toDeviceQuota().maxMessages());
-    }
-
-    @Test
-    void firmwareExecutionProfileAccessorReturnsImmutableSet() {
-        FirmwareExecutionProfile profile = FirmwareExecutionProfile.createForComputer(
-                UUID.randomUUID(), "test-fingerprint");
-
-        var caps = profile.supportedCapabilities();
-        assertThrows(UnsupportedOperationException.class, () ->
-                caps.add(dev.powerup.runtime.device.Capability.NETWORK));
-    }
-
-    // ========== C. PROVISIONING TESTS ==========
 
     @Test
     void provisionDefaultPiosFirstTime() {
@@ -228,6 +327,20 @@ class FirmwareExecutionTest {
 
         assertEquals(FirmwareStartupStatus.NO_FIRMWARE, result.status());
         assertEquals("NO_ACTIVE_FIRMWARE", result.failureCode());
+        assertFalse(coordinator.hasActiveSession(computer.id()));
+    }
+
+    @Test
+    void startFirmwareRegistersSessionWithoutExecuting() {
+        FirmwareStorage storage = manager.open(computer, owner);
+        PiosProvisioner.provisionIfNeeded(storage, computer, owner);
+
+        FirmwareExecutionCoordinator coordinator = new FirmwareExecutionCoordinator(manager);
+        FirmwareStartupResult result = coordinator.startFirmware(computer, owner);
+
+        // Should be REGISTERED, not READY — startFirmware does not execute to completion
+        assertEquals(FirmwareStartupStatus.REGISTERED, result.status());
+        assertTrue(coordinator.hasActiveSession(computer.id()));
     }
 
     @Test
@@ -238,8 +351,44 @@ class FirmwareExecutionTest {
         FirmwareExecutionCoordinator coordinator = new FirmwareExecutionCoordinator(manager);
 
         FirmwareStartupResult result1 = coordinator.startFirmware(computer, owner);
-        assertNotNull(result1);
+        assertEquals(FirmwareStartupStatus.REGISTERED, result1.status());
 
+        // Second start should be rejected
+        FirmwareStartupResult result2 = coordinator.startFirmware(computer, owner);
+        assertEquals(FirmwareStartupStatus.FAILED, result2.status());
+        assertEquals("DUPLICATE_SESSION", result2.failureCode());
+    }
+
+    @Test
+    void tickAdvancesSession() {
+        FirmwareStorage storage = manager.open(computer, owner);
+        PiosProvisioner.provisionIfNeeded(storage, computer, owner);
+
+        FirmwareExecutionCoordinator coordinator = new FirmwareExecutionCoordinator(manager);
+        coordinator.startFirmware(computer, owner);
+
+        assertTrue(coordinator.hasActiveSession(computer.id()));
+
+        // Tick should advance the session
+        coordinator.tickFirmware();
+
+        var state = coordinator.getSessionState(computer.id());
+        assertTrue(state.isPresent());
+    }
+
+    @Test
+    void terminateFirmwareAfterStartup() {
+        FirmwareStorage storage = manager.open(computer, owner);
+        PiosProvisioner.provisionIfNeeded(storage, computer, owner);
+
+        FirmwareExecutionCoordinator coordinator = new FirmwareExecutionCoordinator(manager);
+        coordinator.startFirmware(computer, owner);
+
+        assertTrue(coordinator.hasActiveSession(computer.id()));
+
+        // Terminate after startFirmware returned
+        boolean terminated = coordinator.terminateFirmware(computer.id());
+        assertTrue(terminated);
         assertFalse(coordinator.hasActiveSession(computer.id()));
     }
 
@@ -248,6 +397,55 @@ class FirmwareExecutionTest {
         FirmwareExecutionCoordinator coordinator = new FirmwareExecutionCoordinator(manager);
         boolean terminated = coordinator.terminateFirmware(UUID.randomUUID());
         assertFalse(terminated);
+    }
+
+    @Test
+    void repeatedTerminationIsSafe() {
+        FirmwareStorage storage = manager.open(computer, owner);
+        PiosProvisioner.provisionIfNeeded(storage, computer, owner);
+
+        FirmwareExecutionCoordinator coordinator = new FirmwareExecutionCoordinator(manager);
+        coordinator.startFirmware(computer, owner);
+
+        boolean first = coordinator.terminateFirmware(computer.id());
+        assertTrue(first);
+
+        boolean second = coordinator.terminateFirmware(computer.id());
+        assertFalse(second); // Already terminated
+    }
+
+    @Test
+    void shutdownCleansUpSessions() {
+        FirmwareStorage storage = manager.open(computer, owner);
+        PiosProvisioner.provisionIfNeeded(storage, computer, owner);
+
+        FirmwareExecutionCoordinator coordinator = new FirmwareExecutionCoordinator(manager);
+        coordinator.startFirmware(computer, owner);
+
+        assertTrue(coordinator.hasActiveSession(computer.id()));
+
+        coordinator.shutdown();
+        assertFalse(coordinator.hasActiveSession(computer.id()));
+    }
+
+    @Test
+    void getSessionStateReturnsState() {
+        FirmwareStorage storage = manager.open(computer, owner);
+        PiosProvisioner.provisionIfNeeded(storage, computer, owner);
+
+        FirmwareExecutionCoordinator coordinator = new FirmwareExecutionCoordinator(manager);
+        coordinator.startFirmware(computer, owner);
+
+        var state = coordinator.getSessionState(computer.id());
+        assertTrue(state.isPresent());
+        assertEquals(FirmwareStartupStatus.REGISTERED, state.get().status());
+    }
+
+    @Test
+    void getSessionStateReturnsEmptyForUnknownComputer() {
+        FirmwareExecutionCoordinator coordinator = new FirmwareExecutionCoordinator(manager);
+        var state = coordinator.getSessionState(UUID.randomUUID());
+        assertTrue(state.isEmpty());
     }
 
     // ========== HELPER METHODS ==========

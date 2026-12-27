@@ -17,10 +17,9 @@ import java.util.UUID;
  * {@link RuntimeHardwareProfile} so firmware executes through the canonical
  * compiler → PBC → verifier → scheduler → VM pipeline.
  *
- * <p><b>Security invariants:</b>
+ * <p><b>Security invariants (enforced in the canonical constructor):</b>
  * <ul>
- *   <li>Default-deny: only SYSTEM and TIME capabilities are granted</li>
- *   <li>No public factory can grant arbitrary capabilities</li>
+ *   <li>Only SYSTEM and TIME capabilities are allowed — any other capability is rejected</li>
  *   <li>Bounded memory: 4 MiB maximum</li>
  *   <li>Bounded instructions: 100,000/tick, 1,000,000/session</li>
  *   <li>Single task: firmware runs as one boot-stage task</li>
@@ -28,8 +27,9 @@ import java.util.UUID;
  *   <li>Fully immutable — no mutable references escape</li>
  * </ul>
  *
- * <p>The host is the sole authority that creates this profile. Guests cannot
- * modify or expand it.
+ * <p>The host is the sole authority that creates this profile. The canonical
+ * constructor rejects any capability outside the approved firmware allowlist,
+ * so no construction path can create a profile with unauthorized capabilities.
  */
 public record FirmwareExecutionProfile(UUID computerId, Set<Capability> allowedCapabilities,
                                        long maxMemoryBytes, long maxInstructionsPerTick,
@@ -48,15 +48,24 @@ public record FirmwareExecutionProfile(UUID computerId, Set<Capability> allowedC
     /** Maximum total instructions for a firmware boot session. */
     public static final long MAX_INSTRUCTIONS = 1_000_000L;
 
-    /** Default capabilities granted to PIOS: SYSTEM and TIME only. */
-    private static final Set<Capability> DEFAULT_CAPABILITIES =
+    /** The only capabilities approved for firmware execution. */
+    private static final Set<Capability> FIRMWARE_ALLOWLIST =
             Set.of(Capability.SYSTEM, Capability.TIME);
 
     public FirmwareExecutionProfile {
         Objects.requireNonNull(computerId, "computerId");
         Objects.requireNonNull(allowedCapabilities, "allowedCapabilities");
         Objects.requireNonNull(fingerprint, "fingerprint");
-        // Enforce hard limits — no caller can increase these
+
+        // Enforce capability allowlist — reject any unauthorized capability
+        for (Capability cap : allowedCapabilities) {
+            if (cap == null || !FIRMWARE_ALLOWLIST.contains(cap)) {
+                throw new IllegalArgumentException(
+                        "Firmware profile cannot grant capability: " + cap);
+            }
+        }
+
+        // Enforce hard resource limits — no caller can increase these
         if (maxMemoryBytes <= 0 || maxMemoryBytes > MAX_MEMORY_BYTES) {
             throw new IllegalArgumentException("Firmware memory must be positive and ≤ 4 MiB");
         }
@@ -69,6 +78,7 @@ public record FirmwareExecutionProfile(UUID computerId, Set<Capability> allowedC
         if (maxInstructions <= 0 || maxInstructions > MAX_INSTRUCTIONS) {
             throw new IllegalArgumentException("Firmware max instructions must be positive and ≤ 1,000,000");
         }
+
         // Defensive copy with immutable wrapper — no mutable reference escapes
         allowedCapabilities = Set.copyOf(allowedCapabilities);
     }
@@ -83,7 +93,7 @@ public record FirmwareExecutionProfile(UUID computerId, Set<Capability> allowedC
         Objects.requireNonNull(fingerprint, "fingerprint");
         return new FirmwareExecutionProfile(
                 computerId,
-                DEFAULT_CAPABILITIES,
+                FIRMWARE_ALLOWLIST,
                 MAX_MEMORY_BYTES,
                 MAX_INSTRUCTIONS_PER_TICK,
                 MAX_TASKS,

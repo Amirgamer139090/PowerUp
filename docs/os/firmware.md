@@ -149,11 +149,13 @@ and narrows the Stage 8 hardware execution/resource model for firmware:
 | Instructions/tick | ≤ 100,000 (Stage 8 ceiling) |
 | Total instructions | 1,000,000 per boot session |
 | Tasks | 1 (single boot-stage task) |
-| Capabilities | Default: `SYSTEM`, `TIME` only (default-deny) |
+| Capabilities | `SYSTEM`, `TIME` only — enforced in canonical constructor |
 | Device quota | 64 operations, 4 KiB payload, 0 messages, 0 storage bytes |
 
-The profile is immutable after creation. A firmware guest cannot increase its own permissions
-or resource limits. The host is the root of trust — only the host constructs the profile.
+**Security boundary:** The canonical record constructor rejects any capability outside the
+firmware allowlist `{SYSTEM, TIME}`. No construction path can create a profile with
+unauthorized capabilities. The profile is fully immutable — collections are defensively
+copied with `Set.copyOf` and accessors return immutable sets.
 
 ### 7.2 PIOS guest program
 
@@ -195,32 +197,74 @@ PIOS does NOT implement: bootloader, kernel, OS process manager, driver system, 
 ### 7.3 Host-controlled firmware lifecycle
 
 `FirmwareExecutionCoordinator` (in `dev.powerup.hardware.firmware`) manages the firmware
-lifecycle on the host side through the canonical Scheduler:
+lifecycle on the host side through the canonical Scheduler. The lifecycle is **non-blocking**:
 
-1. Resolve the computer and motherboard via `FirmwareStorageManager`
-2. Resolve the active OS-1 firmware installation via `FirmwareStorageInspection`
-3. Verify motherboard binding, integrity, format version, compatibility
-4. Construct a restricted `FirmwareExecutionProfile` (package-private factory)
-5. Extract real hardware info from `DesktopComputer` components and platform definition
-6. Create a canonical `Scheduler` with the restricted `SchedulerProfile`
-7. Register the firmware session via `Scheduler.register()`
-8. Execute bounded slices via `Scheduler.advanceCycle()`
-9. Observe completion via `TaskSnapshot`
-10. Handle completion, failure, termination, resource exhaustion
-11. Prevent duplicate concurrent firmware sessions per computer
+**Startup (`startFirmware`):**
+1. Atomically reserve the session slot via `ConcurrentHashMap.putIfAbsent`
+2. Resolve the computer and motherboard via `FirmwareStorageManager`
+3. Resolve the active OS-1 firmware installation via `FirmwareStorageInspection`
+4. Verify motherboard binding, integrity, format version, compatibility
+5. Construct a restricted `FirmwareExecutionProfile` (allowlist enforced in constructor)
+6. Build a platform-neutral `FirmwareHardwareContext` from actual hardware
+7. Create a canonical `Scheduler` with the restricted `SchedulerProfile`
+8. Register the firmware session via `Scheduler.register()`
+9. Atomically replace the placeholder with the real session
+10. Return `REGISTERED` status immediately — does NOT execute to completion
+
+**Tick advancement (`tickFirmware`):**
+- Called from the NeoForge `ServerTickEvent.Post` handler
+- Each active session executes one bounded scheduler cycle per tick
+- Terminal sessions are cleaned up automatically
+- Never runs an unbounded loop on the server thread
+
+**Termination (`terminateFirmware`):**
+- Works after `startFirmware` has returned
+- Cancels the scheduler task and removes the session
+- Repeated termination is safe and deterministic
+
+**Shutdown (`shutdown`):**
+- Called on server stopping/stopped events
+- Cancels and cleans up all active sessions
+
+**Session inspection (`getSessionState`):**
+- Returns the current `FirmwareSessionState` with status, result, and instruction count
 
 The host remains the root of trust. Guest assertions are never authoritative.
 
-### 7.4 Startup states
+### 7.4 Platform-neutral hardware discovery
+
+`FirmwareHardwareContext` (in `dev.powerup.hardware.firmware`) is a platform-neutral
+record capturing the scalar values PIOS needs:
+
+| Field | Source |
+| --- | --- |
+| `platformFamily` | `DesktopPlatformDefinition.family().name()` |
+| `architecture` | `HardwarePlatformContext.architecture()` |
+| `firmwareVersion` | `HardwarePlatformContext.firmwareVersion()` |
+| `memoryBytes` | Sum of `HardwareMemoryPerformance.capacityBytes()` from MEMORY components |
+| `cpuCores` | Sum of `HardwareProcessingPerformance.cores()` from CPU components |
+| `hasStorage` | Presence of STORAGE component with `HardwareStoragePerformance` |
+| `hasPower` | Presence of PSU or BATTERY component |
+| `supported` | Whether an authoritative adapter exists |
+
+Unknown values are represented explicitly (`"UNKNOWN"`, `0`, `false`). The
+`unsupported()` factory returns an explicit unsupported context for platform types
+without an authoritative adapter. Future platform families (Laptop, Server,
+Microcontroller, Embedded) can provide adapters without modifying PIOS.
+
+### 7.5 Startup states
 
 `FirmwareStartupStatus` enum:
 - `NOT_STARTED` — firmware has not been started
-- `RESOLVING` — resolving firmware image
-- `COMPILING` — compiling/verifying PBC
-- `CREATING_SESSION` — creating VM session
-- `EXECUTING` — firmware is executing
+- `VALIDATING` — firmware image is being validated
+- `REGISTERED` — session registered, ready to execute
+- `EXECUTING` — firmware is executing through the scheduler
 - `READY` — firmware completed successfully
 - `INCOMPATIBLE` — firmware incompatible with hardware
+- `FAILED` — firmware execution failed
+- `TERMINATED` — explicitly terminated by host
+- `TIMEOUT` — exceeded instruction/memory budget
+- `NO_FIRMWARE` — no active firmware installed
 - `FAILED` — firmware execution failed
 - `TERMINATED` — explicitly terminated by host
 - `TIMEOUT` — exceeded instruction/memory budget

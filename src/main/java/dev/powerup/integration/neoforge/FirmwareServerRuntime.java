@@ -29,6 +29,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 @EventBusSubscriber(modid = PowerUpMod.MOD_ID)
 public final class FirmwareServerRuntime {
@@ -45,6 +46,18 @@ public final class FirmwareServerRuntime {
     @SubscribeEvent
     public static void serverStopped(ServerStoppedEvent event) {
         shutdown(event.getServer());
+    }
+
+    @SubscribeEvent
+    public static void serverTick(ServerTickEvent.Post event) {
+        ServerFirmware runtime = SERVERS.get(event.getServer());
+        if (runtime != null) {
+            synchronized (runtime) {
+                if (runtime.valid) {
+                    runtime.coordinator.tickFirmware();
+                }
+            }
+        }
     }
 
     public static FirmwareStorageInspection inspect(MinecraftServer server, UUID computerId, UUID requesterId) {
@@ -250,6 +263,18 @@ public final class FirmwareServerRuntime {
     }
 
     /**
+     * Gets the current state of a firmware session for a computer.
+     */
+    public static Optional<FirmwareExecutionCoordinator.FirmwareSessionState> getFirmwareSessionState(
+            MinecraftServer server, UUID computerId) {
+        ServerFirmware runtime = runtime(server);
+        synchronized (runtime) {
+            requireValid(runtime);
+            return runtime.coordinator.getSessionState(computerId);
+        }
+    }
+
+    /**
      * Provisions the default PIOS image if no primary firmware exists.
      * Idempotent and server-authoritative. Never overwrites custom or recovery images.
      */
@@ -320,6 +345,7 @@ public final class FirmwareServerRuntime {
         }
         if (runtime != null) {
             synchronized (runtime) {
+                runtime.coordinator.shutdown();
                 changed(runtime);
             }
         }
