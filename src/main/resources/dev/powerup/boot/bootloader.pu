@@ -1,0 +1,82 @@
+# Power Up! OS-3 guest bootloader.
+#
+# Real Power Up! guest program executed through the canonical runtime with a
+# restricted bootloader profile. The host validates the catalog, entry content,
+# and hardware compatibility, then passes a bounded, validated candidate list as
+# a JSON scalar argument. This guest performs the boot selection policy itself:
+#
+#   1. explicit valid manual selection (when authorized, available, not timed out)
+#   2. explicit recovery selection when recovery policy requires it
+#   3. valid configured default entry
+#   4. deterministic priority selection (highest priority, ties by smallest entry id)
+#   5. explicit no-boot-entry refusal
+#
+# The guest never mutates the catalog, never grants capabilities, and never
+# claims kernel, driver, service, GUI, or process management responsibilities.
+#
+# Entry point: boot_main(catalog_json, manual_entry_id, manual_active,
+#                        recovery_requested, elapsed_ticks, timeout_ticks)
+#
+# catalog_json: JSON array of candidate records with fields
+#   id (string), priority (int), default (bool), recovery (bool),
+#   valid (bool), reason (string; invalid reason code or "")
+#
+# Returns: selected entry id (string) on success, or a negative integer refusal:
+#   -1 = NO_VALID_ENTRY, -2 = RECOVERY_UNAVAILABLE, -3 = INVALID_CATALOG
+
+import json
+
+STATUS_NO_VALID_ENTRY = -1
+STATUS_RECOVERY_UNAVAILABLE = -2
+STATUS_INVALID_CATALOG = -3
+
+
+def boot_main(catalog_json, manual_entry_id, manual_active,
+              recovery_requested, elapsed_ticks, timeout_ticks):
+    entries = json.loads(catalog_json)
+
+    # 1. Explicit valid manual selection, when authorized, available, and not timed out.
+    manual_timed_out = timeout_ticks > 0 and elapsed_ticks >= timeout_ticks
+    if manual_active == 1 and manual_entry_id != "" and not manual_timed_out:
+        for entry in entries:
+            if entry["id"] == manual_entry_id:
+                if entry["valid"]:
+                    return entry["id"]
+                # An invalid manual candidate is never selected; selection
+                # falls through to the documented deterministic policy.
+
+    # 2. Explicit recovery selection when recovery policy requires it.
+    if recovery_requested == 1:
+        best_recovery_id = ""
+        best_recovery_priority = -1
+        recovery_found = 0
+        for entry in entries:
+            if entry["valid"] and entry["recovery"]:
+                if recovery_found == 0 or entry["priority"] > best_recovery_priority or (entry["priority"] == best_recovery_priority and entry["id"] < best_recovery_id):
+                    best_recovery_id = entry["id"]
+                    best_recovery_priority = entry["priority"]
+                    recovery_found = 1
+        if recovery_found == 0:
+            return STATUS_RECOVERY_UNAVAILABLE
+        return best_recovery_id
+
+    # 3. Valid configured default entry (catalog guarantees at most one).
+    for entry in entries:
+        if entry["valid"] and entry["default"]:
+            return entry["id"]
+
+    # 4. Deterministic priority selection; ties break by smallest entry id.
+    best_id = ""
+    best_priority = -1
+    found = 0
+    for entry in entries:
+        if entry["valid"]:
+            if found == 0 or entry["priority"] > best_priority or (entry["priority"] == best_priority and entry["id"] < best_id):
+                best_id = entry["id"]
+                best_priority = entry["priority"]
+                found = 1
+    if found == 1:
+        return best_id
+
+    # 5. Explicit no-boot-entry result.
+    return STATUS_NO_VALID_ENTRY

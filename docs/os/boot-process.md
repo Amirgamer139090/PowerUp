@@ -1,8 +1,13 @@
 # Boot process, bootloader, and multi-boot
 
-> **Status: proposed.** The complete guest bootloader, multi-boot catalog, OS loader, and boot state
-> machine described here are not implemented. The existing M26 `OsBootloader` and `ComputerOperatingSystem`
-> remain the legacy single-active-OS contract.
+> **Status: OS-3 partially implemented.** The boot catalog domain and strict codec, generation-checked
+> catalog persistence over the existing `StorageBackend`, the real Power Up! guest bootloader
+> (`bootloader.pu`) executed through the canonical runtime with a restricted profile, deterministic
+> guest selection policy, the validated boot handoff contract, and the OS-3 portion of the boot state
+> machine are implemented (see §9). The OS loader, kernel, services, user environment, full volume
+> catalog (OS-5), and recovery firmware execution remain proposed and are not implemented. The existing
+> M26 `OsBootloader` and `ComputerOperatingSystem` remain the legacy single-active-OS contract, with an
+> explicit read-only coexistence adapter.
 >
 > **Authoritative contracts:** ADR-E (boot chain), ADR-F (multi-boot/storage) in [decisions.md](decisions.md);
 > contracts C-05/C-06 in [contracts.md](contracts.md).
@@ -181,7 +186,90 @@ use these APIs to grant itself OS or host privileges.
 | Security implications | No self-granted capabilities, cross-volume writes, or host access. |
 | Test requirements | Multi-boot ordering, manual/default/timeout selection, corrupt catalog/images, recovery, interrupted update and hardware changes. |
 
-## 8. Required future tests
+## 8. Implemented OS-3 boot catalog and guest bootloader
+
+The following is implemented in `dev.powerup.runtime.computer.boot` and verified by deterministic tests.
+Everything else in this document remains proposed.
+
+### 8.1 Boot catalog domain and codec
+
+- `BootEntryId` — stable bounded identity (strict `[A-Za-z0-9][A-Za-z0-9._-]{0,63}` charset).
+- `BootEntry` — immutable entry definition with OS identity/version, logical volume reference, loader and
+  kernel entry-point identifiers, bounded priority (0–1,000,000), default designation, bounded logical
+  timeout (0–1,000,000 ticks), required platform families/architectures, minimum RAM/storage, required
+  capability identifiers (≤ 64, known values only), recovery designation and fallback policy, SHA-256
+  content hash, and revision. All collections are defensively copied; unknown platform/capability
+  identifiers and out-of-range values are rejected at the canonical constructor.
+- `BootCatalog` — immutable generation-checked catalog: ≤ 32 entries with unique ids, at most one default
+  (explicit no-default is representable), deterministic catalog order preserved.
+- `BootCatalogCodec` — strict versioned binary format (`BTC1`, version 1) with bounded lengths, strict
+  UTF-8, sorted sets for deterministic encoding, SHA-256 + CRC32 integrity trailer, and rejection of
+  unsupported versions, invalid flags/enums, duplicate identifiers, truncation, trailing data, invalid
+  UTF-8, and records larger than 65,536 bytes. A corrupt record never decodes into an empty valid catalog.
+- Bounds: 32 entries, 65,536 encoded bytes, 64 capabilities per entry, 256 retained diagnostics.
+
+### 8.2 Persistence and atomicity
+
+- `BootVolumeBinding` — the smallest explicit boot-volume binding (computer + owner); the dedicated
+  `StorageBackend` is host-provided. No physical volume or path identity is fabricated; OS-5 owns the
+  full volume catalog.
+- `BootCatalogStorage` / `BootCatalogManager` — the catalog is one generation-checked record at
+  `data/boot/catalog.bin`. Updates use `StorageBackend.atomicReplace` with the expected generation plus
+  read-back decode validation. A failed or conflicting update preserves the previous committed catalog;
+  an interrupted update never publishes a partial record. Catalog domain generation equals the storage
+  record generation. Missing and corrupt loads are explicit results, never an empty valid catalog.
+
+### 8.3 Guest bootloader and selection policy
+
+- `bootloader.pu` (`src/main/resources/dev/powerup/boot/bootloader.pu`) is a real Power Up! guest program
+  compiled through the canonical `SourceCompiler` pipeline and provisioned as an integrity-checked
+  `BootloaderImage` by `BootloaderProvisioner`.
+- The host validates every catalog entry (content availability and SHA-256 integrity, loader PBC decode
+  and verification, loader entry-point identity, platform family, architecture, RAM/storage requirements,
+  required capability availability, and explicit unknown-metadata handling) and passes a bounded,
+  validated candidate list to the guest as a JSON scalar argument.
+- The **guest performs the selection policy** (ADR-E precedence): (1) explicit valid manual selection when
+  authorized, available, and not timed out; (2) explicit recovery selection when recovery policy requires
+  it; (3) valid configured default entry; (4) deterministic priority selection with ties broken by the
+  smallest entry id; (5) explicit no-boot-entry refusal. A manual selection that times out (logical ticks,
+  never wall-clock) falls through to the deterministic policy. Invalid manual candidates are never
+  selected. The guest returns the selected entry id or a negative refusal code; the host strictly
+  validates the result, revalidates the entry, and only then produces a `BootHandoff`.
+- `BootloaderExecutionProfile` — restricted, immutable, default-deny profile (`SYSTEM` and `TIME` only,
+  enforced in the canonical constructor) with 4 MiB RAM, 100,000 instructions/tick, 1,000,000 instructions
+  per session, exactly one task, and zero storage/message quota.
+- `BootCoordinator` — host-controlled lifecycle (start/tick/terminate/shutdown/inspect) using the proven
+  OS-2 per-computer synchronization strategy: one per-computer monitor, terminal-state preservation,
+  cancellation finalized through the normal bounded scheduler path (cancellation-pending fallback, no
+  invented result), and stale-session write prevention. Startup returns a registered/pending state and
+  never falsely reports a successful boot.
+
+### 8.4 Handoff and state machine
+
+- `BootHandoff` — typed handoff contract (selected entry id, OS identity/version, volume binding, loader
+  and kernel entry-point identities, catalog generation, hardware fingerprint, verified content identity)
+  with host revalidation. OS-3 validates the handoff but does not implement the OS loader or kernel.
+- `BootStateMachine` / `BootState` — the OS-3 portion of the frozen state machine: `POWER_OFF`,
+  `FIRMWARE_LOAD`, `POST`, `BOOT_DEVICE_SCAN`, `BOOTLOADER`, `OS_LOADER`, `RECOVERY`, `FAULT`, with
+  bounded automatic retries (`BootSelectionPolicy`, default 3 attempts). `KERNEL_INIT`, `SERVICES`, and
+  `USER_ENV` are later milestones. The OS-2 firmware runner remains the firmware execution authority.
+
+### 8.5 M26 compatibility
+
+- M26 `ComputerOperatingSystem`/`OsBootloader`/`OsState`, package format 1, and `/system/os` records are
+  unchanged. `M26BootCatalogAdapter` derives a read-only, metadata-level single-entry catalog view of the
+  installed M26 package as an explicit coexistence boundary; it never migrates or reinterprets M26 records
+  and produces no executable handoff (M26 has one implicit entrypoint and no kernel split).
+
+### 8.6 Known OS-3 limitations
+
+- Loader/kernel content resolution is host-provided (`BootContentSource`); OS-5 volume routing will supply
+  it in production. Without resolvable content, entries are explicitly invalid (`MISSING_OS_IMAGE`).
+- Recovery firmware execution and emergency reflash are not implemented; OS-1 recovery firmware remains
+  write-once and untouched.
+- No OS loader, kernel, drivers, services, user environment, GUI, or networking is implemented.
+
+## 9. Required future tests
 
 - A valid multi-entry catalog selects the expected default, priority, manual, timeout, and recovery
   entries deterministically.

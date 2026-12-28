@@ -1,9 +1,11 @@
 # OS Implementation Readiness
 
-> **Status: OS-0 contract freeze with OS-1 storage and OS-2 execution implementation status.** This document assesses
-> readiness for each roadmap milestone based on the frozen ADRs in [decisions.md](decisions.md) and the
-> authoritative contracts in [contracts.md](contracts.md). It does not authorize implementation. OS-1
-> implements storage; OS-2 implements restricted firmware execution. OS-3 has not started.
+> **Status: OS-0 contract freeze with OS-1 storage, OS-2 execution, and OS-3 boot catalog/guest bootloader
+> implementation status.** This document assesses readiness for each roadmap milestone based on the frozen
+> ADRs in [decisions.md](decisions.md) and the authoritative contracts in [contracts.md](contracts.md).
+> It does not authorize implementation. OS-1 implements storage; OS-2 implements restricted firmware
+> execution; OS-3 implements the boot catalog, real guest bootloader, selection policy, validated handoff,
+> and the OS-3 portion of the boot state machine (with documented limitations).
 
 ## 1. Readiness summary
 
@@ -12,7 +14,7 @@
 | OS-0: Contract freeze | This review | All | **COMPLETE** (this mission) | — |
 | OS-1: Firmware region and recovery records | OS-0 | ADR-B ACCEPTED | **COMPLETE WITH LIMITATIONS** (storage only) | Firmware execution and recovery execution remain deferred |
 | OS-2: Restricted firmware runner | OS-1 | ADR-C ACCEPTED | **COMPLETE** | Recovery execution remains deferred |
-| OS-3: Boot catalog and bootloader | OS-2 | ADR-E, ADR-F ACCEPTED | **READY** | None |
+| OS-3: Boot catalog and bootloader | OS-2 | ADR-E, ADR-F ACCEPTED | **COMPLETE WITH LIMITATIONS** (OS loader/kernel and OS-5 volumes deferred) | OS loader content routing (OS-5) for production content sources |
 | OS-4: Kernel ABI and process model | OS-3 | ADR-G ACCEPTED | **READY** | None (priority scheduling deferred, not blocking) |
 | OS-5: Volumes and release packages | OS-1, OS-3 | ADR-F ACCEPTED | **READY** | Package manifest extension design (future) |
 | OS-6: Driver system | OS-4, OS-5 | ADR-H **DEFERRED** | **BLOCKED** | Versioned host-authorized device binding extension design |
@@ -28,8 +30,8 @@
 | ADR-B | Dedicated motherboard-bound firmware backend with `data/firmware/...` paths | **OS-1 implemented:** storage, image identity, integrity, atomic selection, recovery protection, and persistence; execution remains proposed |
 | ADR-C | PIOS as guest program with narrowed `RuntimeHardwareProfile`; default-deny API | **OS-2 implemented:** `FirmwareExecutionProfile`, `FirmwareExecutionCoordinator`, PIOS guest program, host-controlled lifecycle |
 | ADR-D | Two-level independent recovery (recovery firmware + emergency reflash) | OS-1/OS-2 include recovery records and paths |
-| ADR-E | Boot state machine mapped to existing lifecycle states; M26 preserved | OS-3 can implement boot catalog without replacing M26 |
-| ADR-F | Logical volume catalog over existing `StorageBackend`; package manifest extension | OS-5 can implement volumes without a new storage engine |
+| ADR-E | Boot state machine mapped to existing lifecycle states; M26 preserved | **OS-3 implemented:** boot catalog, guest bootloader selection, validated handoff, OS-3 state machine, M26 coexistence adapter |
+| ADR-F | Logical volume catalog over existing `StorageBackend`; package manifest extension | OS-3 uses generation-checked catalog persistence over the existing backend; OS-5 can implement full volumes without a new storage engine |
 | ADR-G | Process ID = scheduler task ID; round-robin; no priority preemption | OS-4 can implement process model on existing scheduler |
 | ADR-I | Host capabilities > OS permissions > principal assertions; deny-by-default | OS-4/OS-7 security model is frozen |
 | ADR-J | Six-state lazy loading model; Stage 8 RAM accounting authoritative | OS-4/OS-5 memory model is frozen |
@@ -66,7 +68,7 @@ These gaps affect implementation planning but do not block the frozen architectu
 OS-0 (this mission) — COMPLETE
   └── OS-1: Firmware region and recovery records — COMPLETE WITH LIMITATIONS (storage only)
         └── OS-2: Restricted firmware runner — COMPLETE
-              └── OS-3: Boot catalog and bootloader — READY (ADR-E, ADR-F)
+              └── OS-3: Boot catalog and bootloader — COMPLETE WITH LIMITATIONS (ADR-E, ADR-F)
                     └── OS-4: Kernel ABI and process model — READY (ADR-G)
                           ├── OS-5: Volumes and release packages — READY (ADR-F)
                           │     └── OS-6: Driver system — BLOCKED (ADR-H binding extension)
@@ -97,4 +99,8 @@ OS-6 (Driver system) and everything downstream (OS-7, OS-8, GUI-1) remain blocke
 versioned host-authorized device binding extension. The priority scheduling sub-decision (ADR-G) is
 deferred but non-blocking because priorities are advisory-only in the frozen design.
 
-OS-3 has not started. This document authorizes nothing.
+OS-3 is implemented with documented limitations: the boot catalog domain/codec, generation-checked
+persistence, the real Power Up! guest bootloader with deterministic selection policy, the restricted
+execution profile, the validated handoff contract, and the OS-3 boot state machine are in place. The OS
+loader, kernel, full OS-5 volume routing, and recovery firmware execution remain deferred. This document
+authorizes nothing.
