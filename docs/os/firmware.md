@@ -182,8 +182,13 @@ PIOS is a real Power Up! program stored as a source resource at
 - `3` = `ERROR`
 
 The language subset at this stage does not support dict/list literals or method calls,
-so PIOS uses scalar arguments and integer return codes. The host interprets the status code
-and constructs the structured `FirmwareStartupResult`.
+so PIOS uses scalar arguments and integer return codes. When a session's scheduler task
+reaches a terminal state, the coordinator converts it into a host-side
+`FirmwareStartupStatus`: task `COMPLETED` maps the guest code (`0` → `READY`,
+`1` → `INCOMPATIBLE`, any other code → `FAILED`); task `FAILED` maps to `TIMEOUT` for
+`INSTRUCTION_LIMIT_EXCEEDED`/`MEMORY_LIMIT_EXCEEDED` and `FAILED` otherwise; task
+`CANCELLED` maps to `TERMINATED`. The raw `VmExecutionResult` is retained in the session
+state so the host can inspect the exact guest output.
 
 PIOS responsibilities (minimal for OS-2):
 1. Initialize firmware startup
@@ -213,21 +218,33 @@ lifecycle on the host side through the canonical Scheduler. The lifecycle is **n
 
 **Tick advancement (`tickFirmware`):**
 - Called from the NeoForge `ServerTickEvent.Post` handler
-- Each active session executes one bounded scheduler cycle per tick
-- Terminal sessions are cleaned up automatically
+- Each active session executes one bounded scheduler cycle per tick (at most 100,000
+  instructions per cycle, within the 1,000,000-instruction session budget)
+- When a task reaches a terminal state, the session is removed from the active registry
+  and its final `FirmwareSessionState` is recorded
 - Never runs an unbounded loop on the server thread
 
 **Termination (`terminateFirmware`):**
 - Works after `startFirmware` has returned
-- Cancels the scheduler task and removes the session
-- Repeated termination is safe and deterministic
+- Requests cancellation through the canonical `Scheduler.cancel` and removes the session
+  from the active registry; the per-session scheduler is then discarded. Non-terminal
+  task records are never force-removed (the scheduler only permits removal of terminal
+  tasks)
+- Repeated termination is safe and deterministic: the second call reports no active session
+- Scheduler operations on a session are synchronized on the session instance, so
+  termination racing with tick advancement cannot corrupt session state
 
 **Shutdown (`shutdown`):**
 - Called on server stopping/stopped events
-- Cancels and cleans up all active sessions
+- Requests cancellation for every active session and clears the active registry
 
 **Session inspection (`getSessionState`):**
 - Returns the current `FirmwareSessionState` with status, result, and instruction count
+- A registered-but-not-yet-advanced session reports `REGISTERED`; once instructions have
+  executed it reports `EXECUTING`
+- After a session completes, fails, or is terminated, its final state remains inspectable
+  through a bounded last-state registry (one entry per computer); starting a new session
+  for the same computer clears the stale final state
 
 The host remains the root of trust. Guest assertions are never authoritative.
 
@@ -249,26 +266,35 @@ record capturing the scalar values PIOS needs:
 
 Unknown values are represented explicitly (`"UNKNOWN"`, `0`, `false`). The
 `unsupported()` factory returns an explicit unsupported context for platform types
-without an authoritative adapter. Future platform families (Laptop, Server,
-Microcontroller, Embedded) can provide adapters without modifying PIOS.
+without an authoritative adapter.
+
+All five OS-0 platform families — Desktop, Laptop, Server, Microcontroller, and Embedded —
+are currently represented by `DesktopPlatformDefinition` values whose
+`DevicePlatformMetadata` carries the family, so the single desktop-computer adapter
+above already supplies real family/architecture/firmware values for each of them
+(`DesktopPlatformDefinition.family()` reads the family from the platform metadata).
+No platform masquerades as a different family: the reported `platformFamily` is the
+authoritative family from the platform definition. New computer types without an
+authoritative adapter must return `FirmwareHardwareContext.unsupported()` (or an
+explicit insufficient-information result) rather than being routed through the desktop
+adapter; PIOS itself never changes when a new adapter is added.
 
 ### 7.5 Startup states
 
 `FirmwareStartupStatus` enum:
 - `NOT_STARTED` — firmware has not been started
-- `VALIDATING` — firmware image is being validated
-- `REGISTERED` — session registered, ready to execute
-- `EXECUTING` — firmware is executing through the scheduler
-- `READY` — firmware completed successfully
+- `VALIDATING` — firmware image is being validated (session slot reserved, not yet registered)
+- `REGISTERED` — session registered with the scheduler, not yet advanced by a tick
+- `EXECUTING` — firmware has executed instructions through the scheduler
+- `READY` — firmware completed successfully (guest reported ready)
 - `INCOMPATIBLE` — firmware incompatible with hardware
-- `FAILED` — firmware execution failed
+- `FAILED` — firmware execution failed or guest reported an error/insufficient information
 - `TERMINATED` — explicitly terminated by host
 - `TIMEOUT` — exceeded instruction/memory budget
 - `NO_FIRMWARE` — no active firmware installed
-- `FAILED` — firmware execution failed
-- `TERMINATED` — explicitly terminated by host
-- `TIMEOUT` — exceeded instruction/memory budget
-- `NO_FIRMWARE` — no active firmware installed
+
+A startup request that only registers a session reports `REGISTERED`, never `READY`;
+`READY` is only produced from a terminal scheduler task whose guest result reports success.
 
 ### 7.5 Provisioning
 

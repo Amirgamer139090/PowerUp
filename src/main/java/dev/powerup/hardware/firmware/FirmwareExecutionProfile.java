@@ -57,9 +57,10 @@ public record FirmwareExecutionProfile(UUID computerId, Set<Capability> allowedC
         Objects.requireNonNull(allowedCapabilities, "allowedCapabilities");
         Objects.requireNonNull(fingerprint, "fingerprint");
 
-        // Enforce capability allowlist — reject any unauthorized capability
+        // Enforce capability allowlist — reject null or unauthorized capabilities
         for (Capability cap : allowedCapabilities) {
-            if (cap == null || !FIRMWARE_ALLOWLIST.contains(cap)) {
+            Objects.requireNonNull(cap, "allowedCapabilities must not contain null");
+            if (!FIRMWARE_ALLOWLIST.contains(cap)) {
                 throw new IllegalArgumentException(
                         "Firmware profile cannot grant capability: " + cap);
             }

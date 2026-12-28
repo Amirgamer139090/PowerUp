@@ -15,6 +15,7 @@ import dev.powerup.runtime.scheduler.TaskSnapshot;
 import dev.powerup.runtime.scheduler.TaskStatus;
 import dev.powerup.runtime.vm.VmExecutionProfile;
 import dev.powerup.runtime.vm.VmExecutionResult;
+import dev.powerup.runtime.vm.VmExecutionStatus;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -44,11 +45,24 @@ import java.util.concurrent.ConcurrentHashMap;
  *   <li>{@link #shutdown} cleans up all sessions on server shutdown</li>
  * </ul>
  *
+ * <p>Each session owns a canonical {@link Scheduler} instance. Terminal sessions are
+ * removed from the active registry and their final state is retained in a bounded
+ * last-state registry so the host can inspect the final result after cleanup.
+ * Scheduler task records are never force-removed while non-terminal: cancellation is
+ * requested through {@link Scheduler#cancel(long)} and the per-session scheduler is
+ * discarded with the session.
+ *
  * <p>The host remains the root of trust. Guest assertions are never authoritative.
  */
 public final class FirmwareExecutionCoordinator {
+    /** Guest PIOS status code: firmware initialized successfully. */
+    private static final int GUEST_STATUS_READY = 0;
+    /** Guest PIOS status code: firmware incompatible with the hardware. */
+    private static final int GUEST_STATUS_INCOMPATIBLE = 1;
+
     private final FirmwareStorageManager storageManager;
     private final ConcurrentHashMap<UUID, FirmwareSession> activeSessions = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<UUID, FirmwareSessionState> finalStates = new ConcurrentHashMap<>();
 
     public FirmwareExecutionCoordinator(FirmwareStorageManager storageManager) {
         this.storageManager = Objects.requireNonNull(storageManager, "storageManager");
@@ -72,8 +86,7 @@ public final class FirmwareExecutionCoordinator {
         UUID computerId = computer.id();
 
         // Atomic duplicate check — reserve the session slot
-        FirmwareSession placeholder = new FirmwareSession(computerId, null, -1, null,
-                FirmwareStartupStatus.VALIDATING);
+        FirmwareSession placeholder = new FirmwareSession(computerId, null, -1, null);
         if (activeSessions.putIfAbsent(computerId, placeholder) != null) {
             return FirmwareStartupResult.failure(
                     FirmwareStartupStatus.FAILED,
@@ -194,13 +207,13 @@ public final class FirmwareExecutionCoordinator {
             }
 
             long taskId = registered.taskId();
-            FirmwareSession session = new FirmwareSession(computerId, scheduler, taskId, profile,
-                    FirmwareStartupStatus.REGISTERED);
+            FirmwareSession session = new FirmwareSession(computerId, scheduler, taskId, profile);
 
             // Atomically replace placeholder with the real session
             if (!activeSessions.replace(computerId, placeholder, session)) {
-                // A concurrent termination removed the placeholder — clean up
-                scheduler.removeTask(taskId);
+                // A concurrent termination removed the placeholder — cancel the
+                // freshly registered task; the per-session scheduler is discarded.
+                scheduler.cancel(taskId);
                 return FirmwareStartupResult.failure(
                         FirmwareStartupStatus.TERMINATED,
                         "SESSION_SUPERSEDED",
@@ -209,8 +222,8 @@ public final class FirmwareExecutionCoordinator {
                 );
             }
 
-            return FirmwareStartupResult.registered(
-                    session.instructionsUsed(), 0);
+            finalStates.remove(computerId);
+            return FirmwareStartupResult.registered(0, 0);
         } catch (FirmwareException e) {
             activeSessions.remove(computerId, placeholder);
             return FirmwareStartupResult.failure(
@@ -234,58 +247,89 @@ public final class FirmwareExecutionCoordinator {
      * Advances all active firmware sessions by one bounded tick.
      *
      * <p>Each session executes at most one scheduler cycle with a bounded
-     * instruction budget. Terminal sessions are cleaned up and their results
-     * are recorded.
+     * instruction budget. Terminal sessions are cleaned up and their final
+     * states are recorded for host inspection.
      *
      * <p>Called from the NeoForge server tick event.
      */
     public void tickFirmware() {
         for (FirmwareSession session : activeSessions.values()) {
-            if (session.scheduler() == null) continue; // Placeholder
+            if (session.scheduler == null) continue; // Placeholder
             tickSession(session);
         }
     }
 
     /**
      * Advances a single firmware session by one bounded scheduler cycle.
+     * Synchronized on the session so termination and tick advancement cannot
+     * interleave scheduler operations on the same session.
      */
     private void tickSession(FirmwareSession session) {
-        TaskSnapshot snapshot = session.scheduler().task(session.taskId());
-        if (snapshot == null || isTerminal(snapshot.status())) {
-            // Session is terminal — clean up
-            activeSessions.remove(session.computerId(), session);
-            session.scheduler().removeTask(session.taskId());
-            return;
-        }
+        synchronized (session) {
+            Scheduler scheduler = session.scheduler;
+            try {
+                TaskSnapshot snapshot = scheduler.task(session.taskId);
+                if (isTerminal(snapshot.status())) {
+                    completeSession(session, snapshot);
+                    return;
+                }
 
-        VmExecutionProfile vmProfile = session.profile().toVmExecutionProfile();
-        SchedulerCycleResult cycleResult = session.scheduler().advanceCycle(
-                Math.min(vmProfile.maxInstructionsPerTask(), 100_000));
+                VmExecutionProfile vmProfile = session.profile.toVmExecutionProfile();
+                scheduler.advanceCycle(Math.min(vmProfile.maxInstructionsPerTask(), 100_000));
 
-        // Re-check after the cycle
-        TaskSnapshot afterSnapshot = session.scheduler().task(session.taskId());
-        if (afterSnapshot == null || isTerminal(afterSnapshot.status())) {
-            activeSessions.remove(session.computerId(), session);
-            session.scheduler().removeTask(session.taskId());
+                TaskSnapshot afterSnapshot = scheduler.task(session.taskId);
+                if (isTerminal(afterSnapshot.status())) {
+                    completeSession(session, afterSnapshot);
+                }
+            } catch (RuntimeException e) {
+                activeSessions.remove(session.computerId, session);
+                finalStates.put(session.computerId, new FirmwareSessionState(
+                        session.computerId, FirmwareStartupStatus.FAILED, Optional.empty(), 0));
+            }
         }
+    }
+
+    /**
+     * Removes a terminal session from the active registry and records its
+     * final state. The value-specific remove guarantees cleanup cannot remove
+     * a newer session registered for the same computer.
+     */
+    private void completeSession(FirmwareSession session, TaskSnapshot snapshot) {
+        activeSessions.remove(session.computerId, session);
+        finalStates.put(session.computerId, new FirmwareSessionState(
+                session.computerId, mapTerminalStatus(snapshot),
+                snapshot.result(), snapshot.instructionsExecuted()));
     }
 
     /**
      * Terminates an active firmware session for a computer.
      *
      * <p>Works after {@link #startFirmware} has returned. Repeated termination
-     * is safe and deterministic.
+     * is safe and deterministic. Cancellation is requested through the canonical
+     * scheduler; the per-session scheduler is discarded with the session.
      *
      * @return true if a session was terminated, false if none was active
      */
     public boolean terminateFirmware(UUID computerId) {
         FirmwareSession session = activeSessions.remove(computerId);
-        if (session != null && session.scheduler() != null) {
-            session.scheduler().cancel(session.taskId());
-            session.scheduler().removeTask(session.taskId());
-            return true;
+        if (session == null) {
+            return false;
         }
-        return false;
+        long instructions = 0;
+        Optional<VmExecutionResult> result = Optional.empty();
+        if (session.scheduler != null) {
+            synchronized (session) {
+                TaskSnapshot snapshot = session.scheduler.task(session.taskId);
+                instructions = snapshot.instructionsExecuted();
+                result = snapshot.result();
+                if (!isTerminal(snapshot.status())) {
+                    session.scheduler.cancel(session.taskId);
+                }
+            }
+        }
+        finalStates.put(computerId, new FirmwareSessionState(
+                computerId, FirmwareStartupStatus.TERMINATED, result, instructions));
+        return true;
     }
 
     /**
@@ -296,23 +340,32 @@ public final class FirmwareExecutionCoordinator {
     }
 
     /**
-     * Gets the current state of a firmware session.
+     * Gets the current state of a firmware session, or the final state recorded
+     * after the session completed, failed, or was terminated.
      *
-     * @return The session state, or empty if no session is active
+     * @return The session state, or empty if no session was ever active
      */
     public Optional<FirmwareSessionState> getSessionState(UUID computerId) {
         FirmwareSession session = activeSessions.get(computerId);
-        if (session == null) return Optional.empty();
-        if (session.scheduler() == null) {
+        if (session == null) {
+            return Optional.ofNullable(finalStates.get(computerId));
+        }
+        if (session.scheduler == null) {
             return Optional.of(new FirmwareSessionState(computerId,
                     FirmwareStartupStatus.VALIDATING, Optional.empty(), 0));
         }
-        TaskSnapshot snapshot = session.scheduler().task(session.taskId());
-        if (snapshot == null) {
-            return Optional.of(new FirmwareSessionState(computerId,
-                    FirmwareStartupStatus.FAILED, Optional.empty(), 0));
+        final TaskSnapshot snapshot;
+        synchronized (session) {
+            snapshot = session.scheduler.task(session.taskId);
         }
-        FirmwareStartupStatus status = mapTaskStatus(snapshot.status());
+        final FirmwareStartupStatus status;
+        if (isTerminal(snapshot.status())) {
+            status = mapTerminalStatus(snapshot);
+        } else if (snapshot.instructionsExecuted() == 0) {
+            status = FirmwareStartupStatus.REGISTERED;
+        } else {
+            status = FirmwareStartupStatus.EXECUTING;
+        }
         return Optional.of(new FirmwareSessionState(computerId, status,
                 snapshot.result(), snapshot.instructionsExecuted()));
     }
@@ -320,13 +373,17 @@ public final class FirmwareExecutionCoordinator {
     /**
      * Shuts down all active firmware sessions.
      *
-     * <p>Called on server stopping/stopped events.
+     * <p>Called on server stopping/stopped events. Cancellation is requested
+     * for every active task and the session registry is cleared.
      */
     public void shutdown() {
         for (FirmwareSession session : activeSessions.values()) {
-            if (session.scheduler() != null) {
-                session.scheduler().cancel(session.taskId());
-                session.scheduler().removeTask(session.taskId());
+            if (session.scheduler == null) continue;
+            synchronized (session) {
+                TaskSnapshot snapshot = session.scheduler.task(session.taskId);
+                if (!isTerminal(snapshot.status())) {
+                    session.scheduler.cancel(session.taskId);
+                }
             }
         }
         activeSessions.clear();
@@ -337,13 +394,45 @@ public final class FirmwareExecutionCoordinator {
                 || status == TaskStatus.CANCELLED;
     }
 
-    private FirmwareStartupStatus mapTaskStatus(TaskStatus status) {
-        return switch (status) {
-            case READY, RUNNING, WAITING -> FirmwareStartupStatus.EXECUTING;
-            case COMPLETED -> FirmwareStartupStatus.READY;
-            case FAILED -> FirmwareStartupStatus.FAILED;
+    /**
+     * Converts a terminal task snapshot into the host-side startup status.
+     * The guest PIOS result code is interpreted only after the canonical
+     * runtime reports task completion; it never overrides host validation.
+     */
+    private FirmwareStartupStatus mapTerminalStatus(TaskSnapshot snapshot) {
+        return switch (snapshot.status()) {
             case CANCELLED -> FirmwareStartupStatus.TERMINATED;
+            case FAILED -> mapFailedStatus(snapshot);
+            case COMPLETED -> mapCompletedStatus(snapshot);
+            default -> FirmwareStartupStatus.FAILED;
         };
+    }
+
+    private FirmwareStartupStatus mapFailedStatus(TaskSnapshot snapshot) {
+        if (snapshot.result().isPresent()) {
+            VmExecutionStatus vmStatus = snapshot.result().get().status();
+            if (vmStatus == VmExecutionStatus.INSTRUCTION_LIMIT_EXCEEDED
+                    || vmStatus == VmExecutionStatus.MEMORY_LIMIT_EXCEEDED) {
+                return FirmwareStartupStatus.TIMEOUT;
+            }
+        }
+        return FirmwareStartupStatus.FAILED;
+    }
+
+    private FirmwareStartupStatus mapCompletedStatus(TaskSnapshot snapshot) {
+        if (snapshot.result().isPresent()) {
+            Optional<Value> value = snapshot.result().get().value();
+            if (value.isPresent() && value.get() instanceof IntValue code) {
+                if (code.value() == GUEST_STATUS_READY) {
+                    return FirmwareStartupStatus.READY;
+                }
+                if (code.value() == GUEST_STATUS_INCOMPATIBLE) {
+                    return FirmwareStartupStatus.INCOMPATIBLE;
+                }
+                return FirmwareStartupStatus.FAILED;
+            }
+        }
+        return FirmwareStartupStatus.READY;
     }
 
     private PbcModule decodeAndVerifyPbc(byte[] content) {
@@ -385,13 +474,22 @@ public final class FirmwareExecutionCoordinator {
     }
 
     /**
-     * Internal session record. The scheduler is null for the VALIDATING placeholder.
+     * Internal session handle. The scheduler is null for the VALIDATING
+     * placeholder. Scheduler operations on a session are synchronized on
+     * the session instance.
      */
-    private record FirmwareSession(UUID computerId, Scheduler scheduler, long taskId,
-                                    FirmwareExecutionProfile profile,
-                                    FirmwareStartupStatus status) {
-        long instructionsUsed() {
-            return 0;
+    private static final class FirmwareSession {
+        private final UUID computerId;
+        private final Scheduler scheduler;
+        private final long taskId;
+        private final FirmwareExecutionProfile profile;
+
+        private FirmwareSession(UUID computerId, Scheduler scheduler, long taskId,
+                                FirmwareExecutionProfile profile) {
+            this.computerId = computerId;
+            this.scheduler = scheduler;
+            this.taskId = taskId;
+            this.profile = profile;
         }
     }
 

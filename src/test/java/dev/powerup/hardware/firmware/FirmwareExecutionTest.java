@@ -11,24 +11,34 @@ import dev.powerup.hardware.HardwareComponentRole;
 import dev.powerup.hardware.HardwareManufacturingMetadata;
 import dev.powerup.hardware.HardwareModel;
 import dev.powerup.hardware.HardwareModelRegistry;
+import dev.powerup.hardware.HardwareModels;
 import dev.powerup.hardware.desktop.DesktopComputer;
 import dev.powerup.hardware.desktop.DesktopComponentAssignment;
 import dev.powerup.hardware.desktop.DesktopFixtureModels;
 import dev.powerup.hardware.desktop.DesktopInstalledComponent;
+import dev.powerup.hardware.desktop.DesktopPlatformDefinition;
 import dev.powerup.hardware.desktop.DesktopPlatforms;
 import dev.powerup.hardware.desktop.DesktopSlotKey;
 import dev.powerup.hardware.desktop.DesktopSlotType;
+import dev.powerup.hardware.platform.DevicePlatforms;
 import dev.powerup.standalone.InMemoryStorageBackend;
+import dev.powerup.runtime.computer.SourceCompilationResult;
+import dev.powerup.runtime.computer.SourceCompiler;
 import dev.powerup.runtime.device.Capability;
 import dev.powerup.runtime.pbc.PbcModule;
 import dev.powerup.runtime.pbc.PbcVerifier;
 import dev.powerup.runtime.pkg.SemanticVersion;
+import dev.powerup.runtime.vm.VmExecutionProfile;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -448,7 +458,342 @@ class FirmwareExecutionTest {
         assertTrue(state.isEmpty());
     }
 
+    // ========== E. END-TO-END PIOS LIFECYCLE ==========
+
+    @Test
+    void piosReadyEndToEnd() {
+        DesktopComputer full = fullComputer(UUID.nameUUIDFromBytes("computer-full".getBytes(StandardCharsets.UTF_8)));
+        FirmwareStorage storage = manager.open(full, owner);
+        PiosProvisioner.provisionIfNeeded(storage, full, owner);
+
+        FirmwareExecutionCoordinator coordinator = new FirmwareExecutionCoordinator(manager);
+        FirmwareStartupResult result = coordinator.startFirmware(full, owner);
+        assertEquals(FirmwareStartupStatus.REGISTERED, result.status());
+        assertTrue(coordinator.hasActiveSession(full.id()));
+
+        coordinator.tickFirmware();
+
+        assertFalse(coordinator.hasActiveSession(full.id()));
+        var state = coordinator.getSessionState(full.id());
+        assertTrue(state.isPresent());
+        assertEquals(FirmwareStartupStatus.READY, state.get().status());
+    }
+
+    @Test
+    void piosIncompatibleHardwareEndToEnd() {
+        DesktopComputer laptop = platformComputer(
+                UUID.nameUUIDFromBytes("computer-laptop-unknown-fw".getBytes(StandardCharsets.UTF_8)),
+                DevicePlatforms.LAPTOP_FIRMWARE_KEY, DevicePlatforms.laptopFirmwareUnknown());
+        FirmwareStorage storage = manager.open(laptop, owner);
+        PiosProvisioner.provisionIfNeeded(storage, laptop, owner);
+
+        FirmwareExecutionCoordinator coordinator = new FirmwareExecutionCoordinator(manager);
+        FirmwareStartupResult result = coordinator.startFirmware(laptop, owner);
+        assertEquals(FirmwareStartupStatus.REGISTERED, result.status());
+
+        coordinator.tickFirmware();
+
+        assertFalse(coordinator.hasActiveSession(laptop.id()));
+        var state = coordinator.getSessionState(laptop.id());
+        assertTrue(state.isPresent());
+        assertEquals(FirmwareStartupStatus.INCOMPATIBLE, state.get().status());
+    }
+
+    @Test
+    void piosInsufficientHardwareIsNotReady() {
+        FirmwareStorage storage = manager.open(computer, owner);
+        PiosProvisioner.provisionIfNeeded(storage, computer, owner);
+
+        FirmwareExecutionCoordinator coordinator = new FirmwareExecutionCoordinator(manager);
+        coordinator.startFirmware(computer, owner);
+        coordinator.tickFirmware();
+
+        assertFalse(coordinator.hasActiveSession(computer.id()));
+        var state = coordinator.getSessionState(computer.id());
+        assertTrue(state.isPresent());
+        // Motherboard-only machine lacks memory/CPU/storage/power: PIOS reports
+        // insufficient information (guest code 2), which maps to FAILED, never READY.
+        assertEquals(FirmwareStartupStatus.FAILED, state.get().status());
+    }
+
+    @Test
+    void multiTickCompletionReachesReady() {
+        DesktopComputer target = computer(UUID.nameUUIDFromBytes("computer-loop".getBytes(StandardCharsets.UTF_8)),
+                board(DesktopFixtureModels.MOTHERBOARD_ID,
+                        UUID.nameUUIDFromBytes("board-loop".getBytes(StandardCharsets.UTF_8))));
+        FirmwareStorage storage = manager.open(target, owner);
+        storage.installPrimary(loopImage("loop-primary", 20_000), target, owner);
+
+        FirmwareExecutionCoordinator coordinator = new FirmwareExecutionCoordinator(manager);
+        assertEquals(FirmwareStartupStatus.REGISTERED, coordinator.startFirmware(target, owner).status());
+
+        int ticks = 0;
+        while (coordinator.hasActiveSession(target.id()) && ticks < 40) {
+            coordinator.tickFirmware();
+            ticks++;
+        }
+
+        assertFalse(coordinator.hasActiveSession(target.id()));
+        assertTrue(ticks > 1, "Firmware with a bounded loop must advance over multiple ticks, took " + ticks);
+        var state = coordinator.getSessionState(target.id());
+        assertTrue(state.isPresent());
+        assertEquals(FirmwareStartupStatus.READY, state.get().status());
+    }
+
+    @Test
+    void resourceExhaustionReachesTimeout() {
+        DesktopComputer target = computer(UUID.nameUUIDFromBytes("computer-exhaust".getBytes(StandardCharsets.UTF_8)),
+                board(DesktopFixtureModels.MOTHERBOARD_ID,
+                        UUID.nameUUIDFromBytes("board-exhaust".getBytes(StandardCharsets.UTF_8))));
+        FirmwareStorage storage = manager.open(target, owner);
+        storage.installPrimary(loopImage("exhaust-primary", 2_000_000), target, owner);
+
+        FirmwareExecutionCoordinator coordinator = new FirmwareExecutionCoordinator(manager);
+        assertEquals(FirmwareStartupStatus.REGISTERED, coordinator.startFirmware(target, owner).status());
+
+        int ticks = 0;
+        while (coordinator.hasActiveSession(target.id()) && ticks < 60) {
+            coordinator.tickFirmware();
+            ticks++;
+        }
+
+        assertFalse(coordinator.hasActiveSession(target.id()));
+        var state = coordinator.getSessionState(target.id());
+        assertTrue(state.isPresent());
+        assertEquals(FirmwareStartupStatus.TIMEOUT, state.get().status());
+    }
+
+    @Test
+    void malformedPbcNeverReachScheduler() {
+        FirmwareStorage storage = manager.open(computer, owner);
+        FirmwareImage garbage = FirmwareImage.create(
+                FirmwareImageId.of("garbage-primary"),
+                FirmwareFamily.CUSTOM,
+                SemanticVersion.of(1, 0, 0),
+                FirmwareLimits.FORMAT_VERSION,
+                FirmwareImageRole.PRIMARY,
+                FirmwareCompatibilityRequirements.none(),
+                new byte[]{1, 2, 3, 4, 5, 6, 7, 8});
+        storage.installPrimary(garbage, computer, owner);
+
+        FirmwareExecutionCoordinator coordinator = new FirmwareExecutionCoordinator(manager);
+        FirmwareStartupResult result = coordinator.startFirmware(computer, owner);
+
+        assertEquals(FirmwareStartupStatus.FAILED, result.status());
+        assertEquals("INVALID_PBC", result.failureCode());
+        assertFalse(coordinator.hasActiveSession(computer.id()));
+    }
+
+    // ========== C. CONCURRENCY ==========
+
+    @Test
+    void concurrentStartSameComputerCreatesOneSession() throws Exception {
+        FirmwareStorage storage = manager.open(computer, owner);
+        PiosProvisioner.provisionIfNeeded(storage, computer, owner);
+        FirmwareExecutionCoordinator coordinator = new FirmwareExecutionCoordinator(manager);
+
+        int threads = 2;
+        CountDownLatch ready = new CountDownLatch(threads);
+        CountDownLatch go = new CountDownLatch(1);
+        List<FirmwareStartupResult> results = Collections.synchronizedList(new ArrayList<>());
+        List<Thread> workers = new ArrayList<>();
+        for (int i = 0; i < threads; i++) {
+            Thread thread = new Thread(() -> {
+                ready.countDown();
+                try {
+                    go.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+                results.add(coordinator.startFirmware(computer, owner));
+            });
+            thread.start();
+            workers.add(thread);
+        }
+        ready.await();
+        go.countDown();
+        for (Thread thread : workers) {
+            thread.join();
+        }
+
+        assertEquals(2, results.size());
+        assertEquals(1, results.stream()
+                .filter(r -> r.status() == FirmwareStartupStatus.REGISTERED).count());
+        assertEquals(1, results.stream()
+                .filter(r -> "DUPLICATE_SESSION".equals(r.failureCode())).count());
+        assertTrue(coordinator.hasActiveSession(computer.id()));
+    }
+
+    @Test
+    void differentComputersHaveIndependentSessions() {
+        DesktopComputer other = computer(UUID.nameUUIDFromBytes("computer-b".getBytes(StandardCharsets.UTF_8)),
+                board(DesktopFixtureModels.MOTHERBOARD_ID,
+                        UUID.nameUUIDFromBytes("board-b".getBytes(StandardCharsets.UTF_8))));
+        PiosProvisioner.provisionIfNeeded(manager.open(computer, owner), computer, owner);
+        PiosProvisioner.provisionIfNeeded(manager.open(other, owner), other, owner);
+
+        FirmwareExecutionCoordinator coordinator = new FirmwareExecutionCoordinator(manager);
+        assertEquals(FirmwareStartupStatus.REGISTERED, coordinator.startFirmware(computer, owner).status());
+        assertEquals(FirmwareStartupStatus.REGISTERED, coordinator.startFirmware(other, owner).status());
+        assertTrue(coordinator.hasActiveSession(computer.id()));
+        assertTrue(coordinator.hasActiveSession(other.id()));
+
+        assertTrue(coordinator.terminateFirmware(computer.id()));
+        assertFalse(coordinator.hasActiveSession(computer.id()));
+        assertTrue(coordinator.hasActiveSession(other.id()));
+    }
+
+    @Test
+    void terminationRacingTickIsSafe() throws Exception {
+        FirmwareStorage storage = manager.open(computer, owner);
+        PiosProvisioner.provisionIfNeeded(storage, computer, owner);
+        FirmwareExecutionCoordinator coordinator = new FirmwareExecutionCoordinator(manager);
+        coordinator.startFirmware(computer, owner);
+
+        CountDownLatch go = new CountDownLatch(1);
+        AtomicReference<Throwable> error = new AtomicReference<>();
+        Thread ticker = new Thread(() -> {
+            try {
+                go.await();
+                for (int i = 0; i < 100; i++) {
+                    coordinator.tickFirmware();
+                }
+            } catch (Throwable t) {
+                error.set(t);
+            }
+        });
+        Thread terminator = new Thread(() -> {
+            try {
+                go.await();
+                coordinator.terminateFirmware(computer.id());
+            } catch (Throwable t) {
+                error.set(t);
+            }
+        });
+        ticker.start();
+        terminator.start();
+        go.countDown();
+        ticker.join();
+        terminator.join();
+
+        if (error.get() != null) {
+            throw new AssertionError("Concurrent tick/termination raised", error.get());
+        }
+        assertFalse(coordinator.hasActiveSession(computer.id()));
+    }
+
+    @Test
+    void newSessionSupersedesStaleFinalState() {
+        FirmwareStorage storage = manager.open(computer, owner);
+        PiosProvisioner.provisionIfNeeded(storage, computer, owner);
+        FirmwareExecutionCoordinator coordinator = new FirmwareExecutionCoordinator(manager);
+
+        coordinator.startFirmware(computer, owner);
+        coordinator.tickFirmware();
+        assertFalse(coordinator.hasActiveSession(computer.id()));
+        assertTrue(coordinator.getSessionState(computer.id()).isPresent());
+
+        FirmwareStartupResult second = coordinator.startFirmware(computer, owner);
+        assertEquals(FirmwareStartupStatus.REGISTERED, second.status());
+        var state = coordinator.getSessionState(computer.id());
+        assertTrue(state.isPresent());
+        assertEquals(FirmwareStartupStatus.REGISTERED, state.get().status());
+    }
+
+    // ========== D. PLATFORM-NEUTRAL HARDWARE CONTEXT ==========
+
+    @Test
+    void hardwareContextCoversAllPlatformFamilies() {
+        assertFamily("DESKTOP", DesktopPlatforms.ATX_KEY, DesktopPlatforms.atx());
+        assertFamily("LAPTOP", DevicePlatforms.LAPTOP_KEY, DevicePlatforms.laptop());
+        assertFamily("SERVER", DevicePlatforms.SERVER_KEY, DevicePlatforms.server());
+        assertFamily("MICROCONTROLLER", DevicePlatforms.MCU_KEY, DevicePlatforms.microcontroller());
+        assertFamily("EMBEDDED", DevicePlatforms.EMBEDDED_KEY, DevicePlatforms.embedded());
+    }
+
+    private void assertFamily(String expected, dev.powerup.hardware.desktop.DesktopPlatformKey key,
+                              DesktopPlatformDefinition definition) {
+        DesktopComputer machine = DesktopComputer.create(
+                UUID.nameUUIDFromBytes(("family-" + expected).getBytes(StandardCharsets.UTF_8)),
+                key, definition, Optional.of(owner));
+        FirmwareHardwareContext ctx = FirmwareHardwareContext.fromDesktop(machine);
+        assertTrue(ctx.supported(), expected + " platform must be supported");
+        assertEquals(expected, ctx.platformFamily());
+    }
+
     // ========== HELPER METHODS ==========
+
+    private DesktopComputer fullComputer(UUID id) {
+        return DesktopComputer.create(id, DesktopPlatforms.ATX_KEY, DesktopPlatforms.atx(), Optional.of(owner))
+                .withComponents(List.of(
+                        assignment(DesktopSlotType.MOTHERBOARD, 0,
+                                board(DesktopFixtureModels.MOTHERBOARD_ID,
+                                        UUID.nameUUIDFromBytes("board-full".getBytes(StandardCharsets.UTF_8))),
+                                HardwareComponentRole.MOTHERBOARD),
+                        assignment(DesktopSlotType.CPU, 0,
+                                instance(HardwareModels.cpu().modelId(),
+                                        UUID.nameUUIDFromBytes("cpu-full".getBytes(StandardCharsets.UTF_8))),
+                                HardwareComponentRole.CPU),
+                        assignment(DesktopSlotType.MEMORY, 0,
+                                instance(HardwareModels.ram().modelId(),
+                                        UUID.nameUUIDFromBytes("ram-full".getBytes(StandardCharsets.UTF_8))),
+                                HardwareComponentRole.MEMORY),
+                        assignment(DesktopSlotType.PSU, 0,
+                                instance(DesktopFixtureModels.PSU_ID,
+                                        UUID.nameUUIDFromBytes("psu-full".getBytes(StandardCharsets.UTF_8))),
+                                HardwareComponentRole.PSU),
+                        assignment(DesktopSlotType.STORAGE, 0,
+                                instance(DesktopFixtureModels.NVME_ID,
+                                        UUID.nameUUIDFromBytes("nvme-full".getBytes(StandardCharsets.UTF_8))),
+                                HardwareComponentRole.STORAGE)))
+                .withState(dev.powerup.hardware.desktop.DesktopAssemblyState.ASSEMBLED,
+                        dev.powerup.hardware.desktop.DesktopReadinessState.READY);
+    }
+
+    private DesktopComputer platformComputer(UUID id, dev.powerup.hardware.desktop.DesktopPlatformKey key,
+                                             DesktopPlatformDefinition definition) {
+        return DesktopComputer.create(id, key, definition, Optional.of(owner))
+                .withComponents(List.of(assignment(DesktopSlotType.MOTHERBOARD, 0,
+                        board(DesktopFixtureModels.MOTHERBOARD_ID,
+                                UUID.nameUUIDFromBytes("board-platform".getBytes(StandardCharsets.UTF_8))),
+                        HardwareComponentRole.MOTHERBOARD)))
+                .withState(dev.powerup.hardware.desktop.DesktopAssemblyState.ASSEMBLED,
+                        dev.powerup.hardware.desktop.DesktopReadinessState.READY);
+    }
+
+    private DesktopComponentAssignment assignment(DesktopSlotType type, int position,
+                                                  HardwareComponentInstance instance, HardwareComponentRole role) {
+        return new DesktopComponentAssignment(DesktopSlotKey.singleton(type), position,
+                DesktopInstalledComponent.of(instance, role));
+    }
+
+    private HardwareComponentInstance instance(String modelId, UUID id) {
+        HardwareModel model = registry.findLatestActive(modelId).orElseThrow();
+        return HardwareComponentInstance.create(model, modelId, owner,
+                new HardwareManufacturingMetadata(model.manufacturer(), "firmware-test", Optional.of(owner)));
+    }
+
+    private FirmwareImage loopImage(String id, int iterations) {
+        String source = """
+                def firmware_main(platform_family, architecture, firmware_version,
+                                  memory_bytes, cpu_cores, has_storage, has_power):
+                    n = %d
+                    while n > 0:
+                        n = n - 1
+                    return 0
+                """.formatted(iterations);
+        SourceCompilationResult compiled = SourceCompiler.compile(source, id, VmExecutionProfile.defaults());
+        assertTrue(compiled.success(), "Loop firmware compilation failed: " + compiled.diagnostics());
+        return FirmwareImage.create(
+                FirmwareImageId.of(id),
+                FirmwareFamily.CUSTOM,
+                SemanticVersion.of(1, 0, 0),
+                FirmwareLimits.FORMAT_VERSION,
+                FirmwareImageRole.PRIMARY,
+                FirmwareCompatibilityRequirements.none(),
+                compiled.pbc());
+    }
 
     private DesktopComputer computer(UUID id, HardwareComponentInstance motherboard) {
         return DesktopComputer.create(id, DesktopPlatforms.ATX_KEY, DesktopPlatforms.atx(), Optional.of(owner))
