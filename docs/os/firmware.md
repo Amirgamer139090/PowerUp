@@ -226,17 +226,35 @@ lifecycle on the host side through the canonical Scheduler. The lifecycle is **n
 
 **Termination (`terminateFirmware`):**
 - Works after `startFirmware` has returned
-- Requests cancellation through the canonical `Scheduler.cancel` and removes the session
-  from the active registry; the per-session scheduler is then discarded. Non-terminal
-  task records are never force-removed (the scheduler only permits removal of terminal
-  tasks)
-- Repeated termination is safe and deterministic: the second call reports no active session
-- Scheduler operations on a session are synchronized on the session instance, so
-  termination racing with tick advancement cannot corrupt session state
+- A task that has already reached a terminal scheduler state keeps its **actual
+  result**: termination never overwrites a completed (`READY`/`INCOMPATIBLE`) or
+  failed (`FAILED`/`TIMEOUT`) state with a fabricated `TERMINATED`
+- For a non-terminal task, cancellation is requested through the canonical
+  `Scheduler.cancel` and the normal scheduler cycle path is driven (bounded) so the
+  VM observes the cancellation and reaches a real `CANCELLED` state, which maps to
+  `TERMINATED`. If cancellation is still not observed within a bounded number of
+  cycles, the session remains active as cancellation-pending and the next tick
+  finalizes it — no terminal result is invented
+- Repeated termination is safe and deterministic: the second call reports no active
+  session and leaves the published final state unchanged
 
 **Shutdown (`shutdown`):**
 - Called on server stopping/stopped events
-- Requests cancellation for every active session and clears the active registry
+- Resolves every active session with the same terminal-state preservation rules as
+  termination: already-terminal results are preserved, active tasks are cancelled
+  and finalized through the normal scheduler path
+
+**Synchronization strategy:** every lifecycle operation for a computer (session
+registration, tick advancement, termination, shutdown, state inspection, and
+final-state publication) holds exactly one lock — a per-computer monitor. No
+operation acquires a second lock, so deadlock is impossible and unrelated computers
+never block each other. Session removal from the active registry and final-state
+publication happen inside the same monitor, so a stale session operation can never
+overwrite a newer session's final state for the same computer. Scheduler/VM
+instructions run only while holding the session's own per-computer monitor, never a
+global lock. Non-terminal task records are never force-removed (the scheduler only
+permits removal of terminal tasks); the per-session scheduler is discarded with the
+session.
 
 **Session inspection (`getSessionState`):**
 - Returns the current `FirmwareSessionState` with status, result, and instruction count

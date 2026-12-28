@@ -2,9 +2,11 @@ package dev.powerup.hardware.firmware;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 import dev.powerup.hardware.HardwareComponentInstance;
 import dev.powerup.hardware.HardwareComponentRole;
@@ -22,6 +24,7 @@ import dev.powerup.hardware.desktop.DesktopSlotKey;
 import dev.powerup.hardware.desktop.DesktopSlotType;
 import dev.powerup.hardware.platform.DevicePlatforms;
 import dev.powerup.standalone.InMemoryStorageBackend;
+import dev.powerup.runtime.IntValue;
 import dev.powerup.runtime.computer.SourceCompilationResult;
 import dev.powerup.runtime.computer.SourceCompiler;
 import dev.powerup.runtime.device.Capability;
@@ -29,6 +32,7 @@ import dev.powerup.runtime.pbc.PbcModule;
 import dev.powerup.runtime.pbc.PbcVerifier;
 import dev.powerup.runtime.pkg.SemanticVersion;
 import dev.powerup.runtime.vm.VmExecutionProfile;
+import dev.powerup.runtime.vm.VmExecutionStatus;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -701,6 +705,300 @@ class FirmwareExecutionTest {
         assertEquals(FirmwareStartupStatus.REGISTERED, state.get().status());
     }
 
+    // ========== F. TERMINAL-STATE PRESERVATION (CONCURRENCY REMEDIATION) ==========
+
+    @Test
+    void terminationAfterCompletionPreservesReadyResult() {
+        DesktopComputer full = fullComputer(UUID.nameUUIDFromBytes("computer-term-ready".getBytes(StandardCharsets.UTF_8)));
+        FirmwareStorage storage = manager.open(full, owner);
+        PiosProvisioner.provisionIfNeeded(storage, full, owner);
+
+        FirmwareExecutionCoordinator coordinator = new FirmwareExecutionCoordinator(manager);
+        assertEquals(FirmwareStartupStatus.REGISTERED, coordinator.startFirmware(full, owner).status());
+        coordinator.tickFirmware();
+        assertFalse(coordinator.hasActiveSession(full.id()));
+
+        var before = coordinator.getSessionState(full.id());
+        assertTrue(before.isPresent());
+        assertEquals(FirmwareStartupStatus.READY, before.get().status());
+        assertTrue(before.get().result().isPresent());
+        assertEquals(0, ((IntValue) before.get().result().get().value().orElseThrow()).value());
+
+        // Termination after completion must not overwrite the completed READY state.
+        assertFalse(coordinator.terminateFirmware(full.id()));
+        var after = coordinator.getSessionState(full.id());
+        assertTrue(after.isPresent());
+        assertEquals(FirmwareStartupStatus.READY, after.get().status());
+        assertEquals(before.get().result(), after.get().result());
+        assertEquals(before.get().instructionsExecuted(), after.get().instructionsExecuted());
+    }
+
+    @Test
+    void terminationAfterFailurePreservesFailedResult() {
+        // Motherboard-only machine: PIOS reports insufficient information (guest
+        // code 2), which the host maps to FAILED with the actual guest result.
+        FirmwareStorage storage = manager.open(computer, owner);
+        PiosProvisioner.provisionIfNeeded(storage, computer, owner);
+
+        FirmwareExecutionCoordinator coordinator = new FirmwareExecutionCoordinator(manager);
+        assertEquals(FirmwareStartupStatus.REGISTERED, coordinator.startFirmware(computer, owner).status());
+        coordinator.tickFirmware();
+        assertFalse(coordinator.hasActiveSession(computer.id()));
+
+        var before = coordinator.getSessionState(computer.id());
+        assertTrue(before.isPresent());
+        assertEquals(FirmwareStartupStatus.FAILED, before.get().status());
+        assertTrue(before.get().result().isPresent());
+        assertEquals(2, ((IntValue) before.get().result().get().value().orElseThrow()).value());
+
+        assertFalse(coordinator.terminateFirmware(computer.id()));
+        var after = coordinator.getSessionState(computer.id());
+        assertTrue(after.isPresent());
+        assertEquals(FirmwareStartupStatus.FAILED, after.get().status());
+        assertEquals(before.get().result(), after.get().result());
+    }
+
+    @Test
+    void terminationAfterTimeoutPreservesFailureResult() {
+        DesktopComputer target = computer(UUID.nameUUIDFromBytes("computer-term-timeout".getBytes(StandardCharsets.UTF_8)),
+                board(DesktopFixtureModels.MOTHERBOARD_ID,
+                        UUID.nameUUIDFromBytes("board-term-timeout".getBytes(StandardCharsets.UTF_8))));
+        FirmwareStorage storage = manager.open(target, owner);
+        storage.installPrimary(loopImage("term-exhaust-primary", 2_000_000), target, owner);
+
+        FirmwareExecutionCoordinator coordinator = new FirmwareExecutionCoordinator(manager);
+        assertEquals(FirmwareStartupStatus.REGISTERED, coordinator.startFirmware(target, owner).status());
+        int ticks = 0;
+        while (coordinator.hasActiveSession(target.id()) && ticks < 60) {
+            coordinator.tickFirmware();
+            ticks++;
+        }
+        assertFalse(coordinator.hasActiveSession(target.id()));
+
+        var before = coordinator.getSessionState(target.id());
+        assertTrue(before.isPresent());
+        assertEquals(FirmwareStartupStatus.TIMEOUT, before.get().status());
+        assertTrue(before.get().result().isPresent());
+        // The scheduler task failed with the actual instruction-limit diagnostic.
+        assertEquals(VmExecutionStatus.INSTRUCTION_LIMIT_EXCEEDED, before.get().result().get().status());
+
+        assertFalse(coordinator.terminateFirmware(target.id()));
+        var after = coordinator.getSessionState(target.id());
+        assertTrue(after.isPresent());
+        assertEquals(FirmwareStartupStatus.TIMEOUT, after.get().status());
+        assertEquals(before.get().result(), after.get().result());
+    }
+
+    @Test
+    void terminationWhileExecutingThenTickKeepsTerminatedState() {
+        DesktopComputer target = computer(UUID.nameUUIDFromBytes("computer-term-exec".getBytes(StandardCharsets.UTF_8)),
+                board(DesktopFixtureModels.MOTHERBOARD_ID,
+                        UUID.nameUUIDFromBytes("board-term-exec".getBytes(StandardCharsets.UTF_8))));
+        FirmwareStorage storage = manager.open(target, owner);
+        storage.installPrimary(loopImage("term-loop-primary", 50_000), target, owner);
+
+        FirmwareExecutionCoordinator coordinator = new FirmwareExecutionCoordinator(manager);
+        assertEquals(FirmwareStartupStatus.REGISTERED, coordinator.startFirmware(target, owner).status());
+        assertTrue(coordinator.hasActiveSession(target.id()));
+
+        // Terminate a non-terminal task: cancellation is finalized into a real
+        // CANCELLED scheduler result, never a fabricated completion.
+        assertTrue(coordinator.terminateFirmware(target.id()));
+        assertFalse(coordinator.hasActiveSession(target.id()));
+        var state = coordinator.getSessionState(target.id());
+        assertTrue(state.isPresent());
+        assertEquals(FirmwareStartupStatus.TERMINATED, state.get().status());
+        assertTrue(state.get().result().isPresent());
+        assertEquals(VmExecutionStatus.CANCELLED, state.get().result().get().status());
+
+        // Subsequent ticks must not revive the session or overwrite the result.
+        for (int i = 0; i < 5; i++) {
+            coordinator.tickFirmware();
+        }
+        assertFalse(coordinator.hasActiveSession(target.id()));
+        var after = coordinator.getSessionState(target.id());
+        assertTrue(after.isPresent());
+        assertEquals(FirmwareStartupStatus.TERMINATED, after.get().status());
+        assertEquals(state.get().result(), after.get().result());
+    }
+
+    @Test
+    void terminationRacingTickNeverInvertsTerminalResult() throws Exception {
+        DesktopComputer full = fullComputer(UUID.nameUUIDFromBytes("computer-race".getBytes(StandardCharsets.UTF_8)));
+        FirmwareStorage storage = manager.open(full, owner);
+        PiosProvisioner.provisionIfNeeded(storage, full, owner);
+        FirmwareExecutionCoordinator coordinator = new FirmwareExecutionCoordinator(manager);
+
+        for (int attempt = 0; attempt < 25; attempt++) {
+            assertEquals(FirmwareStartupStatus.REGISTERED, coordinator.startFirmware(full, owner).status());
+
+            CountDownLatch go = new CountDownLatch(1);
+            AtomicReference<Throwable> error = new AtomicReference<>();
+            Thread ticker = new Thread(() -> {
+                try {
+                    go.await();
+                    coordinator.tickFirmware();
+                } catch (Throwable t) {
+                    error.set(t);
+                }
+            });
+            Thread terminator = new Thread(() -> {
+                try {
+                    go.await();
+                    coordinator.terminateFirmware(full.id());
+                } catch (Throwable t) {
+                    error.set(t);
+                }
+            });
+            ticker.start();
+            terminator.start();
+            go.countDown();
+            ticker.join();
+            terminator.join();
+            if (error.get() != null) {
+                throw new AssertionError("Race raised", error.get());
+            }
+
+            // Resolve any cancellation-pending session through normal ticks.
+            for (int i = 0; i < 10 && coordinator.hasActiveSession(full.id()); i++) {
+                coordinator.tickFirmware();
+            }
+            assertFalse(coordinator.hasActiveSession(full.id()));
+
+            var state = coordinator.getSessionState(full.id());
+            assertTrue(state.isPresent());
+            var s = state.get();
+            if (s.status() == FirmwareStartupStatus.READY) {
+                // Tick won: the task completed with the guest's actual success result.
+                assertTrue(s.result().isPresent());
+                assertEquals(VmExecutionStatus.COMPLETED, s.result().get().status());
+                assertEquals(0, ((IntValue) s.result().get().value().orElseThrow()).value());
+            } else if (s.status() == FirmwareStartupStatus.TERMINATED) {
+                // Termination won while non-terminal: a real CANCELLED result.
+                assertTrue(s.result().isPresent());
+                assertEquals(VmExecutionStatus.CANCELLED, s.result().get().status());
+            } else {
+                fail("Incoherent final state after race: " + s.status());
+            }
+
+            // A later termination is idempotent and cannot invert the outcome.
+            assertFalse(coordinator.terminateFirmware(full.id()));
+            assertEquals(s.status(), coordinator.getSessionState(full.id()).get().status());
+        }
+    }
+
+    @Test
+    void shutdownAfterCompletionPreservesReadyResult() {
+        DesktopComputer full = fullComputer(UUID.nameUUIDFromBytes("computer-shutdown-ready".getBytes(StandardCharsets.UTF_8)));
+        FirmwareStorage storage = manager.open(full, owner);
+        PiosProvisioner.provisionIfNeeded(storage, full, owner);
+
+        FirmwareExecutionCoordinator coordinator = new FirmwareExecutionCoordinator(manager);
+        assertEquals(FirmwareStartupStatus.REGISTERED, coordinator.startFirmware(full, owner).status());
+        coordinator.tickFirmware();
+        assertFalse(coordinator.hasActiveSession(full.id()));
+
+        var before = coordinator.getSessionState(full.id());
+        assertTrue(before.isPresent());
+        assertEquals(FirmwareStartupStatus.READY, before.get().status());
+
+        coordinator.shutdown();
+        var after = coordinator.getSessionState(full.id());
+        assertTrue(after.isPresent());
+        assertEquals(FirmwareStartupStatus.READY, after.get().status());
+        assertEquals(before.get().result(), after.get().result());
+    }
+
+    @Test
+    void shutdownWhileExecutingCancelsWithoutFabricatedResult() {
+        DesktopComputer target = computer(UUID.nameUUIDFromBytes("computer-shutdown-exec".getBytes(StandardCharsets.UTF_8)),
+                board(DesktopFixtureModels.MOTHERBOARD_ID,
+                        UUID.nameUUIDFromBytes("board-shutdown-exec".getBytes(StandardCharsets.UTF_8))));
+        FirmwareStorage storage = manager.open(target, owner);
+        storage.installPrimary(loopImage("shutdown-loop-primary", 50_000), target, owner);
+
+        FirmwareExecutionCoordinator coordinator = new FirmwareExecutionCoordinator(manager);
+        assertEquals(FirmwareStartupStatus.REGISTERED, coordinator.startFirmware(target, owner).status());
+        coordinator.tickFirmware();
+        assertTrue(coordinator.hasActiveSession(target.id()));
+
+        coordinator.shutdown();
+        assertFalse(coordinator.hasActiveSession(target.id()));
+        var state = coordinator.getSessionState(target.id());
+        assertTrue(state.isPresent());
+        // Cancellation is reported from a real CANCELLED scheduler result — never
+        // a fabricated COMPLETED/READY outcome.
+        assertEquals(FirmwareStartupStatus.TERMINATED, state.get().status());
+        assertNotEquals(FirmwareStartupStatus.READY, state.get().status());
+        assertTrue(state.get().result().isPresent());
+        assertEquals(VmExecutionStatus.CANCELLED, state.get().result().get().status());
+    }
+
+    @Test
+    void repeatedTerminationIsIdempotentAndPreservesFinalState() {
+        DesktopComputer target = computer(UUID.nameUUIDFromBytes("computer-term-repeat".getBytes(StandardCharsets.UTF_8)),
+                board(DesktopFixtureModels.MOTHERBOARD_ID,
+                        UUID.nameUUIDFromBytes("board-term-repeat".getBytes(StandardCharsets.UTF_8))));
+        FirmwareStorage storage = manager.open(target, owner);
+        storage.installPrimary(loopImage("term-repeat-primary", 50_000), target, owner);
+
+        FirmwareExecutionCoordinator coordinator = new FirmwareExecutionCoordinator(manager);
+        assertEquals(FirmwareStartupStatus.REGISTERED, coordinator.startFirmware(target, owner).status());
+
+        assertTrue(coordinator.terminateFirmware(target.id()));
+        var first = coordinator.getSessionState(target.id());
+        assertTrue(first.isPresent());
+        assertEquals(FirmwareStartupStatus.TERMINATED, first.get().status());
+
+        assertFalse(coordinator.terminateFirmware(target.id()));
+        assertFalse(coordinator.terminateFirmware(target.id()));
+        var after = coordinator.getSessionState(target.id());
+        assertTrue(after.isPresent());
+        assertEquals(FirmwareStartupStatus.TERMINATED, after.get().status());
+        assertEquals(first.get().result(), after.get().result());
+        assertEquals(first.get().instructionsExecuted(), after.get().instructionsExecuted());
+    }
+
+    @Test
+    void staleSessionCannotOverwriteNewerSessionsFinalState() {
+        // Session A: bounded loop returning success -> READY.
+        FirmwareStorage storage = manager.open(computer, owner);
+        storage.installPrimary(loopImage("stale-a-primary", 20_000, 0), computer, owner);
+        FirmwareExecutionCoordinator coordinator = new FirmwareExecutionCoordinator(manager);
+        assertEquals(FirmwareStartupStatus.REGISTERED, coordinator.startFirmware(computer, owner).status());
+        int ticks = 0;
+        while (coordinator.hasActiveSession(computer.id()) && ticks < 40) {
+            coordinator.tickFirmware();
+            ticks++;
+        }
+        var stateA = coordinator.getSessionState(computer.id());
+        assertTrue(stateA.isPresent());
+        assertEquals(FirmwareStartupStatus.READY, stateA.get().status());
+
+        // Session B: different firmware with a different outcome (guest error -> FAILED).
+        // Installing a new primary auto-selects it as the active image.
+        storage.installPrimary(loopImage("stale-b-primary", 1_000, 3), computer, owner);
+        assertEquals(FirmwareStartupStatus.REGISTERED, coordinator.startFirmware(computer, owner).status());
+
+        // B's registration supersedes A's stale final state.
+        var duringB = coordinator.getSessionState(computer.id());
+        assertTrue(duringB.isPresent());
+        assertEquals(FirmwareStartupStatus.REGISTERED, duringB.get().status());
+
+        coordinator.tickFirmware();
+        assertFalse(coordinator.hasActiveSession(computer.id()));
+        var stateB = coordinator.getSessionState(computer.id());
+        assertTrue(stateB.isPresent());
+        // B's own final state is published — never A's stale READY result.
+        assertEquals(FirmwareStartupStatus.FAILED, stateB.get().status());
+        assertTrue(stateB.get().result().isPresent());
+        assertEquals(3, ((IntValue) stateB.get().result().get().value().orElseThrow()).value());
+
+        assertFalse(coordinator.terminateFirmware(computer.id()));
+        assertEquals(FirmwareStartupStatus.FAILED,
+                coordinator.getSessionState(computer.id()).get().status());
+    }
+
     // ========== D. PLATFORM-NEUTRAL HARDWARE CONTEXT ==========
 
     @Test
@@ -775,14 +1073,18 @@ class FirmwareExecutionTest {
     }
 
     private FirmwareImage loopImage(String id, int iterations) {
+        return loopImage(id, iterations, 0);
+    }
+
+    private FirmwareImage loopImage(String id, int iterations, int returnCode) {
         String source = """
                 def firmware_main(platform_family, architecture, firmware_version,
                                   memory_bytes, cpu_cores, has_storage, has_power):
                     n = %d
                     while n > 0:
                         n = n - 1
-                    return 0
-                """.formatted(iterations);
+                    return %d
+                """.formatted(iterations, returnCode);
         SourceCompilationResult compiled = SourceCompiler.compile(source, id, VmExecutionProfile.defaults());
         assertTrue(compiled.success(), "Loop firmware compilation failed: " + compiled.diagnostics());
         return FirmwareImage.create(

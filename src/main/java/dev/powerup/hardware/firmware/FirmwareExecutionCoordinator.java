@@ -10,14 +10,15 @@ import dev.powerup.runtime.pbc.PbcDecodingResult;
 import dev.powerup.runtime.pbc.PbcModule;
 import dev.powerup.runtime.pbc.PbcVerificationProfile;
 import dev.powerup.runtime.scheduler.Scheduler;
-import dev.powerup.runtime.scheduler.SchedulerCycleResult;
 import dev.powerup.runtime.scheduler.TaskSnapshot;
 import dev.powerup.runtime.scheduler.TaskStatus;
+import dev.powerup.runtime.vm.VmDiagnostic;
 import dev.powerup.runtime.vm.VmExecutionProfile;
 import dev.powerup.runtime.vm.VmExecutionResult;
 import dev.powerup.runtime.vm.VmExecutionStatus;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -45,12 +46,32 @@ import java.util.concurrent.ConcurrentHashMap;
  *   <li>{@link #shutdown} cleans up all sessions on server shutdown</li>
  * </ul>
  *
- * <p>Each session owns a canonical {@link Scheduler} instance. Terminal sessions are
- * removed from the active registry and their final state is retained in a bounded
- * last-state registry so the host can inspect the final result after cleanup.
- * Scheduler task records are never force-removed while non-terminal: cancellation is
- * requested through {@link Scheduler#cancel(long)} and the per-session scheduler is
- * discarded with the session.
+ * <p><b>Synchronization strategy (lock ordering):</b> every lifecycle operation for
+ * a computer — session registration, tick advancement, termination, shutdown, state
+ * inspection, and final-state publication — holds exactly one lock: the per-computer
+ * monitor from {@link #computerLocks}. No operation ever acquires a second lock, so
+ * deadlock is impossible and unrelated computers never block each other. Scheduler
+ * and VM instructions run only while holding the session's own per-computer monitor,
+ * never a global lock. The placeholder reservation in {@link #startFirmware} is a
+ * single atomic {@link ConcurrentHashMap#putIfAbsent} and takes no lock.
+ *
+ * <p><b>Terminal-state preservation:</b> a task that has already reached a terminal
+ * Scheduler state keeps its actual result. Termination and shutdown never overwrite
+ * a completed or failed result with a fabricated status: they read the
+ * {@link TaskSnapshot} under the computer lock and, when the task is terminal,
+ * publish exactly its mapped state. When the task is non-terminal, cancellation is
+ * requested through {@link Scheduler#cancel(long)} and the normal scheduler path is
+ * driven so the VM observes it and reaches a real terminal state; if cancellation is
+ * still not observed within a bounded number of cycles, the session remains active
+ * as cancellation-pending and the next tick finalizes it — no terminal result is
+ * invented. Each session owns a canonical {@link Scheduler} instance, which is
+ * discarded with the session; non-terminal task records are never force-removed.
+ *
+ * <p>Terminal sessions are removed from the active registry and their final state is
+ * retained in a bounded last-state registry (one entry per computer) so the host can
+ * inspect the final result after cleanup. Because removal from the active registry
+ * and publication of the final state happen inside the same per-computer lock, a
+ * stale session operation can never overwrite a newer session's final state.
  *
  * <p>The host remains the root of trust. Guest assertions are never authoritative.
  */
@@ -59,13 +80,27 @@ public final class FirmwareExecutionCoordinator {
     private static final int GUEST_STATUS_READY = 0;
     /** Guest PIOS status code: firmware incompatible with the hardware. */
     private static final int GUEST_STATUS_INCOMPATIBLE = 1;
+    /** Bound on cancellation-finalization cycles inside terminate/shutdown. */
+    private static final int MAX_CANCELLATION_FINALIZE_CYCLES = 4;
+    /** Per-cycle instruction bound, matching the firmware per-tick budget. */
+    private static final long TICK_INSTRUCTION_BUDGET = 100_000;
 
     private final FirmwareStorageManager storageManager;
     private final ConcurrentHashMap<UUID, FirmwareSession> activeSessions = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<UUID, FirmwareSessionState> finalStates = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<UUID, Object> computerLocks = new ConcurrentHashMap<>();
 
     public FirmwareExecutionCoordinator(FirmwareStorageManager storageManager) {
         this.storageManager = Objects.requireNonNull(storageManager, "storageManager");
+    }
+
+    /**
+     * Returns the single monitor guarding every lifecycle operation for a computer.
+     * Entries are retained for the coordinator's lifetime; the count is bounded by
+     * the number of computers that ever ran firmware.
+     */
+    private Object lockFor(UUID computerId) {
+        return computerLocks.computeIfAbsent(computerId, k -> new Object());
     }
 
     /**
@@ -85,7 +120,7 @@ public final class FirmwareExecutionCoordinator {
 
         UUID computerId = computer.id();
 
-        // Atomic duplicate check — reserve the session slot
+        // Atomic duplicate check — reserve the session slot (no lock needed)
         FirmwareSession placeholder = new FirmwareSession(computerId, null, -1, null);
         if (activeSessions.putIfAbsent(computerId, placeholder) != null) {
             return FirmwareStartupResult.failure(
@@ -209,20 +244,22 @@ public final class FirmwareExecutionCoordinator {
             long taskId = registered.taskId();
             FirmwareSession session = new FirmwareSession(computerId, scheduler, taskId, profile);
 
-            // Atomically replace placeholder with the real session
-            if (!activeSessions.replace(computerId, placeholder, session)) {
-                // A concurrent termination removed the placeholder — cancel the
-                // freshly registered task; the per-session scheduler is discarded.
-                scheduler.cancel(taskId);
-                return FirmwareStartupResult.failure(
-                        FirmwareStartupStatus.TERMINATED,
-                        "SESSION_SUPERSEDED",
-                        "The session was terminated during startup",
-                        List.of()
-                );
+            // Registration and stale-final-state clearing are atomic with respect to
+            // tick/termination/inspection for this computer.
+            synchronized (lockFor(computerId)) {
+                if (!activeSessions.replace(computerId, placeholder, session)) {
+                    // A concurrent termination removed the placeholder — cancel the
+                    // freshly registered task; the per-session scheduler is discarded.
+                    scheduler.cancel(taskId);
+                    return FirmwareStartupResult.failure(
+                            FirmwareStartupStatus.TERMINATED,
+                            "SESSION_SUPERSEDED",
+                            "The session was terminated during startup",
+                            List.of()
+                    );
+                }
+                finalStates.remove(computerId);
             }
-
-            finalStates.remove(computerId);
             return FirmwareStartupResult.registered(0, 0);
         } catch (FirmwareException e) {
             activeSessions.remove(computerId, placeholder);
@@ -260,41 +297,44 @@ public final class FirmwareExecutionCoordinator {
     }
 
     /**
-     * Advances a single firmware session by one bounded scheduler cycle.
-     * Synchronized on the session so termination and tick advancement cannot
-     * interleave scheduler operations on the same session.
+     * Advances a single firmware session by one bounded scheduler cycle while
+     * holding the computer monitor. The session is re-validated after locking so
+     * a tick that captured a stale session reference cannot advance or publish
+     * for a session that has already been terminated or superseded.
      */
     private void tickSession(FirmwareSession session) {
-        synchronized (session) {
-            Scheduler scheduler = session.scheduler;
+        synchronized (lockFor(session.computerId)) {
+            if (activeSessions.get(session.computerId) != session || session.scheduler == null) {
+                return;
+            }
             try {
-                TaskSnapshot snapshot = scheduler.task(session.taskId);
+                TaskSnapshot snapshot = session.scheduler.task(session.taskId);
                 if (isTerminal(snapshot.status())) {
-                    completeSession(session, snapshot);
+                    completeSessionLocked(session, snapshot);
                     return;
                 }
 
                 VmExecutionProfile vmProfile = session.profile.toVmExecutionProfile();
-                scheduler.advanceCycle(Math.min(vmProfile.maxInstructionsPerTask(), 100_000));
+                session.scheduler.advanceCycle(
+                        Math.min(vmProfile.maxInstructionsPerTask(), TICK_INSTRUCTION_BUDGET));
 
-                TaskSnapshot afterSnapshot = scheduler.task(session.taskId);
+                TaskSnapshot afterSnapshot = session.scheduler.task(session.taskId);
                 if (isTerminal(afterSnapshot.status())) {
-                    completeSession(session, afterSnapshot);
+                    completeSessionLocked(session, afterSnapshot);
                 }
             } catch (RuntimeException e) {
-                activeSessions.remove(session.computerId, session);
-                finalStates.put(session.computerId, new FirmwareSessionState(
-                        session.computerId, FirmwareStartupStatus.FAILED, Optional.empty(), 0));
+                failSessionLocked(session, e);
             }
         }
     }
 
     /**
-     * Removes a terminal session from the active registry and records its
-     * final state. The value-specific remove guarantees cleanup cannot remove
-     * a newer session registered for the same computer.
+     * Removes a terminal session from the active registry and publishes its final
+     * state. Must be called while holding the computer monitor, so the removal and
+     * the publication are atomic with respect to every other operation for this
+     * computer and a stale session cannot overwrite a newer session's final state.
      */
-    private void completeSession(FirmwareSession session, TaskSnapshot snapshot) {
+    private void completeSessionLocked(FirmwareSession session, TaskSnapshot snapshot) {
         activeSessions.remove(session.computerId, session);
         finalStates.put(session.computerId, new FirmwareSessionState(
                 session.computerId, mapTerminalStatus(snapshot),
@@ -302,34 +342,82 @@ public final class FirmwareExecutionCoordinator {
     }
 
     /**
+     * Removes a session whose scheduler operation failed and publishes a FAILED
+     * final state carrying the failure diagnostic. Must be called while holding
+     * the computer monitor.
+     */
+    private void failSessionLocked(FirmwareSession session, RuntimeException e) {
+        activeSessions.remove(session.computerId, session);
+        VmDiagnostic diagnostic = new VmDiagnostic("INTERNAL_ERROR",
+                "Firmware session failed: " + e.getClass().getSimpleName() + ": " + e.getMessage(), -1, -1);
+        finalStates.put(session.computerId, new FirmwareSessionState(
+                session.computerId, FirmwareStartupStatus.FAILED,
+                Optional.of(VmExecutionResult.failure(VmExecutionStatus.FAILED, diagnostic, Map.of())),
+                0));
+    }
+
+    /**
      * Terminates an active firmware session for a computer.
      *
-     * <p>Works after {@link #startFirmware} has returned. Repeated termination
-     * is safe and deterministic. Cancellation is requested through the canonical
-     * scheduler; the per-session scheduler is discarded with the session.
+     * <p>Works after {@link #startFirmware} has returned. If the task has already
+     * reached a terminal state, its actual result is preserved and published — a
+     * termination request never overwrites a completed or failed result. Otherwise
+     * cancellation is requested and the normal scheduler path finalizes it into a
+     * real terminal state. Repeated termination is safe and deterministic.
      *
-     * @return true if a session was terminated, false if none was active
+     * @return true if a session existed and was resolved, false if none was active
      */
     public boolean terminateFirmware(UUID computerId) {
-        FirmwareSession session = activeSessions.remove(computerId);
-        if (session == null) {
-            return false;
+        synchronized (lockFor(computerId)) {
+            FirmwareSession session = activeSessions.get(computerId);
+            if (session == null) {
+                return false;
+            }
+            finalizeSessionLocked(session);
+            return true;
         }
-        long instructions = 0;
-        Optional<VmExecutionResult> result = Optional.empty();
-        if (session.scheduler != null) {
-            synchronized (session) {
-                TaskSnapshot snapshot = session.scheduler.task(session.taskId);
-                instructions = snapshot.instructionsExecuted();
-                result = snapshot.result();
+    }
+
+    /**
+     * Resolves one session while holding the computer monitor, applying the
+     * terminal-state preservation rules shared by termination and shutdown:
+     * <ul>
+     *   <li>A VALIDATING placeholder never registered a task; it is removed and
+     *       recorded as TERMINATED.</li>
+     *   <li>An already-terminal task keeps and publishes its ACTUAL mapped state.</li>
+     *   <li>A non-terminal task is cancelled through the canonical scheduler and the
+     *       normal cycle path is driven so the VM observes the cancellation and
+     *       reaches a real terminal state. If it is still non-terminal after a
+     *       bounded number of cycles, the session stays active as
+     *       cancellation-pending and the next tick finalizes it — no terminal
+     *       result is invented.</li>
+     * </ul>
+     */
+    private void finalizeSessionLocked(FirmwareSession session) {
+        if (session.scheduler == null) {
+            activeSessions.remove(session.computerId, session);
+            finalStates.put(session.computerId, new FirmwareSessionState(
+                    session.computerId, FirmwareStartupStatus.TERMINATED, Optional.empty(), 0));
+            return;
+        }
+        try {
+            TaskSnapshot snapshot = session.scheduler.task(session.taskId);
+            if (!isTerminal(snapshot.status())) {
+                session.scheduler.cancel(session.taskId);
+                for (int i = 0; i < MAX_CANCELLATION_FINALIZE_CYCLES && !isTerminal(snapshot.status()); i++) {
+                    session.scheduler.advanceCycle(TICK_INSTRUCTION_BUDGET);
+                    snapshot = session.scheduler.task(session.taskId);
+                }
                 if (!isTerminal(snapshot.status())) {
-                    session.scheduler.cancel(session.taskId);
+                    // Cancellation is still pending; the next tickFirmware() call
+                    // finalizes the session through the normal lifecycle path.
+                    return;
                 }
             }
+            completeSessionLocked(session, snapshot);
+        } catch (RuntimeException e) {
+            failSessionLocked(session, e);
         }
-        finalStates.put(computerId, new FirmwareSessionState(
-                computerId, FirmwareStartupStatus.TERMINATED, result, instructions));
-        return true;
     }
 
     /**
@@ -346,47 +434,46 @@ public final class FirmwareExecutionCoordinator {
      * @return The session state, or empty if no session was ever active
      */
     public Optional<FirmwareSessionState> getSessionState(UUID computerId) {
-        FirmwareSession session = activeSessions.get(computerId);
-        if (session == null) {
-            return Optional.ofNullable(finalStates.get(computerId));
+        synchronized (lockFor(computerId)) {
+            FirmwareSession session = activeSessions.get(computerId);
+            if (session == null) {
+                return Optional.ofNullable(finalStates.get(computerId));
+            }
+            if (session.scheduler == null) {
+                return Optional.of(new FirmwareSessionState(computerId,
+                        FirmwareStartupStatus.VALIDATING, Optional.empty(), 0));
+            }
+            final TaskSnapshot snapshot = session.scheduler.task(session.taskId);
+            final FirmwareStartupStatus status;
+            if (isTerminal(snapshot.status())) {
+                status = mapTerminalStatus(snapshot);
+            } else if (snapshot.instructionsExecuted() == 0) {
+                status = FirmwareStartupStatus.REGISTERED;
+            } else {
+                status = FirmwareStartupStatus.EXECUTING;
+            }
+            return Optional.of(new FirmwareSessionState(computerId, status,
+                    snapshot.result(), snapshot.instructionsExecuted()));
         }
-        if (session.scheduler == null) {
-            return Optional.of(new FirmwareSessionState(computerId,
-                    FirmwareStartupStatus.VALIDATING, Optional.empty(), 0));
-        }
-        final TaskSnapshot snapshot;
-        synchronized (session) {
-            snapshot = session.scheduler.task(session.taskId);
-        }
-        final FirmwareStartupStatus status;
-        if (isTerminal(snapshot.status())) {
-            status = mapTerminalStatus(snapshot);
-        } else if (snapshot.instructionsExecuted() == 0) {
-            status = FirmwareStartupStatus.REGISTERED;
-        } else {
-            status = FirmwareStartupStatus.EXECUTING;
-        }
-        return Optional.of(new FirmwareSessionState(computerId, status,
-                snapshot.result(), snapshot.instructionsExecuted()));
     }
 
     /**
      * Shuts down all active firmware sessions.
      *
-     * <p>Called on server stopping/stopped events. Cancellation is requested
-     * for every active task and the session registry is cleared.
+     * <p>Called on server stopping/stopped events. Each session is resolved with
+     * the same terminal-state preservation rules as termination: already-terminal
+     * results are preserved, active tasks are cancelled and finalized through the
+     * normal scheduler path.
      */
     public void shutdown() {
-        for (FirmwareSession session : activeSessions.values()) {
-            if (session.scheduler == null) continue;
-            synchronized (session) {
-                TaskSnapshot snapshot = session.scheduler.task(session.taskId);
-                if (!isTerminal(snapshot.status())) {
-                    session.scheduler.cancel(session.taskId);
+        for (UUID computerId : List.copyOf(activeSessions.keySet())) {
+            synchronized (lockFor(computerId)) {
+                FirmwareSession session = activeSessions.get(computerId);
+                if (session != null) {
+                    finalizeSessionLocked(session);
                 }
             }
         }
-        activeSessions.clear();
     }
 
     private boolean isTerminal(TaskStatus status) {
@@ -475,8 +562,8 @@ public final class FirmwareExecutionCoordinator {
 
     /**
      * Internal session handle. The scheduler is null for the VALIDATING
-     * placeholder. Scheduler operations on a session are synchronized on
-     * the session instance.
+     * placeholder. All scheduler operations on a session happen while holding
+     * the owning computer's monitor.
      */
     private static final class FirmwareSession {
         private final UUID computerId;
