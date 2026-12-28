@@ -249,10 +249,21 @@ Everything else in this document remains proposed.
 - `BootHandoff` — typed handoff contract (selected entry id, OS identity/version, volume binding, loader
   and kernel entry-point identities, catalog generation, hardware fingerprint, verified content identity)
   with host revalidation. OS-3 validates the handoff but does not implement the OS loader or kernel.
-- `BootStateMachine` / `BootState` — the OS-3 portion of the frozen state machine: `POWER_OFF`,
-  `FIRMWARE_LOAD`, `POST`, `BOOT_DEVICE_SCAN`, `BOOTLOADER`, `OS_LOADER`, `RECOVERY`, `FAULT`, with
-  bounded automatic retries (`BootSelectionPolicy`, default 3 attempts). `KERNEL_INIT`, `SERVICES`, and
-  `USER_ENV` are later milestones. The OS-2 firmware runner remains the firmware execution authority.
+  OS-4 adds a strong revalidation overload `revalidate(catalog, hardware, currentBinding, contentSource)`
+  that re-reads the selected executable content through the host-provided content source, recomputes and
+  verifies the SHA-256 content hash against both the handoff and the current catalog entry, decodes and
+  verifies the PBC again with the canonical verifier, verifies the requested loader entry-point identity,
+  and compares the current authoritative volume binding — rejecting stale generations, changed content,
+  changed bindings, missing content, corrupt PBC, invalid entry points, and changed hardware fingerprints
+  with bounded diagnostics. The legacy two-argument `revalidate` remains for OS-3 compatibility.
+- `BootStateMachine` / `BootState` — the implemented portion of the frozen state machine: `POWER_OFF`,
+  `FIRMWARE_LOAD`, `POST`, `BOOT_DEVICE_SCAN`, `BOOTLOADER`, `OS_LOADER`, `KERNEL_INIT` (OS-4),
+  `RECOVERY`, `FAULT`, with bounded automatic retries (`BootSelectionPolicy`, default 3 attempts).
+  `KERNEL_INIT` is entered from `OS_LOADER` only after strong handoff revalidation and kernel image
+  verification; `kernelReady` records kernel initialization success while the machine remains in
+  `KERNEL_INIT` (OS-4 does not claim OS readiness); `kernelFailed` enters `RECOVERY`/`FAULT` with bounded
+  retries. `SERVICES` and `USER_ENV` are later milestones. The OS-2 firmware runner remains the firmware
+  execution authority.
 
 ### 8.5 M26 compatibility
 
@@ -267,7 +278,19 @@ Everything else in this document remains proposed.
   it in production. Without resolvable content, entries are explicitly invalid (`MISSING_OS_IMAGE`).
 - Recovery firmware execution and emergency reflash are not implemented; OS-1 recovery firmware remains
   write-once and untouched.
-- No OS loader, kernel, drivers, services, user environment, GUI, or networking is implemented.
+- No OS loader execution, drivers, services, user environment, GUI, or networking is implemented.
+
+### 8.7 OS-4 kernel handoff (implemented)
+
+- `KernelCoordinator.start` accepts the OS-3 handoff only after the strong revalidation in §8.4 passes,
+  verifies the kernel image identity (SHA-256 of the PBC bytes must equal the declared content hash and
+  the expected hash), decodes and verifies the kernel PBC with the canonical verifier, and checks the
+  `kernel_main` entry point before canonical scheduler registration. Any failure prevents kernel task
+  registration (`HANDOFF_REVALIDATION_FAILED`, `KERNEL_IMAGE_INTEGRITY`, `KERNEL_PBC_INVALID`,
+  `KERNEL_ENTRY_POINT_INVALID`).
+- Kernel startup reaches `KERNEL_INIT`, never a false OS-ready state. Kernel panic/failure preserves
+  stable diagnostics and produces an explicit recovery/fault outcome. See [kernel.md](kernel.md) §OS-4
+  for the ABI, process model, profile, and persistence contracts.
 
 ## 9. Required future tests
 

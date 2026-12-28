@@ -1,9 +1,10 @@
 # OS ecosystem implementation roadmap
 
-> **Status: OS-1 storage, OS-2 restricted firmware execution, and OS-3 boot catalog and guest bootloader
-> implemented (with documented limitations).** This is an OS architecture roadmap, not a new language
-> roadmap stage and not authorization to implement. OS-4 and later milestones have not started. Stage 8
-> remains the last completed Ultimate Computer System stage; no Stage 9 is created.
+> **Status: OS-1 storage, OS-2 restricted firmware execution, OS-3 boot catalog and guest bootloader,
+> and OS-4 kernel ABI and process model implemented (with documented limitations).** This is an OS
+> architecture roadmap, not a new language roadmap stage and not authorization to implement. OS-5 and
+> later milestones have not started. Stage 8 remains the last completed Ultimate Computer System stage;
+> no Stage 9 is created.
 
 ## 1. Dependency order
 
@@ -16,7 +17,7 @@ start only after its prerequisite contracts and tests are accepted.
 | OS-1: Firmware region and recovery records | OS-0; hardware/platform metadata review | Dedicated motherboard-bound firmware backend, image codec, primary/custom/recovery slots | Strict codecs, quotas, atomic active descriptor, corruption tests and independent recovery fixture pass | **COMPLETE WITH LIMITATIONS** (storage only; recovery write-once) |
 | OS-2: Restricted firmware runner | OS-1; canonical runtime/profile review | Firmware execution profile and host bootstrap for PIOS/custom PBC | Real source-to-VM firmware tests; default-deny API; no second VM/scheduler; stale profile rejection | **COMPLETE** |
 | OS-3: Boot catalog and bootloader | OS-2; volume/catalog design | Boot catalog, multi-entry selection, loader handoff and recovery states | Default/priority/manual/timeout/recovery selection, invalid catalog/image tests and M26 regression pass | **COMPLETE WITH LIMITATIONS** (catalog, guest bootloader, handoff, OS-3 state machine; OS loader/kernel and OS-5 volumes deferred) |
-| OS-4: Kernel ABI and process model | OS-3; scheduler/process contract review | Power Up! kernel contract, process identities, memory/syscall bridge | Real kernel source executes on canonical VM; process/memory/GC/isolation tests pass; no live-object persistence | READY (ADR-G) |
+| OS-4: Kernel ABI and process model | OS-3; scheduler/process contract review | Power Up! kernel contract, process identities, memory/syscall bridge | Real kernel source executes on canonical VM; process/memory/GC/isolation tests pass; no live-object persistence | **COMPLETE WITH LIMITATIONS** (guest kernel, Kernel ABI v1, canonical process model, restricted profile, KPR1 persistence, KERNEL_INIT; suspend/resume, per-process hard memory accounting, OS loader execution deferred) |
 | OS-5: Volumes and release packages | OS-1, OS-3; package-format decision | Volume catalog/routing, versioned OS release manifest, transactional installation | Multi-volume/multi-OS tests, interrupted install/update recovery, package compatibility and quota tests pass | READY (ADR-F) |
 | OS-6: Driver system | OS-4, OS-5; binding/capability decision | Standard/custom/advanced driver manifests, lifecycle, discovery and quarantine | Lifecycle atomicity, custom capability binding, malicious driver, dependency and failure-isolation tests pass | **BLOCKED** (ADR-H binding extension) |
 | OS-7: Default headless reference OS | OS-4, OS-5, OS-6 | Power Up! kernel, process/memory/filesystem/device/service/security managers, shell and package services | Default OS is guest Power Up! code; headless boot and service tests pass; no Java-only guest OS | BLOCKED (needs OS-6) |

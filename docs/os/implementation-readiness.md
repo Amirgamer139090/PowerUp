@@ -1,11 +1,14 @@
 # OS Implementation Readiness
 
-> **Status: OS-0 contract freeze with OS-1 storage, OS-2 execution, and OS-3 boot catalog/guest bootloader
-> implementation status.** This document assesses readiness for each roadmap milestone based on the frozen
-> ADRs in [decisions.md](decisions.md) and the authoritative contracts in [contracts.md](contracts.md).
-> It does not authorize implementation. OS-1 implements storage; OS-2 implements restricted firmware
-> execution; OS-3 implements the boot catalog, real guest bootloader, selection policy, validated handoff,
-> and the OS-3 portion of the boot state machine (with documented limitations).
+> **Status: OS-0 contract freeze with OS-1 storage, OS-2 execution, OS-3 boot catalog/guest bootloader,
+> and OS-4 kernel ABI/process model implementation status.** This document assesses readiness for each
+> roadmap milestone based on the frozen ADRs in [decisions.md](decisions.md) and the authoritative
+> contracts in [contracts.md](contracts.md). It does not authorize implementation. OS-1 implements
+> storage; OS-2 implements restricted firmware execution; OS-3 implements the boot catalog, real guest
+> bootloader, selection policy, validated handoff, and the OS-3 boot state machine; OS-4 implements the
+> real guest kernel, Kernel ABI v1, canonical process model, restricted execution profile, KPR1 metadata
+> persistence, strong handoff revalidation, and the KERNEL_INIT boot state (all with documented
+> limitations).
 
 ## 1. Readiness summary
 
@@ -15,7 +18,7 @@
 | OS-1: Firmware region and recovery records | OS-0 | ADR-B ACCEPTED | **COMPLETE WITH LIMITATIONS** (storage only) | Firmware execution and recovery execution remain deferred |
 | OS-2: Restricted firmware runner | OS-1 | ADR-C ACCEPTED | **COMPLETE** | Recovery execution remains deferred |
 | OS-3: Boot catalog and bootloader | OS-2 | ADR-E, ADR-F ACCEPTED | **COMPLETE WITH LIMITATIONS** (OS loader/kernel and OS-5 volumes deferred) | OS loader content routing (OS-5) for production content sources |
-| OS-4: Kernel ABI and process model | OS-3 | ADR-G ACCEPTED | **READY** | None (priority scheduling deferred, not blocking) |
+| OS-4: Kernel ABI and process model | OS-3 | ADR-G ACCEPTED | **COMPLETE WITH LIMITATIONS** (guest kernel, Kernel ABI v1, process model, restricted profile, KPR1 persistence, KERNEL_INIT; suspend/resume, per-process hard memory accounting, and OS loader execution deferred) | OS loader content routing (OS-5) for production content sources |
 | OS-5: Volumes and release packages | OS-1, OS-3 | ADR-F ACCEPTED | **READY** | Package manifest extension design (future) |
 | OS-6: Driver system | OS-4, OS-5 | ADR-H **DEFERRED** | **BLOCKED** | Versioned host-authorized device binding extension design |
 | OS-7: Default headless reference OS | OS-4, OS-5, OS-6 | ADR-G, ADR-I, ADR-J ACCEPTED | **BLOCKED** | OS-6 completion (driver system) |
@@ -32,7 +35,7 @@
 | ADR-D | Two-level independent recovery (recovery firmware + emergency reflash) | OS-1/OS-2 include recovery records and paths |
 | ADR-E | Boot state machine mapped to existing lifecycle states; M26 preserved | **OS-3 implemented:** boot catalog, guest bootloader selection, validated handoff, OS-3 state machine, M26 coexistence adapter |
 | ADR-F | Logical volume catalog over existing `StorageBackend`; package manifest extension | OS-3 uses generation-checked catalog persistence over the existing backend; OS-5 can implement full volumes without a new storage engine |
-| ADR-G | Process ID = scheduler task ID; round-robin; no priority preemption | OS-4 can implement process model on existing scheduler |
+| ADR-G | Process ID = scheduler task ID; round-robin; no priority preemption | **OS-4 implemented:** `ProcessId` equals the canonical scheduler task ID; atomic creation; terminal-preserving reconciliation; suspend/resume explicitly unsupported; round-robin only |
 | ADR-I | Host capabilities > OS permissions > principal assertions; deny-by-default | OS-4/OS-7 security model is frozen |
 | ADR-J | Six-state lazy loading model; Stage 8 RAM accounting authoritative | OS-4/OS-5 memory model is frozen |
 | ADR-K | Platform capability profiles evaluated against existing metadata | OS-8 compatibility evaluation is frozen |
@@ -69,7 +72,7 @@ OS-0 (this mission) — COMPLETE
   └── OS-1: Firmware region and recovery records — COMPLETE WITH LIMITATIONS (storage only)
         └── OS-2: Restricted firmware runner — COMPLETE
               └── OS-3: Boot catalog and bootloader — COMPLETE WITH LIMITATIONS (ADR-E, ADR-F)
-                    └── OS-4: Kernel ABI and process model — READY (ADR-G)
+                    └── OS-4: Kernel ABI and process model — COMPLETE WITH LIMITATIONS (ADR-G)
                           ├── OS-5: Volumes and release packages — READY (ADR-F)
                           │     └── OS-6: Driver system — BLOCKED (ADR-H binding extension)
                           │           └── OS-7: Default headless reference OS — BLOCKED (needs OS-6)
@@ -102,5 +105,12 @@ deferred but non-blocking because priorities are advisory-only in the frozen des
 OS-3 is implemented with documented limitations: the boot catalog domain/codec, generation-checked
 persistence, the real Power Up! guest bootloader with deterministic selection policy, the restricted
 execution profile, the validated handoff contract, and the OS-3 boot state machine are in place. The OS
-loader, kernel, full OS-5 volume routing, and recovery firmware execution remain deferred. This document
-authorizes nothing.
+loader, full OS-5 volume routing, and recovery firmware execution remain deferred.
+
+OS-4 is implemented with documented limitations: the real Power Up! guest kernel (`kernel.pu`), the
+versioned Kernel ABI v1, the canonical-scheduler process model (`ProcessId` = scheduler task ID), the
+restricted default-deny kernel profile, strong OS-3 handoff revalidation, generation-checked KPR1
+metadata persistence, and the KERNEL_INIT boot state are in place. Suspend/resume, independent per-process
+hard memory accounting, OS loader execution, services, drivers, IPC, shell, GUI, and priority scheduling
+remain deferred. OS-5 (Volumes and release packages) and OS-6 (Driver system) have not started. This
+document authorizes nothing.

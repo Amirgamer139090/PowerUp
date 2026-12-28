@@ -260,6 +260,13 @@ No live VM serialization.
 **Persistence:** only stable process metadata (IDs, states, program references). Live frames, stacks,
 open handles are never persisted.
 
+**OS-4 implementation note:** C-07 is implemented with documented limitations in
+`dev.powerup.runtime.computer.kernel` (see [kernel.md](kernel.md) §OS-4): `ProcessId` equals the
+canonical scheduler task ID; atomic creation; terminal-state-preserving reconciliation; suspend/resume
+explicitly unsupported; a fixed versioned Kernel ABI v1 (`powerup.kernel.abi`); a default-deny
+`SYSTEM`/`TIME` kernel profile; and generation-checked `KPR1` metadata persistence over the existing
+`StorageBackend`. Memory enforcement remains computer-level via the shared canonical accounting.
+
 ---
 
 ## C-08: Driver contract

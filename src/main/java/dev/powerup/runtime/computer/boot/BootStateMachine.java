@@ -4,10 +4,11 @@ import java.util.Objects;
 import java.util.Optional;
 
 /**
- * Host-owned boot state machine for the OS-3 portion of the boot chain. The host
- * owns power state and enforces lifecycle transitions; boot-entry selection is
- * performed by the guest bootloader through {@link BootCoordinator}. Automatic
- * retries are bounded by {@link BootSelectionPolicy#maxBootAttempts()}.
+ * Host-owned boot state machine for the implemented portion of the boot chain
+ * (through OS-4 KERNEL_INIT). The host owns power state and enforces lifecycle
+ * transitions; boot-entry selection is performed by the guest bootloader through
+ * {@link BootCoordinator}. Automatic retries are bounded by
+ * {@link BootSelectionPolicy#maxBootAttempts()}.
  */
 public final class BootStateMachine {
     private final BootSelectionPolicy policy;
@@ -66,6 +67,34 @@ public final class BootStateMachine {
         require(BootState.BOOTLOADER, "BOOTLOADER_NOT_ACTIVE");
         Objects.requireNonNull(handoff, "handoff");
         transition(BootState.OS_LOADER, "OS_LOADER", "Bootloader selected entry " + handoff.entryId());
+    }
+
+    /** Records kernel startup after strong handoff revalidation; transitions to KERNEL_INIT. */
+    public void kernelStarted() {
+        require(BootState.OS_LOADER, "OS_LOADER_NOT_ACTIVE");
+        transition(BootState.KERNEL_INIT, "KERNEL_INIT", "Kernel initialization started");
+    }
+
+    /**
+     * Records a validated kernel-ready result. The machine remains in KERNEL_INIT:
+     * OS-4 does not claim OS readiness and does not implement services or the
+     * user environment.
+     */
+    public void kernelReady(String message) {
+        require(BootState.KERNEL_INIT, "KERNEL_INIT_NOT_ACTIVE");
+        lastDiagnostic = BootFailureDiagnostic.of("KERNEL_READY", message);
+    }
+
+    /** Records kernel panic/failure; enters RECOVERY when a recovery path exists, else FAULT. */
+    public void kernelFailed(String code, String message, boolean recoveryAvailable) {
+        BootFailureDiagnostic diagnostic = BootFailureDiagnostic.of(code, message);
+        lastDiagnostic = diagnostic;
+        if (recoveryAvailable && attempts < policy.maxBootAttempts()) {
+            attempts++;
+            transition(BootState.RECOVERY, code, message);
+        } else {
+            transition(BootState.FAULT, code, message);
+        }
     }
 
     /** Records a boot failure; enters RECOVERY when a recovery path exists, else FAULT. */

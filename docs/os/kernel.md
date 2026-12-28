@@ -1,11 +1,66 @@
 # Kernel architecture, processes, memory, and system calls
 
-> **Status: proposed.** A Power Up! kernel, OS process manager, kernel syscall API, OS permissions,
-> IPC, and kernel-level power/service management are not implemented. The canonical VM, scheduler,
-> memory accounting, runtime lifecycle, storage, and hardware profile are existing foundations.
+> **Status: OS-4 foundation implemented with documented limitations.** A real Power Up! guest kernel,
+> a minimal versioned host-mediated Kernel ABI, a canonical-scheduler process model, and generation-checked
+> kernel metadata persistence are implemented (see §OS-4 below). Kernel syscall API beyond the fixed ABI
+> operation set, OS permissions, IPC service, service management, and kernel-level power/service management
+> are not implemented. The canonical VM, scheduler, memory accounting, runtime lifecycle, storage, and
+> hardware profile are existing foundations.
 >
 > **Authoritative contracts:** ADR-G (kernel/processes/scheduler), ADR-I (permissions),
 > ADR-J (lazy loading/memory) in [decisions.md](decisions.md); contract C-07 in [contracts.md](contracts.md).
+
+## OS-4 implemented foundation (current)
+
+Implemented in `dev.powerup.runtime.computer.kernel` with tests in
+`src/test/java/dev/powerup/runtime/computer/kernel/KernelExecutionTest.java`:
+
+- **Real guest kernel** — `src/main/resources/dev/powerup/os/kernel/kernel.pu`, compiled through the
+  canonical `SourceCompiler` pipeline by `KernelProvisioner` into an integrity-checked `KernelImage`
+  (SHA-256 content identity, canonical PBC decode + verification, `kernel_main` entry-point check).
+  The guest validates its startup context (ABI version, hardware fingerprint match, owner identity),
+  reports `ready`/`panic` through the host bridge, and runs a bounded request/event loop: when no
+  request is queued, `next_request` performs a canonical scheduler logical wait (`Scheduler.waitFor`),
+  so the kernel never monopolizes a tick.
+- **Kernel ABI v1** (`KernelAbi`, ABI id `powerup.kernel.abi`) — ten fixed host-authorized operations
+  under the `powerup.kernel` bridge module: `next_request`, `respond`, `spawn`, `state`, `cancel`,
+  `memory_usage`, `memory_collect`, `ready`, `panic`, `diagnostics`. Every call validates ABI version,
+  argument shape, and bounds; unknown operations/versions are rejected with stable error codes.
+  Business rejections (unknown process, spawn denial) are returned as negative ABI error codes so the
+  guest can apply policy without a guest exception. The ABI never grants capabilities and never touches
+  the device binding registry (ADR-H remains deferred).
+- **Restricted profile** (`KernelExecutionProfile`) — immutable, default-deny, canonical constructor
+  enforces the `SYSTEM`/`TIME`-only allowlist and hard bounds (memory ≤ 64 MiB, tasks ≤ 64,
+  instructions/tick ≤ 100,000, total ≤ 10,000,000; computer RAM cap 268,435,456 bytes). No capability
+  inheritance from firmware/bootloader; no self-grant path exists.
+- **Process model** (`ProcessManager`, `ProcessId`, `ProcessRecord`, `ProcessState`) — `ProcessId` is
+  exactly the canonical scheduler task ID of the process root (allocated only by the `Scheduler`).
+  Creation is atomic: module/entry-point/PBC/profile/budget/ownership validation precedes canonical
+  registration; the record is published only on success. Lifecycle `CREATED`/`STARTING`/`RUNNABLE`/
+  `TERMINATING`/`TERMINATED`/`FAILED` maps to canonical task states; reconciliation preserves terminal
+  results and releases terminal task records. **Suspend/resume is explicitly unsupported** in OS-4
+  (no safe canonical resume contract); `SUSPENDED` is representable but never simulated.
+  Process tasks run in the same scheduler with a default-deny bridge (no host operations).
+- **Host coordination** (`KernelCoordinator`) — strong OS-3 handoff revalidation before kernel start
+  (current catalog, authoritative binding, hardware fingerprint, content re-read with hash recompute,
+  canonical PBC decode/verify, entry-point identity), kernel image integrity verification, bounded
+  request queue (≤ 32) and response log (≤ 64), bounded per-tick scheduler cycles, deferred GC at
+  scheduler-safe boundaries, idempotent termination, and shutdown that drains cancellations through
+  bounded cycles. Terminal kernel results are preserved; stale operations cannot overwrite newer state.
+- **Persistence** (`KernelRecordCodec`, `KernelProcessStore`) — strict versioned `KPR1` codec (strict
+  UTF-8, SHA-256 + CRC32 integrity, truncation/trailing-data/duplicate/unknown-tag rejection,
+  ≤ 65,536 bytes) and generation-checked atomic persistence over the existing `StorageBackend`
+  (`data/kernel/state.bin`) with read-back validation. Only stable metadata is persisted — never live
+  frames, stacks, closures, VM objects, scheduler instances, or Java references.
+- **Boot integration** — `BootState`/`BootStateMachine` now include `KERNEL_INIT` (from `OS_LOADER`);
+  `kernelReady` records readiness without claiming OS readiness; `kernelFailed` enters `RECOVERY`/`FAULT`
+  with bounded retries. M26 behavior is unchanged.
+
+Known OS-4 limitations: per-process memory accounting is computer-level (the scheduler's shared
+`ResourceAccounting`); independent per-process hard memory enforcement beyond the VM profile budget is
+not claimed. The kernel task has a bounded total instruction budget (10,000,000) after which the host
+records a kernel failure. No OS loader execution, services, drivers, IPC service, shell, GUI, or
+priority scheduling is implemented. OS-5 volume routing and OS-6 drivers remain deferred.
 
 ## 1. Kernel purpose and trust boundary
 

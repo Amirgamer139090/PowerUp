@@ -41,6 +41,81 @@ public record BootHandoff(BootEntryId entryId, String osId, SemanticVersion osVe
     }
 
     /**
+     * Strong revalidation for OS-4 and later stages: revalidates against the current
+     * authoritative catalog, the current authoritative volume binding, the current
+     * hardware profile, and re-reads the selected executable content through the
+     * host-provided content source — recomputing and verifying the content hash,
+     * decoding and verifying the PBC again with the canonical verifier, and verifying
+     * the requested entry-point identity. Unknown bindings, changed content, stale
+     * generations, missing content, and changed hardware are all rejected.
+     */
+    public List<BootFailureDiagnostic> revalidate(BootCatalog catalog, BootHardwareView hardware,
+                                                  BootVolumeBinding currentBinding,
+                                                  BootContentSource contentSource) {
+        List<BootFailureDiagnostic> diagnostics = new ArrayList<>(revalidate(catalog, hardware));
+        if (!volumeBinding.equals(currentBinding)) {
+            diagnostics.add(BootFailureDiagnostic.of("BINDING_MISMATCH",
+                    "Handoff volume binding does not match the current authoritative binding"));
+        }
+        Optional<BootEntry> entry = catalog.entry(entryId);
+        if (entry.isEmpty()) {
+            diagnostics.add(BootFailureDiagnostic.of("UNKNOWN_ENTRY",
+                    "Handoff entry is not present in the current catalog"));
+            return List.copyOf(diagnostics);
+        }
+        if (contentSource == null) {
+            diagnostics.add(BootFailureDiagnostic.of("CONTENT_SOURCE_UNAVAILABLE",
+                    "No content source is available to revalidate executable content"));
+            return List.copyOf(diagnostics);
+        }
+        Optional<byte[]> content = contentSource.loaderContent(entry.orElseThrow());
+        if (content.isEmpty()) {
+            diagnostics.add(BootFailureDiagnostic.of("MISSING_OS_IMAGE",
+                    "Selected executable content is not available"));
+            return List.copyOf(diagnostics);
+        }
+        byte[] bytes = content.orElseThrow();
+        if (!contentHash.equals(BootloaderProvisioner.sha256Hex(bytes))
+                || !entry.orElseThrow().contentHash().equals(BootloaderProvisioner.sha256Hex(bytes))) {
+            diagnostics.add(BootFailureDiagnostic.of("CONTENT_INTEGRITY",
+                    "Re-read executable content hash does not match the handoff or catalog entry"));
+            return List.copyOf(diagnostics);
+        }
+        dev.powerup.runtime.pbc.PbcDecodingResult decoded = dev.powerup.runtime.pbc.PbcCodec.decode(
+                bytes, dev.powerup.runtime.pbc.PbcVerificationProfile.defaults());
+        if (!decoded.isSuccess()) {
+            diagnostics.add(BootFailureDiagnostic.of("LOADER_PBC_CORRUPT",
+                    "Re-read executable PBC failed decoding"));
+            return List.copyOf(diagnostics);
+        }
+        if (!dev.powerup.runtime.pbc.PbcVerifier.verify(decoded.moduleOrThrow(),
+                dev.powerup.runtime.pbc.PbcVerificationProfile.defaults()).isValid()) {
+            diagnostics.add(BootFailureDiagnostic.of("LOADER_PBC_INVALID",
+                    "Re-read executable PBC failed canonical verification"));
+            return List.copyOf(diagnostics);
+        }
+        if (!hasFunction(decoded.moduleOrThrow(), loaderEntry)) {
+            diagnostics.add(BootFailureDiagnostic.of("INVALID_ENTRY_POINT",
+                    "Requested loader entry point is not present in the re-read module"));
+        }
+        return List.copyOf(diagnostics);
+    }
+
+    private static boolean hasFunction(dev.powerup.runtime.pbc.PbcModule module, String name) {
+        for (dev.powerup.runtime.pbc.PbcModule.Function function : module.functions()) {
+            long nameIndex = function.nameIndex();
+            if (nameIndex >= 0 && nameIndex < module.names().size()) {
+                String functionName = new String(module.names().get((int) nameIndex).utf8(),
+                        java.nio.charset.StandardCharsets.UTF_8);
+                if (functionName.equals(name)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
      * Revalidates a handoff against the current catalog and hardware profile.
      * Returns bounded diagnostics; an empty list means the handoff is valid.
      */
