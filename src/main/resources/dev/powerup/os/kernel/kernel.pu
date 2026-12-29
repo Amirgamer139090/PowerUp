@@ -35,6 +35,11 @@ STATUS_INVALID_ABI = -1
 STATUS_STALE_PROFILE = -2
 STATUS_INVALID_STARTUP = -3
 
+# Host ABI error codes (KernelAbi): negative spawn results are classified so the
+# guest response reason matches the host enforcement category.
+ERR_MEMORY_LIMIT = -5
+ERR_INSTRUCTION_LIMIT = -11
+
 
 def kernel_main(startup_json):
     startup = json.loads(startup_json)
@@ -112,7 +117,12 @@ def kernel_main(startup_json):
                     json.dumps({"status": "approved", "process_id": result}))
         else:
             denied = denied + 1
+            reason = "host_enforcement"
+            if result == ERR_MEMORY_LIMIT:
+                reason = "memory_policy"
+            if result == ERR_INSTRUCTION_LIMIT:
+                reason = "instruction_policy"
             powerup.kernel.respond(ABI_VERSION, request_id,
-                    json.dumps({"status": "denied", "reason": "host_enforcement"}))
+                    json.dumps({"status": "denied", "reason": reason}))
 
     return STATUS_OK

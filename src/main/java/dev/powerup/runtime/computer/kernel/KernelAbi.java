@@ -44,6 +44,8 @@ public final class KernelAbi {
     public static final int ERR_INVALID_ENTRY_POINT = -8;
     public static final int ERR_UNSUPPORTED_OPERATION = -9;
     public static final int ERR_KERNEL_PANIC = -10;
+    /** Process instruction budget exceeded (distinct from the memory budget error). */
+    public static final int ERR_INSTRUCTION_LIMIT_EXCEEDED = -11;
 
     private KernelAbi() {
     }

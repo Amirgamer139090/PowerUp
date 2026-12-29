@@ -189,7 +189,8 @@ class KernelExecutionTest {
         Scheduler scheduler = new Scheduler(profile.toSchedulerProfile());
         RecordingBridge bridge = new RecordingBridge();
         ValueRuntime runtime = new ValueRuntime(new ResourceAccounting(1_000_000));
-        TaskSnapshot registered = scheduler.register(image.module(), profile.toVmExecutionProfile(),
+        PbcModule module = PbcCodec.decode(image.pbcBytes(), PbcVerificationProfile.defaults()).moduleOrThrow();
+        TaskSnapshot registered = scheduler.register(module, profile.toVmExecutionProfile(),
                 KernelAbi.ENTRY_MAIN, List.of(runtime.string(startupJson)), taskId -> bridge);
         assertNotEquals(TaskStatus.FAILED, registered.status(), "kernel registration failed");
         for (int i = 0; i < cycles; i++) {
@@ -440,8 +441,7 @@ class KernelExecutionTest {
         assertTrue(result.success(), result.diagnostics().toString());
         byte[] pbc = result.pbc();
         KernelImage image = new KernelImage("test-kernel", "1.0.0",
-                KernelProvisioner.sha256Hex(pbc), pbc,
-                PbcCodec.decode(pbc, PbcVerificationProfile.defaults()).moduleOrThrow());
+                KernelProvisioner.sha256Hex(pbc), pbc);
         KernelCoordinator.KernelStartRequest base = startRequest(BINDING, catalog(entry("alpha")),
                 hardware(), OWNER);
         KernelCoordinator.KernelStartRequest request = new KernelCoordinator.KernelStartRequest(
@@ -518,11 +518,30 @@ class KernelExecutionTest {
                 manager.spawn("proc", "process_main", 0, 100_000));
         assertEquals(KernelAbi.ERR_MEMORY_LIMIT_EXCEEDED,
                 manager.spawn("proc", "process_main", 20_000_000, 100_000));
-        assertEquals(KernelAbi.ERR_MEMORY_LIMIT_EXCEEDED,
+        assertEquals(KernelAbi.ERR_INSTRUCTION_LIMIT_EXCEEDED,
                 manager.spawn("proc", "process_main", 1_048_576, 0));
-        assertEquals(KernelAbi.ERR_MEMORY_LIMIT_EXCEEDED,
+        assertEquals(KernelAbi.ERR_INSTRUCTION_LIMIT_EXCEEDED,
                 manager.spawn("proc", "process_main", 1_048_576, 2_000_000));
         assertTrue(manager.records().isEmpty());
+    }
+
+    @Test
+    void memoryAndInstructionLimitFailuresAreIndependent() {
+        Scheduler scheduler = new Scheduler(profile().toSchedulerProfile());
+        ProcessManager manager = newProcessManager(scheduler);
+        // Memory violation with a valid instruction budget.
+        assertEquals(KernelAbi.ERR_MEMORY_LIMIT_EXCEEDED,
+                manager.spawn("proc", "process_main", ProcessManager.MAX_PROCESS_MEMORY_BYTES + 1, 100_000));
+        // Instruction violation with a valid memory budget.
+        assertEquals(KernelAbi.ERR_INSTRUCTION_LIMIT_EXCEEDED,
+                manager.spawn("proc", "process_main", 1_048_576, ProcessManager.MAX_PROCESS_INSTRUCTIONS + 1));
+        // Both within bounds succeeds and is classified as a process, not an error.
+        assertTrue(manager.spawn("proc", "process_main", 1_048_576, 100_000) > 0);
+        assertEquals(1, manager.records().size());
+        // The ABI codes are stable, distinct, and do not reuse existing meanings.
+        assertEquals(-5, KernelAbi.ERR_MEMORY_LIMIT_EXCEEDED);
+        assertEquals(-11, KernelAbi.ERR_INSTRUCTION_LIMIT_EXCEEDED);
+        assertNotEquals(KernelAbi.ERR_MEMORY_LIMIT_EXCEEDED, KernelAbi.ERR_INSTRUCTION_LIMIT_EXCEEDED);
     }
 
     @Test
@@ -802,5 +821,142 @@ class KernelExecutionTest {
         machine.kernelStarted();
         machine.kernelFailed("KERNEL_PANIC", "test panic", true);
         assertEquals(BootState.RECOVERY, machine.state());
+    }
+
+    // ========== H. Adversarial security remediation: PBC-to-module execution invariant ==========
+
+    private static KernelCoordinator.KernelStartRequest requestWithImage(KernelImage image, String expectedHash) {
+        KernelCoordinator.KernelStartRequest base = startRequest(BINDING, catalog(entry("alpha")),
+                hardware(), OWNER);
+        return new KernelCoordinator.KernelStartRequest(
+                base.handoff(), base.catalog(), base.hardware(), base.binding(), base.contentSource(),
+                image, expectedHash, base.moduleSource(), base.requesterId());
+    }
+
+    private static KernelImage imageFromSource(String programId, String source) {
+        SourceCompilationResult result = SourceCompiler.compile(source, programId,
+                profile().toVmExecutionProfile());
+        assertTrue(result.success(), result.diagnostics().toString());
+        byte[] pbc = result.pbc();
+        return new KernelImage(programId, "1.0.0", KernelProvisioner.sha256Hex(pbc), pbc);
+    }
+
+    @Test
+    void mismatchedModuleCombinationIsImpossibleByConstruction() {
+        // The KernelImage record must not carry an independently supplied PbcModule:
+        // pairing valid PBC bytes with a different module object must be impossible.
+        java.lang.reflect.RecordComponent[] components = KernelImage.class.getRecordComponents();
+        assertEquals(4, components.length);
+        for (java.lang.reflect.RecordComponent component : components) {
+            assertNotEquals(PbcModule.class, component.getType(),
+                    "KernelImage must not carry a PbcModule component: " + component.getName());
+        }
+        for (java.lang.reflect.Method method : KernelImage.class.getDeclaredMethods()) {
+            assertNotEquals(PbcModule.class, method.getReturnType(),
+                    "KernelImage must not expose a PbcModule: " + method.getName());
+        }
+        // Compile two distinguishable modules; the image can only ever be built from bytes.
+        KernelImage first = imageFromSource("kernel-A", "def kernel_main(startup_json):\n    return 0\n");
+        KernelImage second = imageFromSource("kernel-B",
+                "def kernel_main(startup_json):\n    powerup.kernel.panic(1, \"MARKER_MODULE_B\")\n    return -3\n");
+        assertFalse(java.util.Arrays.equals(first.pbcBytes(), second.pbcBytes()));
+    }
+
+    @Test
+    void exactDecodedModuleIsWhatExecutes() {
+        // A distinguishable marker kernel: if the scheduler executed any module other than
+        // the one decoded from this image's verified PBC bytes, the MARKER_MODULE_B panic
+        // diagnostic could not appear.
+        KernelImage marker = imageFromSource("kernel-marker",
+                "def kernel_main(startup_json):\n    powerup.kernel.panic(1, \"MARKER_MODULE_B\")\n    return -3\n");
+        KernelCoordinator coordinator = KernelCoordinator.start(requestWithImage(marker, marker.contentHash()));
+        tickUntil(() -> coordinator.kernelStatus() == KernelCoordinator.KernelStatus.FAILED, coordinator, 10);
+        assertEquals(KernelCoordinator.KernelStatus.FAILED, coordinator.kernelStatus());
+        assertTrue(coordinator.diagnostics().stream().anyMatch(d -> d.contains("MARKER_MODULE_B")),
+                coordinator.diagnostics().toString());
+        coordinator.shutdown();
+    }
+
+    @Test
+    void tamperedPbcBytesAreRejectedBeforeRegistration() {
+        KernelImage valid = kernelImage();
+        byte[] original = valid.pbcBytes();
+        byte[] tampered = original.clone();
+        tampered[tampered.length / 2] ^= 0x5A;
+        // Claim the original hash while carrying tampered bytes.
+        KernelImage forged = new KernelImage(valid.id(), valid.version(), valid.contentHash(), tampered);
+        KernelException error = assertThrows(KernelException.class,
+                () -> KernelCoordinator.start(requestWithImage(forged, valid.contentHash())));
+        assertEquals("KERNEL_IMAGE_INTEGRITY", error.code());
+    }
+
+    @Test
+    void malformedTruncatedAndCorruptPbcAreRejectedBeforeRegistration() {
+        KernelImage valid = kernelImage();
+        byte[] pbc = valid.pbcBytes();
+        // Garbage bytes with a self-consistent hash pass integrity but fail canonical decode.
+        byte[] garbage = "not-a-pbc-module".getBytes(StandardCharsets.UTF_8);
+        KernelImage garbageImage = new KernelImage("garbage", "1.0.0",
+                KernelProvisioner.sha256Hex(garbage), garbage);
+        KernelException garbageError = assertThrows(KernelException.class,
+                () -> KernelCoordinator.start(requestWithImage(garbageImage, garbageImage.contentHash())));
+        assertEquals("KERNEL_PBC_INVALID", garbageError.code());
+        // Truncated PBC.
+        byte[] truncated = new byte[pbc.length / 2];
+        System.arraycopy(pbc, 0, truncated, 0, truncated.length);
+        KernelImage truncatedImage = new KernelImage("truncated", "1.0.0",
+                KernelProvisioner.sha256Hex(truncated), truncated);
+        KernelException truncatedError = assertThrows(KernelException.class,
+                () -> KernelCoordinator.start(requestWithImage(truncatedImage, truncatedImage.contentHash())));
+        assertEquals("KERNEL_PBC_INVALID", truncatedError.code());
+        // Corrupted PBC (decode checksum detects the modification).
+        byte[] corrupted = pbc.clone();
+        corrupted[pbc.length / 2] ^= 0x5A;
+        KernelImage corruptedImage = new KernelImage("corrupted", "1.0.0",
+                KernelProvisioner.sha256Hex(corrupted), corrupted);
+        KernelException corruptedError = assertThrows(KernelException.class,
+                () -> KernelCoordinator.start(requestWithImage(corruptedImage, corruptedImage.contentHash())));
+        assertEquals("KERNEL_PBC_INVALID", corruptedError.code());
+    }
+
+    @Test
+    void defensiveCopiesPreventByteArrayAliasAttacks() {
+        KernelImage valid = kernelImage();
+        byte[] authoritative = valid.pbcBytes();
+        // Mutating the caller's original array after construction must not alter the image.
+        byte[] callerArray = valid.pbcBytes();
+        KernelImage copy = new KernelImage(valid.id(), valid.version(), valid.contentHash(), callerArray);
+        callerArray[0] ^= 0xFF;
+        assertArrayEquals(authoritative, copy.pbcBytes());
+        // Mutating an array returned by the accessor must not alter the image either.
+        byte[] leaked = copy.pbcBytes();
+        leaked[0] ^= 0xFF;
+        assertArrayEquals(authoritative, copy.pbcBytes());
+        // Behavioral: start from an image whose caller array was mutated after construction;
+        // the authoritative bytes are unchanged, so startup still reaches READY.
+        byte[] mutable = valid.pbcBytes();
+        KernelImage image = new KernelImage(valid.id(), valid.version(), valid.contentHash(), mutable);
+        mutable[10] ^= 0xFF;
+        KernelCoordinator coordinator = KernelCoordinator.start(requestWithImage(image, valid.contentHash()));
+        tickUntil(() -> coordinator.kernelStatus() == KernelCoordinator.KernelStatus.READY, coordinator, 10);
+        assertEquals(KernelCoordinator.KernelStatus.READY, coordinator.kernelStatus());
+        coordinator.shutdown();
+    }
+
+    @Test
+    void entryPointValidationInspectsTheDecodedAuthoritativeModule() {
+        // A PBC whose only function is a differently-cased entry name must be rejected:
+        // the entry-point check runs against the module decoded from the image bytes.
+        KernelImage wrongCase = imageFromSource("kernel-wrong-case",
+                "def Kernel_main(startup_json):\n    return 0\n");
+        KernelException error = assertThrows(KernelException.class,
+                () -> KernelCoordinator.start(requestWithImage(wrongCase, wrongCase.contentHash())));
+        assertEquals("KERNEL_ENTRY_POINT_INVALID", error.code());
+        // Positive control: the real kernel image (kernel_main present) starts and becomes ready.
+        KernelImage valid = kernelImage();
+        KernelCoordinator coordinator = KernelCoordinator.start(requestWithImage(valid, valid.contentHash()));
+        tickUntil(() -> coordinator.kernelStatus() == KernelCoordinator.KernelStatus.READY, coordinator, 10);
+        assertEquals(KernelCoordinator.KernelStatus.READY, coordinator.kernelStatus());
+        coordinator.shutdown();
     }
 }

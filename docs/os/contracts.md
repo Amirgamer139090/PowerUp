@@ -267,6 +267,13 @@ explicitly unsupported; a fixed versioned Kernel ABI v1 (`powerup.kernel.abi`); 
 `SYSTEM`/`TIME` kernel profile; and generation-checked `KPR1` metadata persistence over the existing
 `StorageBackend`. Memory enforcement remains computer-level via the shared canonical accounting.
 
+**OS-4 execution invariant:** `KernelImage` carries only authoritative PBC bytes (no independently
+trusted `PbcModule` input). The module registered with the canonical scheduler is exactly the module
+produced by decoding and verifying those bytes at the `KernelCoordinator.start` boundary, after the
+SHA-256 content-hash check and the `kernel_main` entry-point check on the same decoded module. Memory
+and instruction budget violations are reported with distinct stable ABI error codes
+(`ERR_MEMORY_LIMIT_EXCEEDED` -5, `ERR_INSTRUCTION_LIMIT_EXCEEDED` -11).
+
 ---
 
 ## C-08: Driver contract

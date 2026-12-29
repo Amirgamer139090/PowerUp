@@ -70,7 +70,7 @@ public final class ProcessManager {
         }
         if (maxInstructions <= 0 || maxInstructions > MAX_PROCESS_INSTRUCTIONS
                 || maxInstructions > kernelProfile.maxInstructions()) {
-            return KernelAbi.ERR_MEMORY_LIMIT_EXCEEDED;
+            return KernelAbi.ERR_INSTRUCTION_LIMIT_EXCEEDED;
         }
         Optional<PbcModule> module = moduleSource.module(moduleRef);
         if (module.isEmpty()) {

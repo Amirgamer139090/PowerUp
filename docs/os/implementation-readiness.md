@@ -110,7 +110,9 @@ loader, full OS-5 volume routing, and recovery firmware execution remain deferre
 OS-4 is implemented with documented limitations: the real Power Up! guest kernel (`kernel.pu`), the
 versioned Kernel ABI v1, the canonical-scheduler process model (`ProcessId` = scheduler task ID), the
 restricted default-deny kernel profile, strong OS-3 handoff revalidation, generation-checked KPR1
-metadata persistence, and the KERNEL_INIT boot state are in place. Suspend/resume, independent per-process
+metadata persistence, and the KERNEL_INIT boot state are in place. The kernel image carries only
+authoritative PBC bytes; the executed module is always the one decoded and verified from those exact
+bytes at startup (no independently supplied module object). Suspend/resume, independent per-process
 hard memory accounting, OS loader execution, services, drivers, IPC, shell, GUI, and priority scheduling
 remain deferred. OS-5 (Volumes and release packages) and OS-6 (Driver system) have not started. This
 document authorizes nothing.

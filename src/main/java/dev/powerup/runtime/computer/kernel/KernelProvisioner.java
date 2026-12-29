@@ -5,6 +5,7 @@ import dev.powerup.runtime.computer.SourceCompiler;
 import dev.powerup.runtime.pbc.PbcCodec;
 import dev.powerup.runtime.pbc.PbcDecodingResult;
 import dev.powerup.runtime.pbc.PbcVerificationProfile;
+import dev.powerup.runtime.pbc.PbcVerifier;
 import dev.powerup.runtime.computer.boot.BootException;
 import java.io.IOException;
 import java.io.InputStream;
@@ -32,16 +33,19 @@ public final class KernelProvisioner {
         String source = loadSource();
         SourceCompilationResult result = SourceCompiler.compile(
                 source, KERNEL_ID, profile.toVmExecutionProfile());
-        if (!result.success() || result.pbc() == null || result.module() == null) {
+        if (!result.success() || result.pbc() == null) {
             throw new BootException("KERNEL_COMPILATION_FAILED",
                     "Kernel compilation failed: " + result.diagnostics());
         }
+        // Verify the compiled PBC through the canonical decode/verify pipeline before
+        // publishing the image. The image carries only the authoritative PBC bytes;
+        // the module is decoded from these bytes at the execution boundary.
         PbcDecodingResult decoded = PbcCodec.decode(result.pbc(), PbcVerificationProfile.defaults());
-        if (!decoded.isSuccess()) {
-            throw new BootException("KERNEL_PBC_INVALID", "Kernel PBC failed decode verification");
+        if (!decoded.isSuccess()
+                || !PbcVerifier.verify(decoded.moduleOrThrow(), PbcVerificationProfile.defaults()).isValid()) {
+            throw new BootException("KERNEL_PBC_INVALID", "Kernel PBC failed canonical verification");
         }
-        return new KernelImage(KERNEL_ID, KERNEL_VERSION, sha256Hex(result.pbc()),
-                result.pbc(), decoded.moduleOrThrow());
+        return new KernelImage(KERNEL_ID, KERNEL_VERSION, sha256Hex(result.pbc()), result.pbc());
     }
 
     private static String loadSource() {

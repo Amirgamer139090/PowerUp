@@ -17,7 +17,14 @@ Implemented in `dev.powerup.runtime.computer.kernel` with tests in
 
 - **Real guest kernel** — `src/main/resources/dev/powerup/os/kernel/kernel.pu`, compiled through the
   canonical `SourceCompiler` pipeline by `KernelProvisioner` into an integrity-checked `KernelImage`
-  (SHA-256 content identity, canonical PBC decode + verification, `kernel_main` entry-point check).
+  (SHA-256 content identity, canonical PBC decode + verification at provisioning). `KernelImage` carries
+  only the authoritative PBC bytes and metadata — it has **no independently supplied `PbcModule` input**.
+  The authoritative execution invariant is: **the exact module executed by the canonical scheduler is the
+  module produced by decoding and verifying the exact PBC bytes whose hash was validated**.
+  `KernelCoordinator.start` decodes and verifies `image.pbcBytes()` at the startup boundary, checks the
+  `kernel_main` entry point against that decoded module, and registers that same decoded module with the
+  `Scheduler` — no caller-provided module object participates in startup, and the byte array is
+  defensively copied on construction and on every accessor call.
   The guest validates its startup context (ABI version, hardware fingerprint match, owner identity),
   reports `ready`/`panic` through the host bridge, and runs a bounded request/event loop: when no
   request is queued, `next_request` performs a canonical scheduler logical wait (`Scheduler.waitFor`),
@@ -28,7 +35,10 @@ Implemented in `dev.powerup.runtime.computer.kernel` with tests in
   argument shape, and bounds; unknown operations/versions are rejected with stable error codes.
   Business rejections (unknown process, spawn denial) are returned as negative ABI error codes so the
   guest can apply policy without a guest exception. The ABI never grants capabilities and never touches
-  the device binding registry (ADR-H remains deferred).
+  the device binding registry (ADR-H remains deferred). Stable error codes include
+  `ERR_MEMORY_LIMIT_EXCEEDED` (-5) and `ERR_INSTRUCTION_LIMIT_EXCEEDED` (-11), which independently
+  classify memory-budget and instruction-budget violations; the guest kernel maps negative `spawn`
+  results back to the matching policy-denial reason.
 - **Restricted profile** (`KernelExecutionProfile`) — immutable, default-deny, canonical constructor
   enforces the `SYSTEM`/`TIME`-only allowlist and hard bounds (memory ≤ 64 MiB, tasks ≤ 64,
   instructions/tick ≤ 100,000, total ≤ 10,000,000; computer RAM cap 268,435,456 bytes). No capability

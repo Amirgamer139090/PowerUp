@@ -106,12 +106,17 @@ public final class KernelCoordinator {
                 || !KernelProvisioner.sha256Hex(image.pbcBytes()).equals(request.expectedKernelHash())) {
             throw new KernelException("KERNEL_IMAGE_INTEGRITY", "Kernel image content hash mismatch");
         }
+        // Authoritative execution invariant: the exact module registered with the
+        // canonical scheduler is the module produced by decoding and verifying the
+        // exact PBC bytes whose hash was validated above. No caller-supplied module
+        // object participates in startup.
         var decoded = PbcCodec.decode(image.pbcBytes(), PbcVerificationProfile.defaults());
         if (!decoded.isSuccess()
                 || !PbcVerifier.verify(decoded.moduleOrThrow(), PbcVerificationProfile.defaults()).isValid()) {
             throw new KernelException("KERNEL_PBC_INVALID", "Kernel PBC failed canonical verification");
         }
-        if (!hasFunction(decoded.moduleOrThrow(), KernelAbi.ENTRY_MAIN)) {
+        PbcModule verifiedModule = decoded.moduleOrThrow();
+        if (!hasFunction(verifiedModule, KernelAbi.ENTRY_MAIN)) {
             throw new KernelException("KERNEL_ENTRY_POINT_INVALID",
                     "Kernel entry point " + KernelAbi.ENTRY_MAIN + " is not present");
         }
@@ -132,7 +137,7 @@ public final class KernelCoordinator {
                 + ",\"owner_id\":\"" + request.binding().ownerId() + "\"}";
         ValueRuntime startupValues = new ValueRuntime(
                 new ResourceAccounting(KernelExecutionProfile.MAX_MEMORY_BYTES));
-        TaskSnapshot registered = scheduler.register(image.module(), profile.toVmExecutionProfile(),
+        TaskSnapshot registered = scheduler.register(verifiedModule, profile.toVmExecutionProfile(),
                 KernelAbi.ENTRY_MAIN, List.of(startupValues.string(startupJson)),
                 taskId -> new KernelAbiBridge(coordinator, taskId));
         if (registered.status() == TaskStatus.FAILED) {
