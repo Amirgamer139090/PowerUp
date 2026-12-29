@@ -1,12 +1,11 @@
 # OS Security Model
 
-> **Status: OS-0 contract freeze with OS-2 restricted firmware execution implemented.** This document is
-> the authoritative security model for the proposed
-> OS ecosystem. It defines the threat model, authority hierarchy, isolation guarantees, and failure
-> containment over existing host controls. The restricted firmware execution profile
-> (`FirmwareExecutionProfile`) is implemented for OS-2. No OS permission manager or new host capability
-> is implemented. Source references verified against baseline commit
-> `3fa655ebfb8c677c691146c9a9ec78d2100c2d6884ef35bd4966924914adbc4e`.
+> **Status: OS-0 contract freeze with OS-2 restricted firmware execution, OS-3 boot catalog, OS-4
+> kernel foundation, and OS-5 logical volumes and release packages implemented (with documented
+> limitations).** This document is the authoritative security model for the proposed OS ecosystem. It
+> defines the threat model, authority hierarchy, isolation guarantees, and failure containment over
+> existing host controls. No OS permission manager, OS-6 driver binding authorization (ADR-H), or new
+> host capability is implemented. Source references verified against the OS-5 implementation baseline.
 
 ## 1. Threat model
 
@@ -187,3 +186,32 @@ per server/world; no mutable global OS state is shared between independent serve
 - Isolation matrix detail: [security.md](security.md)
 - Driver security (deferred binding): [decisions.md](decisions.md#adr-h-driver-architecture) (ADR-H)
 - Recovery trust model: [decisions.md](decisions.md#adr-d-independent-recovery-architecture) (ADR-D)
+
+## OS-5 security boundaries (implemented)
+
+The OS-5 volume and release-package subsystems enforce the following host-authoritative controls
+(see [storage-and-packages.md](storage-and-packages.md) §10 and the OS-5 test suites):
+
+- **Volume access:** `VolumeAccessController` enforces computer identity and owner authorization on
+  every mount/read/write/delete; cross-computer and cross-owner access is denied. Paths are confined
+  by canonical `StorageIdentifier` validation (no traversal, absolute paths, or namespace escape).
+  Read-only mounts and read-only volumes reject all writes. Mounts become stale after any volume
+  catalog generation change and grant no access after unmount, invalidation, or volume removal.
+- **Capacity:** volume capacity/quota is validated against the backing `StorageBackend` quota and
+  enforced before writes; integer-overflow-safe accounting rejects overflow.
+- **Package validation:** `OsReleaseValidator` re-checks every package-declared claim against the
+  host hardware profile and `KernelAbi.ABI_VERSION` — platform/architecture compatibility, ABI
+  version, capability subset (package metadata never grants host capabilities), and minimum hardware
+  requirements. Every `.pbc` entry is decoded and verified through the canonical `PbcCodec`/
+  `PbcVerifier`, including the `kernel_main` entry point. Duplicate, invalid, or traversal entry paths
+  are rejected by the reused `PackageArchive.Entry` validation.
+- **Installation trust boundary:** installation records only ever carry host-derived computer/owner
+  identity; package-declared owner, volume, or compatibility claims are never trusted without
+  host-side validation. The staged protocol publishes only COMMITTED records; incomplete, failed, or
+  removed installations produce no boot metadata (`OsBootCatalogAdapter` skips them).
+- **Persistence integrity:** volume and installation catalogs use strict versioned codecs (`VLC1`,
+  `INS1`) with SHA-256 + CRC32, strict UTF-8, truncation/trailing-data/duplicate/unknown-version
+  rejection, and generation-checked atomic writes with read-back validation. Missing or corrupt
+  records are explicit and never decode as valid empty state.
+- **Integrity is not authenticity:** SHA-256 content hashes establish content integrity only; no
+  publisher signature or trust mechanism is claimed or implemented.

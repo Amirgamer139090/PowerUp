@@ -229,6 +229,18 @@ Timeout selects default or recovery deterministically.
 **Existing APIs reused:** `StorageBackend`, `ComputerFileSystem`, `StorageDeviceRouter`,
 `ProgramRepository`, `PackageManager`, `PackageArchiveCodec`, `PackageManifest`.
 
+**OS-5 implementation note:** C-06 is implemented with documented limitations in
+`dev.powerup.runtime.computer.volume` and `dev.powerup.runtime.computer.release` (see
+[storage-and-packages.md](storage-and-packages.md) §10): logical volumes over existing
+`StorageBackend` instances with the strict `VLC1` catalog codec and generation-checked persistence
+(`data/volumes/catalog.bin`); the mount/access contract with authorization, path confinement,
+read-only enforcement, and stale-generation rejection; OS release packages reusing the existing
+`PackageId`/`SemanticVersion`/archive-entry model with the strict `PUPR` codec and host-side
+validation against the hardware profile and `KernelAbi.ABI_VERSION`; and the staged installation
+protocol with atomic COMMITTED-record commit, rollback, upgrade preservation, and `reconcile()`
+recovery (`data/volumes/installations.bin`, strict `INS1` codec). Storage layout uses the `data`
+namespace because `StorageIdentifier` does not permit `/os/...` or `/system/...` paths.
+
 ---
 
 ## C-07: Kernel and process contract

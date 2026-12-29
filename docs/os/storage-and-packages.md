@@ -1,8 +1,9 @@
 # Storage, packages, installation, and lazy loading
 
-> **Status: existing storage foundations with OS-1 firmware storage implemented; other OS layout and
-> metadata remain proposed.** No partition system, mount manager, OS release format, or new package
-> database is implemented by this specification.
+> **Status: existing storage foundations with OS-1 firmware storage, OS-3 boot catalog, OS-4 kernel
+> foundation, and OS-5 logical volumes and OS release packages implemented (with documented
+> limitations).** No partition system, arbitrary filesystem permissions, or OS-6 driver system is
+> implemented. See §10 for the implemented OS-5 contracts.
 >
 > **Authoritative contracts:** ADR-F (multi-boot/storage), ADR-J (lazy loading/memory) in
 > [decisions.md](decisions.md); contracts C-06/C-10 in [contracts.md](contracts.md).
@@ -219,3 +220,95 @@ an active object into persistent state or destroy committed records.
   the actual RAM budget; no live-object swapping is claimed.
 - Multiple OS volumes coexist with explicit shared-data policies and independent boot entries.
 - Existing Stage 1–8 storage, package, VFS, checkpoint, hardware and runtime regression tests pass.
+
+## 10. OS-5 implemented: logical volumes and OS release packages
+
+Implemented in `dev.powerup.runtime.computer.volume` and `dev.powerup.runtime.computer.release` with
+tests in `src/test/java/dev/powerup/runtime/computer/volume/VolumeTest.java`,
+`.../release/OsReleasePackageTest.java`, and `.../release/OsInstallationTest.java`.
+
+### 10.1 Storage layout resolution (deliberate deviation from §2)
+
+`StorageIdentifier` permits only the `program`, `data`, and `checkpoint` namespaces, so the proposed
+`/os/<osId>/...` and `/system/boot/...` paths in §2 are not representable. OS-5 therefore uses the
+existing `data` namespace, matching the OS-1/OS-3/OS-4 record layout:
+
+| Record | Path |
+| --- | --- |
+| Volume catalog | `data/volumes/catalog.bin` (per computer backend) |
+| Installation catalog | `data/volumes/installations.bin` |
+| Volume content namespace | `data/volumes/<volumeId>/` (marker `volume.meta`, installed content `os/<installationId>/<entryPath>`, staging `candidates/<installationId>/<entryPath>`) |
+
+### 10.2 Logical volume system
+
+- `VolumeId`, `VolumeKind` (SYSTEM/DATA/RECOVERY), `VolumeState` (ACTIVE/REMOVED), `VolumeRecord`
+  (ADR-F fields plus explicit `ownerId` authorization metadata and lifecycle state), `VolumeCatalog`
+  (bounded ≤ 64 volumes, ≤ 65,536 encoded bytes, deterministically ordered by volume id, duplicate
+  id/sequence rejection), and the strict `VLC1` codec (`VolumeCatalogCodec`: strict UTF-8, SHA-256 +
+  CRC32, truncation/trailing-data/unknown-version/duplicate rejection).
+- `VolumeCatalogStorage` persists the catalog with generation-checked `atomicReplace` and read-back
+  validation; missing and corrupt records are explicit and never decode as an empty catalog.
+- `VolumeManager` creates/removes volumes over an actual host-provided `StorageBackend`: capacity is
+  validated against the backend quota and the volume's own capacity/quota, namespaces are unique per
+  volume id, catalog mutation is atomic with best-effort rollback of the namespace marker, and used
+  capacity is accounted from backend record metadata. A volume never exceeds its backing device.
+
+### 10.3 Mount and access contract
+
+`VolumeMount` binds volume, computer, owner, mount namespace, access mode, catalog generation, and
+lifecycle state. `VolumeAccessController` enforces on every operation: computer/owner authorization,
+canonical `StorageIdentifier` path confinement (no traversal, no absolute paths, no namespace escape),
+read-only mount/volume write denial, stale-mount rejection after any volume catalog generation change,
+no access after unmount/invalidation/removal, and capacity checks before writes. This is a minimal
+secure volume abstraction, not a POSIX filesystem or filesystem driver.
+
+### 10.4 OS release package format
+
+`OsReleasePackage` is the immutable release artifact: existing `PackageId` + `SemanticVersion`
+identity, `OsReleaseMetadata` (format version 1, release kind OS, target platform families and
+architectures, required kernel ABI version, required capabilities, loader/kernel entry-point
+identities, minimum RAM/storage, dependencies), and bounded files reusing `PackageArchive.Entry`
+path validation with per-file SHA-256 and a deterministic package content hash. Required entries
+`loader.pbc` and `kernel.pbc` use the canonical PBC representation. The strict `PUPR` codec
+(`OsReleaseCodec`) provides bounded deterministic serialization. `OsReleaseValidator` re-checks every
+claim against the host hardware profile and `KernelAbi.ABI_VERSION`: platform/architecture
+compatibility, ABI version, capability subset (package metadata never grants capabilities), minimum
+hardware requirements, and canonical `PbcCodec`/`PbcVerifier` decode + verification of every `.pbc`
+entry including the `kernel_main` entry point. Integrity hashes establish content integrity only, never
+publisher authenticity.
+
+### 10.5 Installation, upgrade, and recovery protocol
+
+`OsPackageManager` implements the ADR-F staged transaction: validate (admit) → authorize volume/
+computer/owner → reserve capacity → write candidate namespace → read-back hash verification → write
+and verify committed copies → atomically publish the COMMITTED installation record (commit point) →
+remove candidate state. On any failure before commit, both namespaces are rolled back best-effort and
+the previous working installation is untouched. Upgrades install a new generation alongside the
+preserved previous installation and never change the active/default selection implicitly. Removal
+marks the record REMOVED atomically and deletes content best-effort; the selected installation can
+never be removed without a safe alternative. `reconcile()` recovers interrupted operations by removing
+orphaned candidate/committed namespaces that have no COMMITTED catalog record. Installation records
+(`InstalledOsPackage`, strict `INS1` codec, generation-checked `data/volumes/installations.bin`
+persistence) denormalize the required boot metadata (entry points plus platform/capability/hardware
+requirements).
+
+### 10.6 Boot integration
+
+`OsBootCatalogAdapter` derives a read-only `BootCatalog` view and `BootContentSource` from COMMITTED
+installations bound to the computer and owner: incomplete installations (missing loader content) and
+non-representable identities are skipped rather than fabricated, so boot metadata never points to an
+incomplete or removed installation. Derived handoffs pass the existing strong `BootHandoff`
+revalidation. No second bootloader, boot-selection policy, or kernel format is introduced.
+
+### 10.7 Known OS-5 limitations
+
+- No partition tables, raw block devices, or arbitrary filesystem permissions; volumes are bounded
+  logical policy over existing `StorageBackend` instances.
+- One active mount per volume per `VolumeAccessController`; any volume catalog generation change
+  invalidates existing mounts (strict stale-reference protection).
+- Installation content is verified by SHA-256 integrity, not publisher signatures.
+- Lazy loading follows the existing model: installed package files remain persistent storage and only
+  explicitly loaded components consume RAM through the canonical runtime accounting; no live-object
+  swapping is claimed.
+- OS-6 drivers, ADR-H binding authorization, GUI, shell, network, IPC, and service management remain
+  unimplemented.
