@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "F F",
+    "IRI",
+    "F F"
+  ],
+  "key": {
+    "F": "minecraft:feather",
+    "I": "minecraft:iron_ingot",
+    "R": "minecraft:redstone"
+  },
+  "result": {
+    "id": "powerup:wind_turbine",
+    "count": 1
+  }
+}

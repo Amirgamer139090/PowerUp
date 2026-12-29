@@ -1,0 +1,69 @@
+# PIOS — PowerUp! Operating System firmware
+# Real Power Up! guest program for OS-2 restricted firmware execution.
+#
+# This program uses only the supported language subset:
+#   - Scalar arguments (no dict/list literals)
+#   - Integer return codes (no dict return)
+#   - Basic operators and builtins only
+#
+# Entry point: firmware_main(platform_family, architecture, firmware_version,
+#                           memory_bytes, cpu_cores, has_storage, has_power)
+#
+# Returns: int status code
+#   0 = READY
+#   1 = INCOMPATIBLE
+#   2 = INSUFFICIENT_INFORMATION
+#   3 = ERROR
+
+PIOS_VERSION = 1
+
+MIN_MEMORY_BYTES = 1048576
+MIN_CPU_CORES = 1
+MIN_FIRMWARE_VERSION = 1
+
+STATUS_READY = 0
+STATUS_INCOMPATIBLE = 1
+STATUS_INSUFFICIENT_INFORMATION = 2
+STATUS_ERROR = 3
+
+def firmware_main(platform_family, architecture, firmware_version,
+                  memory_bytes, cpu_cores, has_storage, has_power):
+    # Validate platform family
+    if platform_family == "DESKTOP":
+        pass
+    elif platform_family == "LAPTOP":
+        pass
+    elif platform_family == "SERVER":
+        pass
+    elif platform_family == "MICROCONTROLLER":
+        pass
+    elif platform_family == "EMBEDDED":
+        pass
+    else:
+        return STATUS_INCOMPATIBLE
+
+    # Validate architecture
+    if len(architecture) == 0:
+        return STATUS_INSUFFICIENT_INFORMATION
+
+    # Validate firmware version
+    if firmware_version < MIN_FIRMWARE_VERSION:
+        return STATUS_INCOMPATIBLE
+
+    # Validate memory
+    if memory_bytes < MIN_MEMORY_BYTES:
+        return STATUS_INSUFFICIENT_INFORMATION
+
+    # Validate CPU cores
+    if cpu_cores < MIN_CPU_CORES:
+        return STATUS_INSUFFICIENT_INFORMATION
+
+    # Validate storage presence
+    if not has_storage:
+        return STATUS_INSUFFICIENT_INFORMATION
+
+    # Validate power availability
+    if not has_power:
+        return STATUS_INSUFFICIENT_INFORMATION
+
+    return STATUS_READY

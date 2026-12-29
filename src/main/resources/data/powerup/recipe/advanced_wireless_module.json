@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    "minecraft:diamond",
+    "minecraft:lapis_lazuli",
+    "minecraft:redstone"
+  ],
+  "result": {
+    "id": "powerup:advanced_wireless_module",
+    "count": 1
+  }
+}

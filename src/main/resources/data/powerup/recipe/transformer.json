@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "G G",
+    "Q Q",
+    "G G"
+  ],
+  "key": {
+    "G": "minecraft:gold_ingot",
+    "Q": "minecraft:quartz"
+  },
+  "result": {
+    "id": "powerup:transformer",
+    "count": 1
+  }
+}

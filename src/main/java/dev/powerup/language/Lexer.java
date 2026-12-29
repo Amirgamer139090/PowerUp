@@ -6,6 +6,7 @@ import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 public final class Lexer {
     private static final Map<String, TokenType> KEYWORDS = Map.ofEntries(
@@ -23,6 +24,7 @@ public final class Lexer {
             Map.entry("import", TokenType.IMPORT),
             Map.entry("from", TokenType.FROM),
             Map.entry("as", TokenType.AS),
+            Map.entry("export", TokenType.EXPORT),
             Map.entry("and", TokenType.AND),
             Map.entry("or", TokenType.OR),
             Map.entry("not", TokenType.NOT),
@@ -38,6 +40,8 @@ public final class Lexer {
             Map.entry("with", TokenType.WITH),
             Map.entry("lambda", TokenType.LAMBDA),
             Map.entry("yield", TokenType.YIELD),
+            Map.entry("async", TokenType.ASYNC),
+            Map.entry("await", TokenType.AWAIT),
             Map.entry("global", TokenType.GLOBAL),
             Map.entry("nonlocal", TokenType.NONLOCAL),
             Map.entry("assert", TokenType.ASSERT),
@@ -63,8 +67,8 @@ public final class Lexer {
             Map.entry(">", TokenType.GREATER),
             Map.entry("<=", TokenType.LESS_EQUAL),
             Map.entry(">=", TokenType.GREATER_EQUAL),
-            Map.entry("=", TokenType.EQUAL),
-            Map.entry("==", TokenType.EQUAL),
+            Map.entry("=", TokenType.ASSIGN),
+            Map.entry("==", TokenType.EQUAL_EQUAL),
             Map.entry("!=", TokenType.NOT_EQUAL),
             Map.entry("+=", TokenType.PLUS_EQUAL),
             Map.entry("-=", TokenType.MINUS_EQUAL),
@@ -99,6 +103,10 @@ public final class Lexer {
     public static LexerResult lex(String source) {
         Objects.requireNonNull(source, "source");
         return new Scan(source).run();
+    }
+
+    public static Set<String> keywords() {
+        return Set.copyOf(KEYWORDS.keySet());
     }
 
     private record Line(int number, int startOffset, String text, String terminator) {

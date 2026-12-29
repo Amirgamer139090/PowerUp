@@ -1,0 +1,128 @@
+# Power Up! OS-4 guest kernel.
+#
+# Real Power Up! guest program executed through the canonical runtime with a
+# restricted kernel execution profile. The kernel is privileged only relative to
+# other guest components; the host remains the root of trust and enforces task
+# allocation, hard resource limits, authorization, and cleanup.
+#
+# Entry point: kernel_main(startup_json)
+#
+# startup_json fields: abi_version (int), boot_generation (int),
+# hardware_fingerprint (string), expected_fingerprint (string), owner_id (string)
+#
+# The kernel validates its startup context, initializes bounded kernel state,
+# reports readiness or panic through the host bridge, and then runs a bounded
+# request/event loop. Requests are host-queued envelopes; the kernel applies
+# guest-side process policy (supported operations, process limits, memory
+# policy, entry-point format) and approves or denies deterministically. Host
+# bridge operations perform hard enforcement, canonical task allocation, and
+# cleanup. The kernel never grants host capabilities, never creates a second
+# scheduler, and never claims services, drivers, GUI, or user-environment
+# responsibilities.
+#
+# Returns: 0 after a handled panic; negative status codes on invalid startup.
+
+import json
+
+ABI_VERSION = 1
+WAIT_TICKS = 4
+MAX_PROCESSES = 16
+MAX_PROCESS_MEMORY = 16777216
+MAX_PROCESS_INSTRUCTIONS = 1000000
+
+STATUS_OK = 0
+STATUS_INVALID_ABI = -1
+STATUS_STALE_PROFILE = -2
+STATUS_INVALID_STARTUP = -3
+
+# Host ABI error codes (KernelAbi): negative spawn results are classified so the
+# guest response reason matches the host enforcement category.
+ERR_MEMORY_LIMIT = -5
+ERR_INSTRUCTION_LIMIT = -11
+
+
+def kernel_main(startup_json):
+    startup = json.loads(startup_json)
+
+    # Validate the startup context before initializing kernel state.
+    if startup["abi_version"] != ABI_VERSION:
+        powerup.kernel.panic(ABI_VERSION, "INVALID_ABI_VERSION")
+        return STATUS_INVALID_ABI
+    if startup["hardware_fingerprint"] != startup["expected_fingerprint"]:
+        powerup.kernel.panic(ABI_VERSION, "STALE_HARDWARE_PROFILE")
+        return STATUS_STALE_PROFILE
+    if startup["owner_id"] == "":
+        powerup.kernel.panic(ABI_VERSION, "INVALID_OWNER")
+        return STATUS_INVALID_STARTUP
+
+    # Initialize bounded kernel state (function-local; bounded by construction).
+    approved = 0
+    denied = 0
+    seen = 0
+
+    # Report kernel readiness to the host (KERNEL_INIT success).
+    powerup.kernel.ready(ABI_VERSION, "KERNEL_READY")
+
+    # Bounded request/event loop. next_request waits logically (scheduler
+    # WAITING state) when no request is pending, so the kernel never
+    # monopolizes a tick and other canonical tasks run round-robin.
+    while True:
+        request = powerup.kernel.next_request(ABI_VERSION, WAIT_TICKS)
+        if request == "":
+            continue
+        seen = seen + 1
+        req = json.loads(request)
+        request_id = req["id"]
+
+        # Guest policy 1: only supported operations are handled.
+        if req["op"] != "spawn":
+            denied = denied + 1
+            powerup.kernel.respond(ABI_VERSION, request_id,
+                    json.dumps({"status": "denied", "reason": "unsupported_op"}))
+            continue
+
+        # Guest policy 2: bounded process policy.
+        if approved >= MAX_PROCESSES:
+            denied = denied + 1
+            powerup.kernel.respond(ABI_VERSION, request_id,
+                    json.dumps({"status": "denied", "reason": "process_limit"}))
+            continue
+
+        # Guest policy 3: memory and instruction budget policy.
+        if req["max_memory"] <= 0 or req["max_memory"] > MAX_PROCESS_MEMORY:
+            denied = denied + 1
+            powerup.kernel.respond(ABI_VERSION, request_id,
+                    json.dumps({"status": "denied", "reason": "memory_policy"}))
+            continue
+        if req["max_instructions"] <= 0 or req["max_instructions"] > MAX_PROCESS_INSTRUCTIONS:
+            denied = denied + 1
+            powerup.kernel.respond(ABI_VERSION, request_id,
+                    json.dumps({"status": "denied", "reason": "instruction_policy"}))
+            continue
+
+        # Guest policy 4: entry-point format policy.
+        if req["entry_point"] == "":
+            denied = denied + 1
+            powerup.kernel.respond(ABI_VERSION, request_id,
+                    json.dumps({"status": "denied", "reason": "entry_point_policy"}))
+            continue
+
+        # Approve: the host bridge performs hard enforcement, canonical task
+        # allocation, and publishes the process record only on success.
+        result = powerup.kernel.spawn(ABI_VERSION, req["module_ref"],
+                req["entry_point"], req["max_memory"], req["max_instructions"])
+        if result > 0:
+            approved = approved + 1
+            powerup.kernel.respond(ABI_VERSION, request_id,
+                    json.dumps({"status": "approved", "process_id": result}))
+        else:
+            denied = denied + 1
+            reason = "host_enforcement"
+            if result == ERR_MEMORY_LIMIT:
+                reason = "memory_policy"
+            if result == ERR_INSTRUCTION_LIMIT:
+                reason = "instruction_policy"
+            powerup.kernel.respond(ABI_VERSION, request_id,
+                    json.dumps({"status": "denied", "reason": reason}))
+
+    return STATUS_OK

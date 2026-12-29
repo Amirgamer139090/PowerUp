@@ -1,4 +1,7 @@
+modLoader="javafml"
+loaderVersion="[4,)"
 license="${mod_license}"
+authors="TheAGX"
 
 [[mods]]
 modId="${mod_id}"

@@ -1,0 +1,7 @@
+{
+  "variants": {
+    "": {
+      "model": "powerup:block/programmable_processor"
+    }
+  }
+}
